@@ -1977,7 +1977,10 @@ pub async fn execute_tally_session_wrapped(
     Ok(())
 }
 
-#[instrument(err)]
+/// Runs the tally in one transaction, and logs its error in the session if it
+/// fails. It writes only while it holds `lock`: once another run took the
+/// session over, this one commits nothing and logs no error there.
+#[instrument(err, skip(lock))]
 pub async fn transactions_wrapper(
     tenant_id: String,
     election_event_id: String,
@@ -1985,6 +1988,7 @@ pub async fn transactions_wrapper(
     tally_type: Option<String>,
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
+    lock: PgLock,
 ) -> Result<()> {
     let mut keycloak_db_client: DbClient = get_keycloak_pool()
         .await
@@ -2019,6 +2023,7 @@ pub async fn transactions_wrapper(
 
     match res {
         Ok(res) => {
+            lock.ensure_held(&hasura_transaction).await?;
             let commit_started = Instant::now();
             hasura_transaction
                 .commit()
@@ -2039,6 +2044,7 @@ pub async fn transactions_wrapper(
                 &tenant_id,
                 &election_event_id,
                 &tally_session_id,
+                &lock,
             )
             .await?;
             hasura_rollback?;
@@ -2095,6 +2101,7 @@ pub async fn execute_tally_session(
         tally_type.clone(),
         election_ids.clone(),
         force_new_results_id,
+        lock.clone(),
     ));
     let outcome = run_while_held(current_task, keeper.lost()).await;
     drop(keeper);
@@ -2717,6 +2724,262 @@ mod tests {
             }]
         );
         Ok(())
+    }
+
+    /// Against the PostgreSQL server named by `HASURA_DB__*` and
+    /// `KEYCLOAK_DB__*`, through the process's own pools. Each test writes a
+    /// tally session of its own and deletes it at the end.
+    mod postgres_tests {
+        use crate::services::database::get_hasura_pool;
+        use crate::services::pg_lock::PgLock;
+        use crate::tasks::execute_tally_session::transactions_wrapper;
+        use chrono::Duration;
+        use deadpool_postgres::Client;
+        use sequent_core::services::date::ISO8601;
+        use std::future::Future;
+        use std::sync::LazyLock;
+        use tokio::runtime::Runtime;
+        use uuid::Uuid;
+
+        const TABLES: &str = "
+            SELECT pg_advisory_xact_lock(13928);
+            CREATE SCHEMA IF NOT EXISTS sequent_backend;
+            CREATE TABLE IF NOT EXISTS sequent_backend.lock (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                expiry_date TIMESTAMPTZ,
+                last_updated_at TIMESTAMPTZ
+            );
+            CREATE TABLE IF NOT EXISTS sequent_backend.keys_ceremony (
+                id UUID NOT NULL,
+                tenant_id UUID NOT NULL,
+                election_event_id UUID NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sequent_backend.tally_session (
+                id UUID NOT NULL,
+                tenant_id UUID NOT NULL,
+                election_event_id UUID NOT NULL,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                last_updated_at TIMESTAMPTZ DEFAULT now(),
+                labels JSONB,
+                annotations JSONB,
+                election_ids UUID[],
+                area_ids UUID[],
+                is_execution_completed BOOLEAN NOT NULL DEFAULT false,
+                keys_ceremony_id UUID NOT NULL,
+                execution_status TEXT,
+                threshold INTEGER NOT NULL,
+                configuration JSONB,
+                tally_type TEXT,
+                permission_label TEXT[]
+            );
+            CREATE TABLE IF NOT EXISTS sequent_backend.tally_session_contest (
+                id UUID NOT NULL,
+                tenant_id UUID NOT NULL,
+                election_event_id UUID NOT NULL,
+                election_id UUID NOT NULL,
+                area_id UUID NOT NULL,
+                contest_id UUID,
+                session_id INTEGER NOT NULL,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                last_updated_at TIMESTAMPTZ DEFAULT now(),
+                labels JSONB,
+                annotations JSONB,
+                tally_session_id UUID NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sequent_backend.tally_session_execution (
+                id UUID NOT NULL DEFAULT gen_random_uuid(),
+                tenant_id UUID NOT NULL,
+                election_event_id UUID NOT NULL,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                last_updated_at TIMESTAMPTZ DEFAULT now(),
+                labels JSONB,
+                annotations JSONB,
+                current_message_id INTEGER NOT NULL,
+                tally_session_id UUID NOT NULL,
+                session_ids INTEGER[],
+                status JSONB,
+                results_event_id UUID,
+                documents JSONB,
+                run_reason TEXT NOT NULL DEFAULT 'NORMAL'
+            );";
+
+        /// One runtime for every test: a connection of the process's pools is
+        /// driven by the runtime that opened it, and outlives the test.
+        static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| Runtime::new().expect("a runtime"));
+
+        fn run<F: Future>(test: F) -> F::Output {
+            RUNTIME.block_on(test)
+        }
+
+        async fn client() -> Client {
+            get_hasura_pool()
+                .await
+                .get()
+                .await
+                .expect("a database connection")
+        }
+
+        /// A tally session in progress, and the lock its run holds.
+        struct Session {
+            tenant: Uuid,
+            event: Uuid,
+            id: Uuid,
+            lock: PgLock,
+        }
+
+        impl Session {
+            async fn new() -> Session {
+                let [tenant, event, id] = [(); 3].map(|_| Uuid::new_v4());
+                let client = client().await;
+                client.batch_execute(TABLES).await.expect("the tables");
+                client
+                    .execute(
+                        "INSERT INTO sequent_backend.tally_session (id, tenant_id,
+                             election_event_id, keys_ceremony_id, threshold, execution_status)
+                         VALUES ($1, $2, $3, gen_random_uuid(), 1, 'IN_PROGRESS')",
+                        &[&id, &tenant, &event],
+                    )
+                    .await
+                    .expect("a tally session");
+                // Expired, but held until another run takes it over.
+                let lock = PgLock::acquire(
+                    format!("execute_tally_session-{tenant}-{event}-{id}"),
+                    "this run".to_string(),
+                    ISO8601::now() - Duration::seconds(1),
+                )
+                .await
+                .expect("the lock");
+                Session {
+                    tenant,
+                    event,
+                    id,
+                    lock,
+                }
+            }
+
+            async fn add_execution(&self) {
+                client()
+                    .await
+                    .execute(
+                        r#"INSERT INTO sequent_backend.tally_session_execution (tenant_id,
+                               election_event_id, tally_session_id, current_message_id, status)
+                           VALUES ($1, $2, $3, 0,
+                               '{"logs": [], "trustees": [], "elections_status": []}')"#,
+                        &[&self.tenant, &self.event, &self.id],
+                    )
+                    .await
+                    .expect("a tally session execution");
+            }
+
+            async fn lose_lock(&self) {
+                PgLock::acquire(
+                    self.lock.key.clone(),
+                    "another run".to_string(),
+                    ISO8601::now() + Duration::seconds(120),
+                )
+                .await
+                .expect("another run takes the lock over");
+            }
+
+            async fn tally(&self) -> Result<(), String> {
+                transactions_wrapper(
+                    self.tenant.to_string(),
+                    self.event.to_string(),
+                    self.id.to_string(),
+                    None,
+                    None,
+                    false,
+                    self.lock.clone(),
+                )
+                .await
+                .map_err(|error| error.to_string())
+            }
+
+            async fn logged_errors(&self) -> Vec<String> {
+                client()
+                    .await
+                    .query(
+                        "SELECT log->>'log_text'
+                         FROM sequent_backend.tally_session_execution,
+                             jsonb_array_elements(status->'logs') AS log
+                         WHERE tally_session_id = $1",
+                        &[&self.id],
+                    )
+                    .await
+                    .expect("the session's logs")
+                    .iter()
+                    .map(|row| row.get(0))
+                    .collect()
+            }
+
+            async fn delete(self) {
+                let client = client().await;
+                client
+                    .execute(
+                        "DELETE FROM sequent_backend.lock WHERE key = $1",
+                        &[&self.lock.key],
+                    )
+                    .await
+                    .expect("the lock is deleted");
+                for table in ["tally_session_execution", "tally_session"] {
+                    client
+                        .execute(
+                            &format!("DELETE FROM sequent_backend.{table} WHERE tenant_id = $1"),
+                            &[&self.tenant],
+                        )
+                        .await
+                        .expect("the session is deleted");
+                }
+            }
+        }
+
+        #[test]
+        #[ignore = "requires the PostgreSQL server named by HASURA_DB__* and KEYCLOAK_DB__*"]
+        fn a_failed_run_logs_its_error_in_the_session() {
+            run(async {
+                let session = Session::new().await;
+                session.add_execution().await;
+
+                let error = session.tally().await.expect_err("the keys do not exist");
+
+                assert_eq!(session.logged_errors().await, [error]);
+                session.delete().await;
+            })
+        }
+
+        #[test]
+        #[ignore = "requires the PostgreSQL server named by HASURA_DB__* and KEYCLOAK_DB__*"]
+        fn a_failed_run_that_lost_its_lock_logs_nothing_in_the_session() {
+            run(async {
+                let session = Session::new().await;
+                session.add_execution().await;
+                session.lose_lock().await;
+
+                let error = session.tally().await.expect_err("the keys do not exist");
+
+                assert!(error.contains("not found"), "{error}");
+                assert!(session.logged_errors().await.is_empty());
+                session.delete().await;
+            })
+        }
+
+        #[test]
+        #[ignore = "requires the PostgreSQL server named by HASURA_DB__* and KEYCLOAK_DB__*"]
+        fn a_finished_run_is_committed_only_while_it_holds_its_lock() {
+            run(async {
+                // Without an execution there is nothing to tally, so the run
+                // goes straight to its commit.
+                let session = Session::new().await;
+                assert_eq!(session.tally().await, Ok(()));
+
+                session.lose_lock().await;
+
+                let error = session.tally().await.expect_err("the lock was lost");
+                assert!(error.contains("no longer held by this task"), "{error}");
+                session.delete().await;
+            })
+        }
     }
 }
 

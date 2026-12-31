@@ -162,6 +162,14 @@ jobs:
           --ignored
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed lock and tally session tests
+        run: >-
+          cargo test --lib --
+          postgres::lock::tests
+          tasks::execute_tally_session::tests::postgres_tests
+          --ignored
+        working-directory: packages/windmill
+
   # ===========================================================================
   # JOB: run-frontend-tests
   # ===========================================================================

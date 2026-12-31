@@ -1,24 +1,29 @@
-use crate::postgres::tally_session_execution::get_tally_session_executions;
-use crate::postgres::tally_session_execution::insert_tally_session_execution;
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::lock::lock_if_held;
+use crate::postgres::tally_session_execution::get_tally_session_executions;
+use crate::postgres::tally_session_execution::insert_tally_session_execution;
 use crate::services::database::get_hasura_pool;
+use crate::services::pg_lock::PgLock;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
 use sequent_core::services::date::ISO8601;
 use sequent_core::types::ceremonies::Log;
-use tracing::{event, info, instrument, Level};
+use tracing::{instrument, warn};
 
 use super::tally_ceremony::get_tally_ceremony_status;
 
-#[instrument(err)]
+/// Logs `error` in the session as a new execution row, unless another run took
+/// the session's `lock` over: the session is that run's to write by then.
+#[instrument(err, skip(lock))]
 pub async fn handle_tally_session_error(
     error: &str,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
+    lock: &PgLock,
 ) -> Result<()> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -29,6 +34,11 @@ pub async fn handle_tally_session_error(
         .transaction()
         .await
         .with_context(|| "Error acquiring hasura transaction")?;
+
+    if !lock_if_held(&hasura_transaction, &lock.key, &lock.value).await? {
+        warn!("Leaving tally session {tally_session_id} as it is: another run took its lock over");
+        return Ok(());
+    }
 
     let session = crate::postgres::tally_session::get_tally_session_by_id(
         &hasura_transaction,

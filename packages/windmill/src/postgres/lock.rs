@@ -209,7 +209,6 @@ mod tests {
     use deadpool_postgres::Pool;
     use sequent_core::services::date::ISO8601;
     use std::sync::{Arc, Mutex};
-    use tokio::sync::OnceCell;
     use tracing::{Event, Level, Subscriber};
     use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
     use tracing_subscriber::Layer;
@@ -253,27 +252,26 @@ mod tests {
         assert!(is_lock_held(&held_with_context));
     }
 
-    async fn pool() -> &'static Pool {
-        static POOL: OnceCell<Pool> = OnceCell::const_new();
-        POOL.get_or_init(|| async {
-            let pool = hasura_test_pool();
-            pool.get()
-                .await
-                .unwrap()
-                .batch_execute(
-                    "CREATE SCHEMA IF NOT EXISTS sequent_backend;
-                     CREATE TABLE IF NOT EXISTS sequent_backend.lock (
-                         key text PRIMARY KEY,
-                         value text NOT NULL,
-                         expiry_date timestamptz,
-                         last_updated_at timestamptz
-                     );",
-                )
-                .await
-                .unwrap();
-            pool
-        })
-        .await
+    /// A pool for the calling test alone: a connection is driven by the runtime
+    /// that opened it, and closes when that runtime's test ends.
+    async fn pool() -> Pool {
+        let pool = hasura_test_pool();
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute(
+                "SELECT pg_advisory_xact_lock(13928);
+                 CREATE SCHEMA IF NOT EXISTS sequent_backend;
+                 CREATE TABLE IF NOT EXISTS sequent_backend.lock (
+                     key text PRIMARY KEY,
+                     value text NOT NULL,
+                     expiry_date timestamptz,
+                     last_updated_at timestamptz
+                 );",
+            )
+            .await
+            .unwrap();
+        pool
     }
 
     async fn acquire(key: &str, value: &str, seconds: i64) -> Result<PgLock> {
