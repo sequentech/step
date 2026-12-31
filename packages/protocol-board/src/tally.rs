@@ -28,7 +28,7 @@
 //! transition: once every board is decrypted, the task decodes the payloads,
 //! runs the results and records `SUCCESS` itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap};
 
 use sequent_core::types::ceremonies::{
     Log, TallyBoardPhase, TallyBoardStatus, TallyCeremonyStatus, TallyElection,
@@ -39,6 +39,11 @@ use tracing::warn;
 
 use crate::ceremony::Timestamps;
 use crate::ids::BoardName;
+
+/// Up to this many boards, the log of a session has a line for every phase of
+/// every board. The log is saved whole with each execution row, so the
+/// readings of a session with more boards are logged as totals per phase.
+const MAX_BOARDS_LOGGED_ONE_BY_ONE: usize = 1_000;
 
 /// What a mixing board adds to its election's progress, out of one.
 const MIXING_PROGRESS: f64 = 0.2;
@@ -215,13 +220,14 @@ fn read_boards(
     now: &Timestamps,
 ) {
     let listed = next.status.boards.as_deref().unwrap_or_default();
+    let mut positions = HashMap::with_capacity(listed.len());
+    for (position, status) in listed.iter().enumerate() {
+        positions.entry(status.name.as_str()).or_insert(position);
+    }
     let mut advances = Vec::new();
     let mut unusable = None;
     for (board, reading) in readings {
-        let Some(position) = listed
-            .iter()
-            .position(|status| status.name == board.as_str())
-        else {
+        let Some(&position) = positions.get(board.as_str()) else {
             warn!(
                 %board,
                 "a reading names a board the tally session does not list"
@@ -246,26 +252,66 @@ fn read_boards(
     let Some(boards) = next.status.boards.as_mut() else {
         return;
     };
-    let mut changes = Vec::new();
+    let mut moves = Vec::new();
     for (position, observed) in advances {
         let Some(status) = boards.get_mut(position) else {
             continue;
         };
         if rank(observed) > rank(status.phase) {
             status.phase = observed;
-            changes.push(format!("Board {} is now {observed}", status.name));
+            moves.push((position, observed));
         }
     }
     // Only a board that moved changes an election's progress, and a stored
     // progress does not always read back as the float it was written from.
-    if changes.is_empty() {
+    if moves.is_empty() {
         return;
     }
+    let lines = if boards.len() <= MAX_BOARDS_LOGGED_ONE_BY_ONE {
+        lines_per_board(boards, &moves)
+    } else {
+        lines_per_phase(boards, &moves)
+    };
     let elections = elections_status(&next.status.elections_status, boards);
     next.status.elections_status = elections;
-    for change in changes {
-        log(&mut next.status, now, change);
+    for line in lines {
+        log(&mut next.status, now, line);
     }
+}
+
+/// A line for each move of a board, given by its position, to a phase.
+fn lines_per_board(
+    boards: &[TallyBoardStatus],
+    moves: &[(usize, TallyBoardPhase)],
+) -> Vec<String> {
+    moves
+        .iter()
+        .filter_map(|(position, phase)| {
+            let board = boards.get(*position)?;
+            Some(format!("Board {} is now {phase}", board.name))
+        })
+        .collect()
+}
+
+/// A line for each phase some board moved to, in the order boards pass them,
+/// with how many of the session's boards are at that phase or past it.
+fn lines_per_phase(
+    boards: &[TallyBoardStatus],
+    moves: &[(usize, TallyBoardPhase)],
+) -> Vec<String> {
+    moves
+        .iter()
+        .map(|(_, phase)| (rank(*phase), *phase))
+        .collect::<BTreeMap<_, _>>()
+        .into_iter()
+        .map(|(phase_rank, phase)| {
+            let reached = boards
+                .iter()
+                .filter(|board| rank(board.phase) >= phase_rank)
+                .count();
+            format!("{reached} of {} boards have reached {phase}", boards.len())
+        })
+        .collect()
 }
 
 /// A trustee halted: it is marked halted and the session fails. A trustee the
@@ -342,20 +388,19 @@ fn elections_status(
     listed: &[TallyElection],
     boards: &[TallyBoardStatus],
 ) -> Vec<TallyElection> {
-    listed
+    let mut phases: BTreeMap<&str, Vec<TallyBoardPhase>> = listed
         .iter()
-        .map(|election| election.election_id.as_str())
-        .chain(boards.iter().map(|board| board.election_id.as_str()))
-        .collect::<BTreeSet<_>>()
+        .map(|election| (election.election_id.as_str(), Vec::new()))
+        .collect();
+    for board in boards {
+        phases
+            .entry(board.election_id.as_str())
+            .or_default()
+            .push(board.phase);
+    }
+    phases
         .into_iter()
-        .map(|election_id| {
-            let phases = boards
-                .iter()
-                .filter(|board| board.election_id == election_id)
-                .map(|board| board.phase)
-                .collect::<Vec<_>>();
-            election_status(election_id, &phases)
-        })
+        .map(|(election_id, phases)| election_status(election_id, &phases))
         .collect()
 }
 
@@ -749,6 +794,204 @@ mod tests {
         assert!(lines.iter().all(|line| line.created_date == ISO));
     }
 
+    fn log_texts(state: &TallySessionState) -> Vec<&str> {
+        state
+            .status
+            .logs
+            .iter()
+            .map(|line| line.log_text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_board_read_twice_is_logged_for_each_phase_it_moves_to() {
+        let next = apply(
+            &created(),
+            read(vec![
+                phase(2, TallyBoardPhase::MIXING),
+                phase(1, TallyBoardPhase::DECRYPTED),
+                phase(2, TallyBoardPhase::BALLOTS_POSTED),
+                phase(2, TallyBoardPhase::DECRYPTING),
+            ]),
+        );
+
+        assert_eq!(
+            log_texts(&next)[1..],
+            [
+                format!("Board {} is now MIXING", board(2)),
+                format!("Board {} is now DECRYPTED", board(1)),
+                format!("Board {} is now DECRYPTING", board(2)),
+            ]
+        );
+        assert_eq!(
+            phases(&next),
+            vec![
+                TallyBoardPhase::DECRYPTED,
+                TallyBoardPhase::DECRYPTING,
+                TallyBoardPhase::BALLOTS_PENDING
+            ]
+        );
+    }
+
+    /// `count` boards of one election, with batches from 1 on.
+    fn session_of(count: usize) -> TallySessionState {
+        let boards = (1..=count as i64)
+            .map(|batch| TallyBoardRef {
+                name: board(batch),
+                election_id: "election1".to_string(),
+                area_id: "area".to_string(),
+                contest_id: None,
+                batch,
+            })
+            .collect();
+        apply(&in_progress(), TallyEvent::BoardsCreated(boards))
+    }
+
+    fn phase_of(
+        batches: impl IntoIterator<Item = usize>,
+        phase_of_all: TallyBoardPhase,
+    ) -> Vec<(BoardName, TallyBoardReading)> {
+        batches
+            .into_iter()
+            .map(|batch| phase(batch as i64, phase_of_all))
+            .collect()
+    }
+
+    #[test]
+    fn at_the_limit_every_board_still_has_a_line_of_its_own() {
+        let count = MAX_BOARDS_LOGGED_ONE_BY_ONE;
+        let next = apply(
+            &session_of(count),
+            read(phase_of(1..=count, TallyBoardPhase::MIXING)),
+        );
+
+        let lines = log_texts(&next);
+        assert_eq!(lines.len(), 1 + count);
+        assert_eq!(lines[1], format!("Board {} is now MIXING", board(1)));
+        assert_eq!(
+            lines[count],
+            format!("Board {} is now MIXING", board(count as i64))
+        );
+    }
+
+    #[test]
+    fn past_the_limit_a_reading_is_logged_as_a_total_per_phase() {
+        let count = MAX_BOARDS_LOGGED_ONE_BY_ONE + 1;
+        assert_eq!(count, 1_001);
+        let start = session_of(count);
+        assert_eq!(
+            log_texts(&start),
+            ["The ballots were extracted into 1001 tally boards"]
+        );
+
+        // The last board has not moved. A board that is decrypted has been
+        // mixed, whichever phases the readings saw it in.
+        let mut first = phase_of(601..=1_000, TallyBoardPhase::DECRYPTED);
+        first.extend(phase_of(1..=600, TallyBoardPhase::MIXING));
+        first.extend(phase_of([1_001], TallyBoardPhase::BALLOTS_PENDING));
+        let after_first = apply(&start, read(first.clone()));
+        assert_eq!(
+            log_texts(&after_first)[1..],
+            [
+                "1000 of 1001 boards have reached MIXING",
+                "400 of 1001 boards have reached DECRYPTED",
+            ]
+        );
+        assert_eq!(phases(&after_first)[..600], [TallyBoardPhase::MIXING; 600]);
+        assert_eq!(
+            phases(&after_first)[600..],
+            [
+                &[TallyBoardPhase::DECRYPTED; 400][..],
+                &[TallyBoardPhase::BALLOTS_PENDING][..]
+            ]
+            .concat()
+        );
+        assert_eq!(apply(&after_first, read(first)), after_first);
+
+        // Only the phases boards moved to in this reading get a line.
+        let second = apply(
+            &after_first,
+            read(phase_of(1..=1_001, TallyBoardPhase::DECRYPTED)),
+        );
+        assert_eq!(
+            log_texts(&second)[3..],
+            ["1001 of 1001 boards have reached DECRYPTED"]
+        );
+    }
+
+    #[test]
+    fn past_the_limit_an_unusable_board_still_names_itself() {
+        let count = MAX_BOARDS_LOGGED_ONE_BY_ONE + 1;
+        let mut reading = phase_of(1..=700, TallyBoardPhase::MIXING);
+        reading.push(unusable(701, TallyFailureReason::INVALID_BOARD_CONTENT));
+        let next = apply(&session_of(count), read(reading));
+
+        assert_eq!(next.execution, TallyExecutionStatus::FAILED);
+        assert_eq!(
+            log_texts(&next)[1..],
+            [format!(
+                "Tally failed ({}): board {}: what the board said",
+                TallyFailureReason::INVALID_BOARD_CONTENT,
+                board(701)
+            )]
+        );
+        assert_eq!(
+            phases(&next),
+            vec![TallyBoardPhase::BALLOTS_PENDING; count]
+        );
+    }
+
+    /// With a search of the session's list for every board read, this test
+    /// takes most of a minute instead of under a second.
+    #[test]
+    fn boards_and_elections_are_looked_up_in_linear_time() {
+        const BOARDS: usize = 80_000;
+        const ELECTIONS: usize = 2_000;
+        let boards: Vec<TallyBoardRef> = (0..BOARDS)
+            .map(|batch| TallyBoardRef {
+                name: board(batch as i64),
+                election_id: format!("municipality{:04}", batch % ELECTIONS),
+                area_id: format!("area{batch}"),
+                contest_id: None,
+                batch: batch as i64,
+            })
+            .collect();
+        let start = apply(&in_progress(), TallyEvent::BoardsCreated(boards));
+        let next = apply(
+            &start,
+            read(phase_of(0..BOARDS, TallyBoardPhase::DECRYPTED)),
+        );
+
+        assert_eq!(phases(&next), vec![TallyBoardPhase::DECRYPTED; BOARDS]);
+        // The three elections the session listed, and those of the boards.
+        assert_eq!(next.status.elections_status.len(), 3 + ELECTIONS);
+        assert!(next
+            .status
+            .elections_status
+            .iter()
+            .all(|election| election.status == TallyElectionStatus::SUCCESS));
+        assert_eq!(next.status.logs.len(), 2);
+    }
+
+    #[test]
+    fn a_name_listed_twice_moves_the_first_board_only() {
+        let mut start = created();
+        let recorded = start.status.boards.as_mut().unwrap();
+        recorded[2].name = recorded[0].name.clone();
+
+        let next =
+            apply(&start, read(vec![phase(1, TallyBoardPhase::DECRYPTED)]));
+
+        assert_eq!(
+            phases(&next),
+            vec![
+                TallyBoardPhase::DECRYPTED,
+                TallyBoardPhase::BALLOTS_PENDING,
+                TallyBoardPhase::BALLOTS_PENDING
+            ]
+        );
+    }
+
     /// The phases a board passes through, in the order it passes them.
     ///
     /// Written out here rather than derived from [`rank`] so that the two
@@ -911,6 +1154,60 @@ mod tests {
                 TallyElectionStatus::SUCCESS
             );
         }
+    }
+
+    #[test]
+    fn each_election_counts_its_own_boards_however_they_are_listed() {
+        // Boards of two elections alternate, a third has a single board, and
+        // the session lists the elections in another order.
+        let alternating = [
+            (1, "election2"),
+            (2, "election1"),
+            (3, "election2"),
+            (4, "election0"),
+            (5, "election1"),
+            (6, "election2"),
+            (7, "election2"),
+        ]
+        .into_iter()
+        .map(|(batch, election_id)| TallyBoardRef {
+            name: board(batch),
+            election_id: election_id.to_string(),
+            area_id: "area".to_string(),
+            contest_id: None,
+            batch,
+        })
+        .collect();
+        let next = apply(
+            &apply(&in_progress(), TallyEvent::BoardsCreated(alternating)),
+            read(vec![
+                phase(1, TallyBoardPhase::DECRYPTED),
+                phase(3, TallyBoardPhase::DECRYPTING),
+                phase(6, TallyBoardPhase::MIXING),
+                phase(2, TallyBoardPhase::DECRYPTED),
+                phase(5, TallyBoardPhase::DECRYPTED),
+            ]),
+        );
+
+        // election2: one of four decrypted, one decrypting (0.4) and one
+        // mixing (0.2): 100 * 1.6 / 4.
+        assert_eq!(
+            next.status
+                .elections_status
+                .iter()
+                .map(|election| (
+                    election.election_id.as_str(),
+                    election.status.clone(),
+                    election.progress.round() as i64
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("election0", TallyElectionStatus::WAITING, 0),
+                ("election1", TallyElectionStatus::SUCCESS, 100),
+                ("election2", TallyElectionStatus::DECRYPTING, 40),
+                ("election3", TallyElectionStatus::SUCCESS, 100),
+            ]
+        );
     }
 
     #[test]
