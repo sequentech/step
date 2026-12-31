@@ -172,15 +172,7 @@ jobs:
       if: inputs.push
       uses: docker/login-action@v3
       with:
-        registry: us-east1-docker.pkg.dev
-        username: oauth2accesstoken
-        password: ${{ steps.gcp-auth.outputs.access_token }}
-
-    - name: Login to Artifact Registry (prod, europe-west1)
-      if: inputs.push
-      uses: docker/login-action@v3
-      with:
-        registry: europe-west1-docker.pkg.dev
+        registry: europe-docker.pkg.dev
         username: oauth2accesstoken
         password: ${{ steps.gcp-auth.outputs.access_token }}
 
@@ -199,7 +191,7 @@ jobs:
       if: inputs.push && inputs.push_root
       uses: aws-actions/amazon-ecr-login@v2
 
-    # The prod registries have immutable tags, and rebuilding a commit changes its
+    # The prod registry has immutable tags, and rebuilding a commit changes its
     # digest. A short SHA tag there would stop a built commit getting a new tag.
     - name: Push to ECR and Artifact Registry
       if: inputs.push
@@ -211,15 +203,15 @@ jobs:
       run: |
         ecr="docker://$ECR_REGISTRY/$SERVICE"
         dev="docker://europe-west4-docker.pkg.dev/sequentech-dev/sequent/$SERVICE"
-        prod="docker://us-east1-docker.pkg.dev/sequent-production/sequent/$SERVICE"
+        # The europe multi-region primary; us-docker.pkg.dev is a read-only copy of
+        # it (meta#14855).
+        prod="docker://europe-docker.pkg.dev/sequent-production/sequent/$SERVICE"
         root=()
         if [ -n "$ROOT_ECR_REGISTRY" ]; then
           root=("docker://$ROOT_ECR_REGISTRY/$SERVICE:$SHORT_SHA" "docker://$ROOT_ECR_REGISTRY/$SERVICE:$TAG")
         fi
-        # prod9-euw1 (meta#14927). Same project and push identity, its own region.
-        prod_euw1="docker://europe-west1-docker.pkg.dev/sequent-production/sequent/$SERVICE"
         .github/scripts/push_image.sh "$RUNNER_TEMP/image" \
           "$ecr:$SHORT_SHA" "$ecr:$TAG" \
           "${root[@]}" \
           "$dev:$SHORT_SHA" "$dev:$TAG" \
-          --immutable "$prod:$TAG" "$prod_euw1:$TAG"
+          --immutable "$prod:$TAG"
