@@ -135,6 +135,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Instant;
 use tempfile::tempdir;
 use tracing::{event, info, instrument, warn, Level};
 use uuid::Uuid;
@@ -1746,6 +1747,7 @@ pub async fn execute_tally_session_wrapped(
 
     let default_language = election_event.get_default_language();
 
+    let step_started = Instant::now();
     let (results_event_id, tally_session_execution_documents) = populate_results_tables(
         hasura_transaction,
         &base_tempdir.path().to_path_buf(),
@@ -1779,9 +1781,14 @@ pub async fn execute_tally_session_wrapped(
             .unwrap_or_default(),
     )
     .await?;
+    info!("Results saved in {:?}", step_started.elapsed());
+    // The tally folder isn't read from here on, and removing its files takes
+    // a while on large tallies.
+    tokio::task::spawn_blocking(move || drop(base_tempdir));
 
     let pending_ties = if let Some(ref result_id) = results_event_id {
-        !handle_pending_irv_resolutions(
+        let step_started = Instant::now();
+        let pending_resolution_ids = handle_pending_irv_resolutions(
             hasura_transaction,
             &tenant_id,
             &election_event_id,
@@ -1790,11 +1797,16 @@ pub async fn execute_tally_session_wrapped(
             election_event.bulletin_board_reference.clone(),
             tally_session.election_ids.clone(),
         )
-        .await?
-        .is_empty()
+        .await?;
+        info!(
+            "Pending tie-break resolutions checked in {:?}",
+            step_started.elapsed()
+        );
+        !pending_resolution_ids.is_empty()
     } else {
         false
     };
+    let step_started = Instant::now();
     persist_execution_with(
         &PgTallyExecution {
             transaction: hasura_transaction,
@@ -1817,7 +1829,9 @@ pub async fn execute_tally_session_wrapped(
         tally_type_enum,
         election_ids_default,
     )
-    .await
+    .await?;
+    info!("Tally execution saved in {:?}", step_started.elapsed());
+    Ok(())
 }
 
 /// Whether the server's creation-time coverage receipt vouches for this
@@ -2015,10 +2029,15 @@ pub async fn transactions_wrapper(
     match res {
         Ok(res) => {
             lock.ensure_held(&hasura_transaction).await?;
+            let commit_started = Instant::now();
             hasura_transaction
                 .commit()
                 .await
                 .with_context(|| "error comitting transaction")?;
+            info!(
+                "Tally transaction committed in {:?}",
+                commit_started.elapsed()
+            );
             if let (Ok(tenant), Ok(event)) = (
                 Uuid::parse_str(&tenant_id),
                 Uuid::parse_str(&election_event_id),
