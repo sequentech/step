@@ -19,7 +19,7 @@ import {
 } from "react-admin"
 import {JsonInput} from "react-admin-json-view"
 import {useSearchParams} from "react-router-dom"
-import {useTreeMenuData} from "@/components/menu/items/use-tree-menu-hook"
+import {useRefetchTreeMenu} from "@/components/menu/items/use-tree-menu-hook"
 import {useTranslation} from "react-i18next"
 import {NewResourceContext} from "@/providers/NewResourceProvider"
 import {Sequent_Backend_Candidate_Extended} from "./CandidateDataForm"
@@ -43,7 +43,7 @@ export const CreateCandidate: React.FC = () => {
     const {setCandidateIdFlag, setContestIdFlag} = useElectionEventTallyStore()
 
     const {setLastCreatedResource} = useContext(NewResourceContext)
-    const {refetch} = useTreeMenuData(false)
+    const refetchTreeMenu = useRefetchTreeMenu()
 
     const transform = (data: Sequent_Backend_Candidate_Extended): RaRecord<Identifier> => {
         let i18n = addDefaultTranslationsToElement(data)
@@ -61,7 +61,7 @@ export const CreateCandidate: React.FC = () => {
         <Create
             mutationOptions={{
                 onSuccess: (data: Sequent_Backend_Candidate_Extended) => {
-                    refetch()
+                    void refetchTreeMenu()
                     setLastCreatedResource({id: data.id, type: "sequent_backend_candidate"})
                     setCandidateIdFlag(data.id)
                     redirect(`/sequent_backend_candidate/${data.id}`)
