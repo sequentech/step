@@ -443,6 +443,68 @@ async fn an_alias_keeps_the_list_to_that_aliases_areas() {
     );
 }
 
+/// Harvest checks the alias, but the election's id picks the election: a
+/// caller who sends another Post's election id still lists only voters of the
+/// election they were checked for.
+#[tokio::test]
+async fn another_posts_election_id_does_not_widen_a_checked_alias() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let event = event(&tx, "voter_lists_mixed").await;
+    for (post, area) in &event.areas {
+        let area = area.to_string();
+        voter(&tx, &format!("{post}-1"), &[(AREA_ID_ATTR_NAME, &area)]).await;
+        voter(
+            &tx,
+            &format!("{post}-2"),
+            &[
+                (AREA_ID_ATTR_NAME, &area),
+                (AUTHORIZED_ELECTION_IDS_NAME, &alias(post)),
+            ],
+        )
+        .await;
+    }
+    voter(
+        &tx,
+        "in-both-posts",
+        &[
+            (AREA_ID_ATTR_NAME, &event.areas["BANGKOK"].to_string()),
+            (AREA_ID_ATTR_NAME, &event.areas["HONGKONG"].to_string()),
+            (AUTHORIZED_ELECTION_IDS_NAME, &alias("BANGKOK")),
+            (AUTHORIZED_ELECTION_IDS_NAME, &alias("HONGKONG")),
+        ],
+    )
+    .await;
+    let (hongkong, _, _) = event
+        .elections
+        .iter()
+        .find(|(_, _, election_alias)| *election_alias == alias("HONGKONG"))
+        .unwrap();
+    let inspector = ListUsersFilter {
+        election_id: Some(hongkong.to_string()),
+        ..event
+            .scoped(&tx, &caller(&["BANGKOK"]), Some(&alias("BANGKOK")))
+            .await
+            .unwrap()
+    };
+    // As the bulk delete of every matching voter queues it.
+    let queued: ListUsersFilter =
+        serde_json::from_value(serde_json::to_value(&inspector).unwrap()).unwrap();
+    for filter in [inspector.clone(), queued] {
+        assert_eq!(listed(&tx, filter).await, names(&["in-both-posts"]));
+    }
+    // Without the Post limit, the same request lists the election's voters.
+    let admin = ListUsersFilter {
+        election_areas: None,
+        ..inspector
+    };
+    assert_eq!(
+        listed(&tx, admin).await,
+        names(&["HONGKONG-1", "HONGKONG-2", "in-both-posts"])
+    );
+}
+
 #[tokio::test]
 async fn a_delegator_with_an_empty_authorization_delegates_in_every_election_of_their_area() {
     let pool = schema::pool().await;
@@ -622,6 +684,54 @@ async fn an_event_level_export_holds_the_event_level_lists_voters() {
         listed(&tx, event.export(&tx, &caller(&[])).await.unwrap()).await,
         everyone
     );
+}
+
+#[tokio::test]
+async fn an_elections_export_holds_only_the_voters_authorized_for_it() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let event = event(&tx, "voter_lists_election_export").await;
+    for (post, area) in &event.areas {
+        let area = area.to_string();
+        voter(&tx, &format!("{post}-any"), &[(AREA_ID_ATTR_NAME, &area)]).await;
+        for (name, election_alias) in [("post", alias(post)), ("test", test_alias(post))] {
+            voter(
+                &tx,
+                &format!("{post}-{name}"),
+                &[
+                    (AREA_ID_ATTR_NAME, &area),
+                    (AUTHORIZED_ELECTION_IDS_NAME, &election_alias),
+                ],
+            )
+            .await;
+        }
+    }
+    for post in POSTS {
+        for (name, election_alias) in [("post", alias(post)), ("test", test_alias(post))] {
+            let (election, _, _) = event
+                .elections
+                .iter()
+                .find(|(_, _, of)| *of == election_alias)
+                .unwrap();
+            // An export names its election by id alone.
+            let export = export_users_filter(
+                &ExportBody::Users {
+                    tenant_id: event.tenant.to_string(),
+                    election_event_id: Some(event.event.to_string()),
+                    election_id: Some(election.to_string()),
+                    include_secret_attributes: false,
+                },
+                REALM,
+                Some(&[election.to_string()]),
+                None,
+                100,
+                0,
+            );
+            let expected = names(&[&format!("{post}-any"), &format!("{post}-{name}")]);
+            assert_eq!(listed(&tx, export).await, expected, "{election_alias}");
+        }
+    }
 }
 
 #[tokio::test]
