@@ -381,6 +381,14 @@ fn expected_ballot_boxes(
     elections: &[Election],
     areas: &[Area],
 ) -> Result<Vec<ExpectedBallotBox>> {
+    let election_names = elections
+        .iter()
+        .map(|election| ElectionHead::try_from(election.clone()).map(|head| (head.id, head.name)))
+        .collect::<Result<HashMap<String, String>>>()?;
+    let area_names: HashMap<&str, &str> = areas
+        .iter()
+        .filter_map(|area| Some((area.id.as_str(), area.name.as_deref()?)))
+        .collect();
     let styled = shared_expected_ballot_boxes(published_ballot_styles);
     let styled = styled
         .iter()
@@ -394,20 +402,15 @@ fn expected_ballot_boxes(
         if !seen.insert((election_id, area_id)) {
             continue;
         }
-        let election_name = match elections.iter().find(|election| election.id == election_id) {
-            Some(election) => ElectionHead::try_from(election.clone())?.name,
-            None => election_id.to_string(),
-        };
-        let area_name = areas
-            .iter()
-            .find(|area| area.id == area_id)
-            .and_then(|area| area.name.clone())
-            .unwrap_or_else(|| area_id.to_string());
+        let election_name = election_names
+            .get(election_id)
+            .map_or(election_id, String::as_str);
+        let area_name = area_names.get(area_id).copied().unwrap_or(area_id);
         boxes.push(ExpectedBallotBox {
             election_id: election_id.to_string(),
-            election_name,
+            election_name: election_name.to_string(),
             area_id: area_id.to_string(),
-            area_name,
+            area_name: area_name.to_string(),
         });
     }
     Ok(boxes)
@@ -703,6 +706,10 @@ pub async fn create_tally_ceremony_with(
     // Initialization reports must actually cover retained published countries,
     // even after editable current area-contest links have been removed.
     if parsed_tally_type == TallyType::INITIALIZATION_REPORT {
+        let styled: HashSet<(&str, &str)> = published_ballot_styles
+            .iter()
+            .map(|style| (style.election_id.as_str(), style.area_id.as_str()))
+            .collect();
         for post in &election_ids {
             if let Some(countries) = reader
                 .initialization_countries(
@@ -717,9 +724,7 @@ pub async fn create_tally_ceremony_with(
                         .as_ref()
                         .map(|filter| filter.contains(country))
                         .unwrap_or(true)
-                        && !published_ballot_styles
-                            .iter()
-                            .any(|style| style.election_id == *post && style.area_id == *country)
+                        && !styled.contains(&(post.as_str(), country.as_str()))
                     {
                         return Err(TallyValidationError::new(format!("Initialization country {country} has no generated ballot style; generate and approve a new publication")).into());
                     }
@@ -741,13 +746,13 @@ pub async fn create_tally_ceremony_with(
             .initialization_scopes(&tenant_id, &election_event_id, uuid::Uuid::parse_str(post)?)
             .await?;
         // The Post's countries: its areas where voters vote (a ballot style).
+        let styled: HashSet<&str> = published_ballot_styles
+            .iter()
+            .map(|ballot_style| ballot_style.area_id.as_str())
+            .collect();
         let countries = area_ids
             .iter()
-            .filter(|area_id| {
-                published_ballot_styles
-                    .iter()
-                    .any(|ballot_style| ballot_style.area_id == **area_id)
-            })
+            .filter(|area_id| styled.contains(area_id.as_str()))
             .cloned()
             .collect();
         check_initialization_area_filter(
@@ -762,6 +767,7 @@ pub async fn create_tally_ceremony_with(
     }
 
     let initialization_country_coverage = if parsed_tally_type == TallyType::INITIALIZATION_REPORT {
+        let covered: HashSet<&str> = area_ids.iter().map(String::as_str).collect();
         Some(
             election_ids
                 .iter()
@@ -769,7 +775,7 @@ pub async fn create_tally_ceremony_with(
                     let countries: std::collections::BTreeSet<String> = published_ballot_styles
                         .iter()
                         .filter(|style| {
-                            style.election_id == *post && area_ids.contains(&style.area_id)
+                            style.election_id == *post && covered.contains(style.area_id.as_str())
                         })
                         .map(|style| style.area_id.clone())
                         .collect();

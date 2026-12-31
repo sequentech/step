@@ -85,6 +85,7 @@ fn closed_event(presentation: Value) -> InMemoryTallyCeremony {
     ceremony.add_election(
         serde_json::from_value(json!({
             "id": ELECTION, "tenant_id": TENANT, "election_event_id": EVENT,
+            "presentation": {"i18n": {"en": {"name": "Council"}}},
             "status": {"is_published": true, "voting_status": "CLOSED",
                        "allow_tally": "allowed", "init_report": "allowed"},
             "keys_ceremony_id": KEYS_CEREMONY,
@@ -258,6 +259,26 @@ async fn results_are_refused_while_a_box_is_not_published() {
         assert_eq!(started, created);
         assert_eq!(stored_status(&ceremony), Some("CONNECTED".into()));
     }
+}
+
+#[tokio::test]
+async fn a_refusal_shows_the_names_of_the_election_and_the_area() {
+    let ceremony = closed_event(seal_at_close());
+    ceremony.add_area(
+        serde_json::from_value(json!({
+            "id": "east", "tenant_id": TENANT, "election_event_id": EVENT, "name": "East Side",
+        }))
+        .unwrap(),
+    );
+    ceremony.add_ballot_style(published("east"));
+    for area_id in AREAS {
+        add_seal(&ceremony, area_id, Published);
+    }
+    assert_eq!(
+        refusal(create(&ceremony, ELECTORAL_RESULTS).await.unwrap_err()),
+        "Every ballot box must be sealed and its seal on the bulletin board before tallying. \
+         Not ready: Council: East Side (not sealed yet)."
+    );
 }
 
 #[tokio::test]
