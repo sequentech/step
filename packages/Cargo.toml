@@ -74,5 +74,23 @@ anyhow = "1.0"
 wbraid = { package = "braid", path = "wbraid/crates/braid", default-features = false }
 vsc = { path = "wbraid/crates/vsc" }
 
+# Debug builds check the tally boards' signatures and proofs too, on every tally
+# run: unoptimized, these crates make that orders of magnitude slower. Release
+# builds are unchanged.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.sha3]
+opt-level = 3
+
 [patch.crates-io]
 celery = { git = "https://github.com/Findeton/rusty-celery.git", rev = "7dfe34739d21a95754e34dedb5f10aa0a4f356ce" }
