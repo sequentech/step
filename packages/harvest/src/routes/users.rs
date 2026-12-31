@@ -68,8 +68,10 @@ use windmill::services::export::export_users::{
 };
 use windmill::services::external::utils::datafix_annotations;
 use windmill::services::keycloak_events::list_keycloak_events_by_type;
-use windmill::services::signing::actions::manual_verification::check_voter_reach;
-use windmill::services::signing::{SigningCaller, SigningError};
+use windmill::services::signing::actions::manual_verification::{
+    check_voter_reach, check_voters_reach,
+};
+use windmill::services::signing::{SigningCaller, SigningError, SigningResult};
 use windmill::services::tasks_execution::*;
 use windmill::services::users::list_users_has_voted;
 use windmill::services::users::{
@@ -235,6 +237,16 @@ pub async fn delete_user(
             input.election_event_id.as_deref(),
         ))],
     )?;
+    if let Some(election_event_id) = input.election_event_id.as_deref() {
+        ensure_voters_in_callers_posts(
+            services,
+            &claims,
+            &input.tenant_id,
+            election_event_id,
+            std::slice::from_ref(&input.user_id),
+        )
+        .await?;
+    }
     let realm = match input.election_event_id.as_ref() {
         Some(election_event_id) => {
             get_event_realm(&input.tenant_id, election_event_id)
@@ -444,6 +456,16 @@ async fn delete_users_response(
         .election_event_id
         .clone()
         .expect("tenant users returned above");
+    if !select_all {
+        ensure_voters_in_callers_posts(
+            services,
+            &claims,
+            &input.tenant_id,
+            &election_event_id,
+            input.users_id.as_deref().unwrap_or_default(),
+        )
+        .await?;
+    }
     let election_areas =
         if select_all && SigningCaller::from_claims(&claims).limited_to_posts()
         {
@@ -505,19 +527,23 @@ async fn delete_users_response(
         None
     };
     let task_execution = Some(
-        post(
-            &input.tenant_id,
-            Some(&election_event_id),
-            ETasksExecution::DELETE_VOTERS,
-            &executer_name,
-        )
-        .await
-        .map_err(|error| {
-            (
-                Status::InternalServerError,
-                format!("Failed to insert task execution record: {error:?}"),
+        services
+            .ledger
+            .post(
+                &input.tenant_id,
+                Some(&election_event_id),
+                ETasksExecution::DELETE_VOTERS,
+                &executer_name,
             )
-        })?,
+            .await
+            .map_err(|error| {
+                (
+                    Status::InternalServerError,
+                    format!(
+                        "Failed to insert task execution record: {error:?}"
+                    ),
+                )
+            })?,
     );
 
     let filter = if select_all {
@@ -548,8 +574,8 @@ async fn delete_users_response(
         None
     };
 
-    let celery_app = get_celery_app().await;
-    if let Err(err) = celery_app
+    if let Err(err) = services
+        .tasks
         .send_task(delete_users_task::delete_users::new(
             realm,
             if select_all { None } else { input.users_id },
@@ -561,11 +587,13 @@ async fn delete_users_response(
     {
         // Otherwise the row sits IN_PROGRESS forever with nothing to run it.
         if let Some(task_execution) = &task_execution {
-            let _ = update_fail(
-                task_execution,
-                &format!("Failed to enqueue the Delete Voters task: {err}"),
-            )
-            .await;
+            let _ = services
+                .ledger
+                .update_fail(
+                    task_execution,
+                    &format!("Failed to enqueue the Delete Voters task: {err}"),
+                )
+                .await;
         }
         return Ok(Json(DeleteUsersOutput {
             ids: None,
@@ -794,6 +822,71 @@ async fn authorize_voter_list_scope(
         None => None,
     };
     voter_list_scope(&caller, alias, links.as_deref())
+}
+
+/// [`check_voters_reach`] on the databases of `services`.
+async fn voters_reach(
+    services: &HarvestServices,
+    caller: &SigningCaller,
+    tenant: Uuid,
+    election_event: Uuid,
+    voters: &[String],
+) -> SigningResult<()> {
+    let hasura = services.databases.hasura().await;
+    let mut hasura: DbClient =
+        hasura.get().await.map_err(anyhow::Error::from)?;
+    let hasura_transaction = hasura.transaction().await?;
+    let keycloak = services.databases.keycloak().await;
+    let mut keycloak: DbClient =
+        keycloak.get().await.map_err(anyhow::Error::from)?;
+    let keycloak_transaction = keycloak.transaction().await?;
+    check_voters_reach(
+        &hasura_transaction,
+        &keycloak_transaction,
+        caller,
+        tenant,
+        election_event,
+        voters,
+    )
+    .await
+}
+
+fn voter_reach_error(error: SigningError) -> (Status, String) {
+    match error {
+        SigningError::Forbidden(message) => (Status::Forbidden, message),
+        other => (
+            Status::InternalServerError,
+            format!("Error checking the voter's Post: {other:?}"),
+        ),
+    }
+}
+
+/// Refuses a caller limited to certain Posts unless every one of `voters`
+/// belongs to them, the rule [`edit_user`] applies to the voter it edits.
+async fn ensure_voters_in_callers_posts(
+    services: &HarvestServices,
+    claims: &jwt::JwtClaims,
+    tenant_id: &str,
+    election_event_id: &str,
+    voters: &[String],
+) -> Result<(), (Status, String)> {
+    let caller = SigningCaller::from_claims(claims);
+    if !caller.limited_to_posts() {
+        return Ok(());
+    }
+    let parse = |id: &str| {
+        Uuid::parse_str(id)
+            .map_err(|error| (Status::BadRequest, error.to_string()))
+    };
+    voters_reach(
+        services,
+        &caller,
+        parse(tenant_id)?,
+        parse(election_event_id)?,
+        voters,
+    )
+    .await
+    .map_err(voter_reach_error)
 }
 
 /// Which voter lists of an election event a caller reads.
@@ -1882,15 +1975,7 @@ pub async fn edit_user(
                 &input.user_id,
             )
             .await
-            .map_err(|error| match error {
-                SigningError::Forbidden(message) => {
-                    EditUserError::from((Status::Forbidden, message))
-                }
-                other => EditUserError::from((
-                    Status::InternalServerError,
-                    format!("Error checking the voter's Post: {other:?}"),
-                )),
-            })?;
+            .map_err(voter_reach_error)?;
             // Nor moves a voter into another Post's area.
             if let Some(new_areas) = input
                 .attributes
@@ -3020,6 +3105,10 @@ mod account_audit_routes;
 #[cfg(test)]
 #[path = "../../tests/support/user_list_routes.rs"]
 mod user_list_routes;
+
+#[cfg(test)]
+#[path = "../../tests/support/voter_delete_routes.rs"]
+mod voter_delete_routes;
 
 #[cfg(test)]
 mod voter_list_scope_tests {

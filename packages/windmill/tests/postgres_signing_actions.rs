@@ -41,6 +41,7 @@ use windmill::services::signing::actions::configuration::{
     cancel_for_new_publication, gate_publication, publication_digest, publish, NO_CHANGES,
 };
 use windmill::services::signing::actions::initialize::{create_report_tally, gate_tally_creation};
+use windmill::services::signing::actions::manual_verification::check_voters_reach;
 use windmill::services::signing::actions::voter::{
     approve, cancel_for_rejection, gate_voter_approval, gate_voter_decision, VoterApprover,
     VoterDecision,
@@ -1391,6 +1392,98 @@ async fn an_area_voting_in_two_posts_needs_the_application_s_label() {
         InvalidReason::AmbiguousPost
     );
     tx.rollback().await.unwrap();
+}
+
+/// Acting on voters takes a reached Post for each of them: one voter of
+/// another Post, or whose Post is unknown, refuses the whole list without
+/// saying which voter it was. Callers without labels aren't limited.
+#[tokio::test]
+async fn a_labelled_caller_acts_on_a_list_only_if_every_voter_is_in_their_posts() {
+    for (label, _) in PRESETS {
+        let w = world(label).await;
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        // Links the world's area to its Post and creates the Keycloak tables.
+        application(&w, &tx).await;
+        let (other_area, other_post, contest) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        tx.execute(
+            "INSERT INTO sequent_backend.area (id, tenant_id, election_event_id, name)
+             VALUES ($1, $2, $3, 'Another country')",
+            &[&other_area, &w.tenant, &w.event],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, permission_label)
+             VALUES ($1, $2, $3, 'another-label')",
+            &[&other_post, &w.tenant, &w.event],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.contest (id, tenant_id, election_event_id, election_id)
+             VALUES ($1, $2, $3, $4)",
+            &[&contest, &w.tenant, &w.event, &other_post],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.area_contest (id, tenant_id, election_event_id, area_id, contest_id)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[&Uuid::new_v4(), &w.tenant, &w.event, &other_area, &contest],
+        )
+        .await
+        .unwrap();
+        for (voter, area) in [
+            ("mine", Some(w.area.to_string())),
+            ("also-mine", Some(w.area.to_string())),
+            ("elsewhere", Some(other_area.to_string())),
+            ("in-no-post", Some(Uuid::new_v4().to_string())),
+            ("not-an-id", Some("Madrid".to_owned())),
+            ("without-area", None),
+        ] {
+            tx.execute(
+                "INSERT INTO user_entity (id, enabled, realm_id) VALUES ($1, true, 'realm')",
+                &[&voter],
+            )
+            .await
+            .unwrap();
+            if let Some(area) = area {
+                tx.execute(
+                    "INSERT INTO user_attribute (name, value, user_id) VALUES ('area-id', $1, $2)",
+                    &[&area, &voter],
+                )
+                .await
+                .unwrap();
+            }
+        }
+
+        let limited = caller("ofov", &[], &[&w.label]);
+        let unlimited = caller("tenant-admin", &[], &[]);
+        let one = Some("This voter belongs to a Post you can't access.");
+        let several = Some("At least one of these voters belongs to a Post you can't access.");
+        for (who, voters, refusal) in [
+            (&limited, &["mine"][..], None),
+            (&limited, &["mine", "also-mine"], None),
+            (&limited, &["elsewhere"], one),
+            (&limited, &["in-no-post"], one),
+            (&limited, &["not-an-id"], one),
+            (&limited, &["without-area"], one),
+            (&limited, &["not-in-this-event"], one),
+            (&limited, &["mine", "elsewhere"], several),
+            (&unlimited, &["mine", "elsewhere", "in-no-post"], None),
+        ] {
+            let voters: Vec<String> = voters.iter().map(ToString::to_string).collect();
+            let result = check_voters_reach(&tx, &tx, who, w.tenant, w.event, &voters).await;
+            let refused = match result {
+                Ok(()) => None,
+                Err(SigningError::Forbidden(message)) => Some(message),
+                Err(other) => panic!("{voters:?}: {other:?}"),
+            };
+            assert_eq!(refused.as_deref(), refusal, "{label}: {voters:?}");
+        }
+        tx.rollback().await.unwrap();
+    }
 }
 
 /// COMELEC pairs each Post's official election with its TEST election on the
