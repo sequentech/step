@@ -5,7 +5,7 @@
 use super::aws_secret_manager::AwsSecretManager;
 use super::env_var_master_secret::EnvVarMasterSecret;
 use super::hashicorp_vault::HashiCorpVault;
-use super::Vault;
+use super::{Vault, ENV_LOCK};
 use std::env;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -17,8 +17,6 @@ use tracing_subscriber::fmt::format::FmtSpan;
 
 const SECRET_KEY: &str = "master_secret";
 const SECRET_VALUE: &str = "5ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7e75ec7";
-
-static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Clone, Default)]
 struct LogCapture(Arc<Mutex<Vec<u8>>>);

@@ -138,14 +138,17 @@ configuration field is required.
 | Locator tabs/logs            | `.ballot-locator-tabs`, `.ballot-lookup-tab`, `.ballot-lookup-panel`, `.cast-vote-logs-tab`, `.cast-vote-logs-panel`, `.cast-vote-logs-title`, `.cast-vote-logs-table`, `.cast-vote-logs-pagination`, `.cast-vote-log-copy-button`                                                                                                                                                                                                                                                           |
 
 The public ballot lookup page uses `.public-ballot-locator-content`,
-`.public-ballot-locator-note`, `.public-ballot-locator-status`,
-`.public-ballot-locator-checking`, `.public-ballot-locator-success`,
-`.public-ballot-locator-failure` (with `.public-ballot-locator-failure-text` and
-`.public-ballot-locator-failure-reasons`), `.public-ballot-locator-error`,
-`.public-ballot-locator-unavailable`, `.public-ballot-locator-form`,
-`.public-ballot-locator-input`, `.public-ballot-locator-input-error` and
-`.public-ballot-locator-button`. Its field also has `.ballot-id-field` and
-`.ballot-id-input`, and its button `.locate-ballot-button`.
+`.public-ballot-locator-event`, `.public-ballot-locator-note`,
+`.public-ballot-locator-status`, `.public-ballot-locator-checking`,
+`.public-ballot-locator-success`, `.public-ballot-locator-failure` (with
+`.public-ballot-locator-failure-text`, `.public-ballot-locator-failure-reasons`
+and `.public-ballot-locator-failure-other-election`),
+`.public-ballot-locator-error`, `.public-ballot-locator-unavailable`,
+`.public-ballot-locator-load-error`, `.public-ballot-locator-retry-button`,
+`.public-ballot-locator-form`, `.public-ballot-locator-input`,
+`.public-ballot-locator-input-error` and `.public-ballot-locator-button`. Its
+field also has `.ballot-id-field` and `.ballot-id-input`, and its button
+`.locate-ballot-button`.
 
 Validation messages also retain their [message-specific CSS hooks](./08-ballot-errors-custom-css.md).
 

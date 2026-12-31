@@ -10,8 +10,6 @@ import {ThemeProvider} from "@mui/material/styles"
 import BallotHash, {copyBallotHash, CopyBallotHashStatus} from "./BallotHash"
 import theme from "../../services/theme"
 
-jest.mock("../LinkBehavior/LinkBehavior", () => "a")
-
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({
         t: (key: string, values?: {ballotId: string}): string =>

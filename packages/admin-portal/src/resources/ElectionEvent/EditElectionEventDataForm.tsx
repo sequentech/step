@@ -51,6 +51,8 @@ import {
     EElectionEventLockedDown,
     EPlatformBrandingPolicy,
     EPublicBallotLookupPolicy,
+    EVoteNotificationPolicy,
+    EVoteNotificationRevotePolicy,
     EElectionEventEnrollment,
     EElectionEventOTP,
     EElectionEventContestEncryptionPolicy,
@@ -472,6 +474,9 @@ export const EditElectionEventDataForm: React.FC<{
             temp.presentation.number_format_policy ??= DEFAULT_NUMBER_FORMAT_POLICY
             temp.presentation.platform_branding_policy ??= EPlatformBrandingPolicy.SHOW
             temp.presentation.public_ballot_lookup_policy ??= EPublicBallotLookupPolicy.DISABLED
+            temp.presentation.vote_notification_policy ??= EVoteNotificationPolicy.DISABLED
+            temp.presentation.vote_notification_revote_policy ??=
+                EVoteNotificationRevotePolicy.FIRST_VOTE
 
             if (!temp.presentation.voting_portal_countdown_policy) {
                 temp.presentation.voting_portal_countdown_policy = {
@@ -803,6 +808,20 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EPublicBallotLookupPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.publicBallotLookupPolicy.options.${value}`),
+        }))
+    }
+
+    const voteNotificationPolicyChoices = () => {
+        return Object.values(EVoteNotificationPolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.voteNotificationPolicy.options.${value}`),
+        }))
+    }
+
+    const voteNotificationRevotePolicyChoices = () => {
+        return Object.values(EVoteNotificationRevotePolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.voteNotificationRevotePolicy.options.${value}`),
         }))
     }
 
@@ -2020,6 +2039,50 @@ export const EditElectionEventDataForm: React.FC<{
                                 source="presentation.otp"
                                 choices={otpChoices()}
                                 onChange={(value) => handleOtpChange(value)}
+                            />
+                        </Box>
+                        <Box>
+                            <Typography
+                                variant="body1"
+                                component="span"
+                                sx={{
+                                    padding: "1rem 0rem",
+                                    fontWeight: "bold",
+                                    margin: 0,
+                                    display: {xs: "none", sm: "block"},
+                                }}
+                            >
+                                {t("electionEventScreen.field.voteNotificationPolicy.policyLabel")}
+                            </Typography>
+                            <SelectInput
+                                source={"presentation.vote_notification_policy"}
+                                choices={voteNotificationPolicyChoices()}
+                                label={String(
+                                    t(
+                                        "electionEventScreen.field.voteNotificationPolicy.policyLabel"
+                                    )
+                                )}
+                                helperText={String(
+                                    t("electionEventScreen.field.voteNotificationPolicy.helperText")
+                                )}
+                                emptyText={undefined}
+                                validate={required()}
+                            />
+                            <SelectInput
+                                source={"presentation.vote_notification_revote_policy"}
+                                choices={voteNotificationRevotePolicyChoices()}
+                                label={String(
+                                    t(
+                                        "electionEventScreen.field.voteNotificationRevotePolicy.policyLabel"
+                                    )
+                                )}
+                                helperText={String(
+                                    t(
+                                        "electionEventScreen.field.voteNotificationRevotePolicy.helperText"
+                                    )
+                                )}
+                                emptyText={undefined}
+                                validate={required()}
                             />
                         </Box>
                     </AccordionDetails>

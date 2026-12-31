@@ -52,8 +52,8 @@ use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::connection;
 use sequent_core::services::keycloak::{
-    generate_client_secret, get_client_credentials, get_event_realm, replace_realm_ids,
-    KeycloakAdminClient,
+    generate_client_secret, get_client_credentials, get_event_realm, remove_unused_lookup_tables,
+    replace_realm_ids, KeycloakAdminClient,
 };
 use sequent_core::services::replace_uuids::replace_uuids;
 use sequent_core::slates::{check_election, InvalidSlates};
@@ -950,7 +950,9 @@ fn sanitize_imported_event_realm(
         IdpMapperPolicy::new(template, &realm, claim_source_attributes(template), scope);
     if let Some(idp_mappers) = realm.identity_provider_mappers.as_mut() {
         idp_mappers.retain(|mapper| {
-            if template_idp_mapper_keys.contains(&idp_mapper_key(mapper)) {
+            if template_idp_mapper_keys.contains(&idp_mapper_key(mapper))
+                && !IdpMapperPolicy::uses_imported_table(mapper)
+            {
                 return true;
             }
             let rejection = idp_mapper_policy.rejection(mapper);
@@ -963,6 +965,18 @@ fn sanitize_imported_event_realm(
             }
             keep
         });
+    }
+
+    // Tables of dropped mappers were never accepted, so a mapper added later
+    // must not find them.
+    if let Some(attributes) = realm.attributes.as_mut() {
+        remove_unused_lookup_tables(
+            attributes,
+            realm
+                .identity_provider_mappers
+                .as_deref()
+                .unwrap_or_default(),
+        );
     }
 
     // 9. User profile: users must not be able to edit the attributes the
@@ -3396,6 +3410,116 @@ mod imported_realm_sanitization_tests {
             config("area", "lookup.table"),
             format!("{new_area} = 01:0001..01:0100")
         );
+    }
+
+    /// The area mapper's table, moved to the realm.
+    fn with_realm_table(mut realm: RealmRepresentation, mapper_id: &str) -> RealmRepresentation {
+        let mapper = realm
+            .identity_provider_mappers
+            .iter_mut()
+            .flatten()
+            .find(|mapper| mapper.name.as_deref() == Some("area"))
+            .unwrap();
+        mapper.id = Some(mapper_id.to_string());
+        let config = mapper.config.as_mut().unwrap();
+        let table = config.remove("lookup.table").unwrap();
+        config.insert("lookup.table.name".to_string(), mapper_id.to_string());
+        realm
+            .attributes
+            .get_or_insert_default()
+            .insert(format!("idp-lookup-table.{mapper_id}"), table);
+        realm
+    }
+
+    fn lookup_tables(realm: &RealmRepresentation) -> Vec<(&String, &String)> {
+        realm
+            .attributes
+            .iter()
+            .flatten()
+            .filter(|(name, _)| name.starts_with("idp-lookup-table."))
+            .collect()
+    }
+
+    #[test]
+    fn a_table_kept_in_the_realm_follows_the_new_ids_through_an_import() {
+        let new_id = || uuid::Uuid::new_v4().to_string();
+        let (tenant, event, area, mapper_id) = (new_id(), new_id(), new_id(), new_id());
+        let mut realm = with_realm_table(brokered_realm(&tenant, &area), &mapper_id);
+        realm
+            .attributes
+            .as_mut()
+            .unwrap()
+            .insert("idp-lookup-table.unused".to_string(), format!("{area} = 1"));
+        let input = serde_json::json!({
+            "tenant_id": tenant,
+            "election_event": {
+                "id": event, "tenant_id": tenant, "is_archived": false,
+                "encryption_protocol": "RSA"
+            },
+            "elections": [], "contests": [], "candidates": [],
+            "areas": [{"id": area, "tenant_id": tenant, "election_event_id": event}],
+            "area_contests": [], "reports": [],
+            "keycloak_event_realm": realm,
+        });
+        let original: ImportElectionEventSchema = serde_json::from_value(input.clone()).unwrap();
+        let target_tenant = new_id();
+        let (imported, _) =
+            replace_ids(&input.to_string(), &original, None, target_tenant.clone()).unwrap();
+        let new_area = imported.areas[0].id.clone();
+        let scope = ImportedRealmScope {
+            tenant_id: target_tenant,
+            area_ids: HashSet::from([new_area.clone()]),
+        };
+        let sanitized = sanitize_imported_event_realm(
+            imported.keycloak_event_realm.as_ref().unwrap(),
+            &template_realm(),
+            ImportedRealmReconciliation::RejectForeignClaims,
+            &scope,
+        )
+        .expect("the realm table points at the imported event");
+
+        let mapper = sanitized
+            .identity_provider_mappers
+            .iter()
+            .flatten()
+            .find(|mapper| mapper.name.as_deref() == Some("area"))
+            .expect("the area mapper is kept");
+        let table_name = &mapper.config.as_ref().unwrap()["lookup.table.name"];
+        assert_eq!(
+            lookup_tables(&sanitized),
+            [(
+                &format!("idp-lookup-table.{table_name}"),
+                &format!("{new_area} = 01:0001..01:0100")
+            )]
+        );
+    }
+
+    #[test]
+    fn a_template_mapper_does_not_vouch_for_the_uploaded_table() {
+        let tenant_id = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5";
+        let own_area = "a2dbcb78-2f44-41d2-a698-4f5d531cf725";
+        let foreign_area = "dda7b96c-9a29-494a-8b86-02b000000003";
+        let scope = ImportedRealmScope {
+            tenant_id: tenant_id.to_string(),
+            area_ids: HashSet::from([own_area.to_string()]),
+        };
+        let template = with_realm_table(brokered_realm(tenant_id, own_area), "areas");
+        for (area, kept) in [(own_area, true), (foreign_area, false)] {
+            let uploaded = with_realm_table(brokered_realm(tenant_id, area), "areas");
+            assert_eq!(
+                uploaded.identity_provider_mappers,
+                template.identity_provider_mappers
+            );
+            let sanitized = sanitize_imported_event_realm(
+                &uploaded,
+                &template,
+                ImportedRealmReconciliation::AlignWithTemplate,
+                &scope,
+            )
+            .expect("sanitization succeeds");
+            assert_eq!(mapper_names(&sanitized).contains(&"area".to_string()), kept);
+            assert_eq!(lookup_tables(&sanitized).is_empty(), !kept);
+        }
     }
 
     #[test]

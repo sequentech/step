@@ -3,6 +3,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {TranslationType} from "./en"
 
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Saltar al contenido principal",
+    helpAbout: "Ayuda sobre {{topic}}",
+    copyToClipboard: "Copiar {{label}} al portapapeles",
+    previewMaterial: "Vista previa de {{title}}",
+    ballotsTable: "Papeletas",
+    ballotLocatorTabs: "Secciones del localizador de papeletas",
+    ballotIdLabel: "ID de voto",
+    votingProgress: "Progreso de la votación",
+    stepOf: "Paso {{current}} de {{total}}",
+    selectUpTo_one: "Seleccione hasta {{count}} opción",
+    selectUpTo_many: "Seleccione hasta {{count}} opciones",
+    selectUpTo_other: "Seleccione hasta {{count}} opciones",
+    selectExactly_one: "Seleccione {{count}} opción",
+    selectExactly_many: "Seleccione {{count}} opciones",
+    selectExactly_other: "Seleccione {{count}} opciones",
+    selectBetween: "Seleccione entre {{min}} y {{max}} opciones",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Funciona con <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Compruebe que su papeleta está en la urna",
+    description:
+        "Introduzca el ID de papeleta que aparece en su justificante para comprobar que su papeleta está registrada en la urna. No necesita iniciar sesión.",
+    note: "Esta comprobación solo indica si la papeleta está registrada. No muestra nada sobre su contenido.",
+    placeholder: "ID de papeleta de 64 caracteres",
+    check: "Comprobar",
+    checking: "Comprobando…",
+    invalidBallotId:
+        "Un ID de papeleta tiene 64 caracteres: dígitos del 0 al 9 y letras de la a a la f. Compruebe que lo ha copiado completo.",
+    found: "Su papeleta está registrada en la urna. ID de papeleta: {{ballotId}}",
+    notFound:
+        "No hay ninguna papeleta con el ID {{ballotId}} registrada en la urna de esta elección.",
+    notFoundReasons:
+        "Compruebe que el ID de papeleta está bien escrito. Tenga en cuenta también que una papeleta auditada nunca está en la urna: auditar una papeleta la anula en lugar de emitirla, por lo que solo se puede encontrar el ID de la papeleta que emitió después.",
+    notFoundOtherElection:
+        "Esta página solo comprueba la elección del enlace o código QR que ha abierto. Si ha votado en más de una elección, utilice el enlace o el código QR del justificante de la papeleta que quiera comprobar.",
+    invalidLink:
+        "Este enlace no es válido. Vuelva a abrir el enlace o a escanear el código QR de su justificante.",
+    error: "No se ha podido comprobar su papeleta en este momento. Inténtelo de nuevo más tarde.",
+    unavailable: "Esta comprobación no está disponible para esta elección.",
+    loadError:
+        "No se ha podido cargar la información de esta elección. Compruebe su conexión e inténtelo de nuevo. Si sigue fallando, compruebe que el enlace está completo.",
+    retry: "Reintentar",
+}
+
 const spanishTranslation: TranslationType = {
     translations: {
         common: {
@@ -10,24 +60,7 @@ const spanishTranslation: TranslationType = {
             showMore: "Mostrar más",
             showLess: "Mostrar menos",
         },
-        a11y: {
-            skipToContent: "Saltar al contenido principal",
-            helpAbout: "Ayuda sobre {{topic}}",
-            copyToClipboard: "Copiar {{label}} al portapapeles",
-            previewMaterial: "Vista previa de {{title}}",
-            ballotsTable: "Papeletas",
-            ballotLocatorTabs: "Secciones del localizador de papeletas",
-            ballotIdLabel: "ID de voto",
-            votingProgress: "Progreso de la votación",
-            stepOf: "Paso {{current}} de {{total}}",
-            selectUpTo_one: "Seleccione hasta {{count}} opción",
-            selectUpTo_many: "Seleccione hasta {{count}} opciones",
-            selectUpTo_other: "Seleccione hasta {{count}} opciones",
-            selectExactly_one: "Seleccione {{count}} opción",
-            selectExactly_many: "Seleccione {{count}} opciones",
-            selectExactly_other: "Seleccione {{count}} opciones",
-            selectBetween: "Seleccione entre {{min}} y {{max}} opciones",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "Alternar lista {{listTitle}}",
             showCandidates: "Mostrar candidatos",
@@ -45,9 +78,7 @@ const spanishTranslation: TranslationType = {
             confirmation: "Confirmación",
             audit: "Auditar",
         },
-        footer: {
-            poweredBy: "Funciona con <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -551,23 +582,7 @@ const spanishTranslation: TranslationType = {
                 cleared: "Selecciones borradas para {{contest}}.",
             },
         },
-        publicBallotLocator: {
-            title: "Compruebe que su papeleta está en la urna",
-            description:
-                "Introduzca el ID de papeleta que aparece en su justificante para comprobar que su papeleta está registrada en la urna. No necesita iniciar sesión.",
-            note: "Esta comprobación solo indica si la papeleta está registrada. No muestra nada sobre su contenido.",
-            placeholder: "ID de papeleta de 64 caracteres",
-            check: "Comprobar",
-            checking: "Comprobando…",
-            invalidBallotId:
-                "Un ID de papeleta tiene 64 caracteres: dígitos del 0 al 9 y letras de la a a la f. Compruebe que lo ha copiado completo.",
-            found: "Su papeleta está registrada en la urna. ID de papeleta: {{ballotId}}",
-            notFound: "No hay ninguna papeleta con el ID {{ballotId}} registrada en la urna.",
-            notFoundReasons:
-                "Compruebe que el ID de papeleta está bien escrito. Tenga en cuenta también que una papeleta auditada nunca está en la urna: auditar una papeleta la anula en lugar de emitirla, por lo que solo se puede encontrar el ID de la papeleta que emitió después.",
-            error: "No se ha podido comprobar su papeleta en este momento. Inténtelo de nuevo más tarde.",
-            unavailable: "Esta comprobación no está disponible para esta elección.",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Encuentre su papeleta",
             titleResult: "Resultados de su búsqueda de Papeleta",

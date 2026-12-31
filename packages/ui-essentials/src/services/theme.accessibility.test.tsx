@@ -11,8 +11,6 @@ import {faCircleQuestion} from "@fortawesome/free-solid-svg-icons"
 import IconButton from "../components/IconButton/IconButton"
 import theme from "./theme"
 
-jest.mock("../components/LinkBehavior/LinkBehavior", () => "a")
-
 const focusWithKeyboard = async (element: HTMLElement) => {
     fireEvent.keyDown(document, {key: "Tab"})
     await act(async () => element.focus())

@@ -335,6 +335,107 @@ const tagalogTranslation: TranslationType = {
             errors: {
                 invalidGapiKey: "Hindi wastong format ng Google Calendar Service Account Key",
             },
+            voteNotifications: {
+                title: "Mga abiso ng boto",
+                subtitle:
+                    "Magpadala ng pinirmahang abiso sa isang panlabas na receiver kapag nagbigay ng balota ang mga botante, ayon sa patakaran sa abiso ng boto ng bawat election event.",
+                loadError: "Hindi ma-load ang mga setting ng abiso ng boto: {{error}}",
+                noAnswer: "Walang sagot ang server",
+                save: "I-save ang mga setting ng abiso ng boto",
+                saved: "Na-save ang mga setting ng abiso ng boto",
+                saveError: "Hindi ma-save ang mga setting ng abiso ng boto: {{error}}",
+                errors: {
+                    missingReceiver: "Kailangan ang endpoint, issuer at audience.",
+                    invalidRetryWindow: "Ang retry window ay dapat buong bilang ng segundo.",
+                },
+                policy: {
+                    label: "Patakaran ng tenant",
+                    helperText:
+                        "Habang naka-disable, walang election event ng tenant ang nagpapadala ng abiso at nananatili ang mga setting. Habang naka-enable, nag-aabiso ang bawat election event ayon sa sarili nitong patakaran sa abiso ng boto.",
+                    options: {
+                        disabled: "Naka-disable",
+                        enabled: "Naka-enable",
+                    },
+                },
+                receiver: {
+                    title: "Receiver",
+                    endpoint: "Endpoint",
+                    endpointHelp: "HTTPS na address kung saan ipinapadala ang mga abiso.",
+                    issuer: "Issuer",
+                    issuerHelp: "Ang iss claim ng bawat abiso, ayon sa napagkasunduan sa receiver.",
+                    audience: "Audience",
+                    audienceHelp:
+                        "Ang aud claim ng bawat abiso, ayon sa napagkasunduan sa receiver.",
+                    retryWindow: "Retry window (segundo)",
+                    retryWindowHelp:
+                        "Gaano katagal sinusubukang muli ang isang abiso, binibilang mula sa boto nito. Kapag walang laman, {{seconds}} segundo (isang araw).",
+                    retryableCodes: "Mga 401 code na susubukang muli",
+                    retryableCodesHelp:
+                        "Mga code ng 401 na sagot na sinusubukang muli, pinaghihiwalay ng kuwit o bagong linya. Kapag walang laman, sinusubukang muli ang bawat 401.",
+                    retryableCodesNoneHelp:
+                        "Walang laman ang nakaimbak na listahan, kaya walang 401 na sinusubukang muli. Ilagay ang mga code ng mga susubukang muli, pinaghihiwalay ng kuwit o bagong linya.",
+                    trustedCertificates: "Mga pinagkakatiwalaang sertipiko (PEM)",
+                    trustedCertificatesHelp:
+                        "Mga sertipiko na ginagamit upang pagkatiwalaan ang endpoint bukod sa mga pampublikong certificate authority, para sa endpoint na may self-signed na sertipiko o inisyu ng pribadong authority. Kung hindi, iwanang walang laman.",
+                },
+                keys: {
+                    title: "Mga signing key",
+                    helperText:
+                        "Pinipirmahan ang mga abiso gamit ang pinakabagong key na aktibo na. Ibigay sa receiver ang public key ng bawat key. Hindi kailanman ipinapakita ang mga private key.",
+                    empty: "Wala pang signing key.",
+                    kid: "Key ID",
+                    alg: "Algorithm",
+                    activeFrom: "Aktibo mula",
+                    fingerprint: "SHA-256 fingerprint",
+                    actions: "Mga aksyon",
+                    copy: "Kopyahin ang public key",
+                    download: "I-download ang public key",
+                    copied: "Nakopya ang public key",
+                    copyError: "Hindi makopya ang public key",
+                    importButton: "Mag-import ng key",
+                },
+                importDialog: {
+                    title: "Mag-import ng signing key",
+                    generateHelp: "Gawin ang key sa sarili mong computer, halimbawa gamit ang:",
+                    secretNotice:
+                        "Isang beses lamang ipinapadala ang private key at itinatago sa mga secret ng platform. Hindi na ito mababasa muli o mapapalitan.",
+                    kidHelp:
+                        "1 hanggang 64 na titik, numero, '-', '_' o '.'. Hindi na magagamit muli ang isang key ID.",
+                    activeFromHelp:
+                        "Kung kailan magsisimulang pumirma ng mga abiso ang key, sa iyong lokal na oras.",
+                    privateKey: "Private key (PEM)",
+                    chooseFile: "I-load mula sa file",
+                    fileReadError: "Hindi mabasa ang file",
+                    invalidKid:
+                        "Ang key ID ay dapat 1 hanggang 64 na titik, numero, '-', '_' o '.'.",
+                    invalidActiveFrom: "Piliin kung kailan magiging aktibo ang key.",
+                    missingPrivateKey: "I-paste o i-load ang private key.",
+                    submit: "Mag-import",
+                    error: "Hindi ma-import ang key: {{error}}",
+                    success:
+                        "Na-import ang key na {{kid}}. Magkakabisa ito kapag na-save ang mga setting ng abiso ng boto.",
+                },
+                status: {
+                    title: "Status ng paghahatid",
+                    electionEvent: "Election event",
+                    pending: "Nakabinbin",
+                    delivered: "Naihatid",
+                    failed: "Nabigo",
+                    expired: "Nag-expire",
+                    notDue: "Hindi kailangan",
+                    oldestPending: "Pinakalumang nakabinbing boto",
+                    none: "Wala",
+                    refresh: "I-refresh",
+                    loadError: "Hindi ma-load ang status: {{error}}",
+                    eventsLoadError: "Hindi ma-load ang mga election event: {{error}}",
+                },
+                reconciliation: {
+                    download: "I-download ang reconciliation",
+                    helperText:
+                        "Ang reconciliation ay dokumentong pinirmahan gamit ang aktibong key na naglilista ng mga abiso na tumutugma sa mga boto ng election event, upang ihambing sa natanggap ng receiver.",
+                    error: "Hindi ma-download ang reconciliation: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -609,6 +710,25 @@ const tagalogTranslation: TranslationType = {
                     options: {
                         disabled: "Naka-disable",
                         enabled: "Naka-enable",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Mga abiso ng boto",
+                    helperText:
+                        "Kung inaabisuhan sa receiver ng tenant ang mga boto ng election event na ito gamit ang pinirmahang abiso. Naibigay ang lahat ng balota: isang abiso bawat botante, kapag naibigay na niya ang lahat ng balotang available sa kanya sa event. Bawat halalan: isang abiso bawat botante at halalan, kapag nagbigay siya ng balota rito. Inaabisuhan lamang ang mga boto kung naka-enable din ang mga abiso ng boto ng tenant (Settings → Integrations).",
+                    options: {
+                        "disabled": "Naka-disable",
+                        "all-ballots-cast": "Naibigay ang lahat ng balota",
+                        "each-election": "Bawat halalan",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Mga abiso ng boto kapag bumoto muli",
+                    helperText:
+                        "Unang boto: hindi na muling inaabisuhan ang botanteng bumoto muli. Bawat boto: nagpapadala rin ng sariling abiso ang bawat sumunod na wastong boto. Nalalapat lamang kapag naka-on ang mga abiso ng boto.",
+                    options: {
+                        "first-vote": "Unang boto",
+                        "every-vote": "Bawat boto",
                     },
                 },
                 showCastVoteLogs: {
@@ -914,6 +1034,54 @@ const tagalogTranslation: TranslationType = {
                         "Hindi mo maaaring ipagpatuloy ang seremonya dahil walang napiling halalan o ang halalan ay hindi pa na-publish.",
                     ceremonyDisabled:
                         "Hindi mo maaaring ipagpatuloy ang seremonya dahil ang tally session ay hindi konektado o ang pagsisimula ng seremonya ay hindi pinapayagan.",
+                },
+            },
+            idpAreaMapping: {
+                title: "Pagtatalaga ng Lugar ayon sa IdP",
+                subtitle: "Lugar ng mga botanteng nagla-log in sa pamamagitan ng identity provider",
+                empty: "Walang identity provider ng halalang ito ang nagtatalaga ng lugar sa mga botante. Magdagdag muna ng area mapper sa identity provider sa Keycloak.",
+                loadError: "Error sa pag-load ng pagtatalaga ng lugar",
+                keyFormat: "Format ng key:",
+                summary:
+                    "Mga key at range: {{keys}}. Mga lugar na may key: {{areas}}. Mga lugar na walang key: {{unmapped}}.",
+                unmappedAreas: "Walang key: {{areas}}.",
+                moreAreas: "At {{areas}} pa.",
+                keycloakTooOld:
+                    "Kailangang i-upgrade ang Keycloak bago makapag-import ng pagtatalaga. Magbibigay ng maling lugar sa mga botante ang kasalukuyang bersyon nito.",
+                invalidTable:
+                    "Hindi makakapag-log in ang mga botante sa pagtatalagang ito: {{error}}",
+                unknownAreas: "Mga lugar sa pagtatalagang ito na wala sa halalan: {{areas}}.",
+                storedInMapper:
+                    "Binabasa ng bawat pag-log in ang pagtatalagang ito mula sa database, na mabagal kapag malaki. Upang manatili ito sa memorya, i-export ito at i-import muli.",
+                export: "I-export ang CSV",
+                exportUnmapped: "I-export ang mga lugar na walang key",
+                exportError: "Error sa pag-export ng pagtatalaga ng lugar",
+                import: "Mag-import ng CSV",
+                importError: "Error sa pag-import ng pagtatalaga ng lugar",
+                importSuccess: "Napalitan ang pagtatalaga ng lugar",
+                fileFormat:
+                    "Kailangan ng CSV file ang mga column na key at area_id. Maaaring range ang isang key, tulad ng 09:0001..0420.",
+                fileErrors: "May mga error ang file, kaya walang binago. Mga error: {{errors}}.",
+                line: "Linya {{line}}:",
+                confirm: {
+                    title: "Palitan ang pagtatalaga ng lugar?",
+                    changes:
+                        "Kumpara sa kasalukuyang pagtatalaga, mga key at range na idinagdag: {{added}}, inalis: {{removed}}, inilipat sa ibang lugar: {{moved}}.",
+                    replaces: "Papalitan ng file ang buong pagtatalaga.",
+                    loggedInVoters:
+                        "Maaaring magkaroon ng ibang lugar ang mga botanteng nakapag-log in na sa susunod nilang pag-log in. Iwasang palitan ang pagtatalaga habang may botohan.",
+                    everyKeycloakNode:
+                        "Magpatuloy lamang kung na-upgrade na ang lahat ng Keycloak node. Magbibigay ng maling lugar sa mga botante ang node na may mas lumang bersyon.",
+                    ok: "Palitan",
+                },
+                errors: {
+                    MISSING_COLUMNS: "Kailangan ng file ang mga column na key at area_id.",
+                    MALFORMED_ROW: "Kailangan ng row ang isang key at isang lugar.",
+                    INVALID_KEY: "Hindi wasto ang key na '{{value}}'.",
+                    CONFLICTING_KEY: "Nakatalaga na sa ibang lugar ang key na '{{value}}'.",
+                    OVERLAPPING_RANGE: "Nag-o-overlap sa ibang range ang range na '{{value}}'.",
+                    UNKNOWN_AREA: "Wala sa halalang ito ang lugar na '{{value}}'.",
+                    EMPTY_FILE: "Walang row ang file.",
                 },
             },
             importAreas: {
@@ -1376,6 +1544,7 @@ const tagalogTranslation: TranslationType = {
                 "tenant-create": "Lumikha ng Tenant",
                 "tenant-read": "Basahin ang Tenant",
                 "tenant-write": "I-edit ang Tenant",
+                "vote-notification-write": "I-configure ang mga Abiso ng Boto",
                 "tenant-delete": "Tanggalin ang Tenant",
                 "election-event-create": "Lumikha ng Kaganapan ng Halalan",
                 "election-event-read": "Basahin ang Kaganapan ng Halalan",

@@ -333,6 +333,109 @@ const galegoTranslation: TranslationType = {
             errors: {
                 invalidGapiKey: "Formato de Clave de Conta de Servizo de Google Calendar inválido",
             },
+            voteNotifications: {
+                title: "Notificacións de votos",
+                subtitle:
+                    "Envía unha notificación asinada a un receptor externo cando os votantes emiten as súas papeletas, segundo a política de notificacións de votos de cada evento electoral.",
+                loadError:
+                    "Non se puido cargar a configuración de notificacións de votos: {{error}}",
+                noAnswer: "O servidor non deu resposta",
+                save: "Gardar a configuración de notificacións de votos",
+                saved: "Configuración de notificacións de votos gardada",
+                saveError:
+                    "Non se puido gardar a configuración de notificacións de votos: {{error}}",
+                errors: {
+                    missingReceiver: "O endpoint, o emisor e a audiencia son obrigatorios.",
+                    invalidRetryWindow:
+                        "A xanela de reintentos debe ser un número enteiro de segundos.",
+                },
+                policy: {
+                    label: "Política do inquilino",
+                    helperText:
+                        "Mentres estea desactivada, ningún evento electoral do inquilino envía notificacións e a configuración consérvase. Mentres estea activada, cada evento electoral notifica segundo a súa propia política de notificacións de votos.",
+                    options: {
+                        disabled: "Desactivadas",
+                        enabled: "Activadas",
+                    },
+                },
+                receiver: {
+                    title: "Receptor",
+                    endpoint: "Endpoint",
+                    endpointHelp: "Enderezo HTTPS ao que se envían as notificacións.",
+                    issuer: "Emisor",
+                    issuerHelp: "A claim iss de cada notificación, acordada co receptor.",
+                    audience: "Audiencia",
+                    audienceHelp: "A claim aud de cada notificación, acordada co receptor.",
+                    retryWindow: "Xanela de reintentos (segundos)",
+                    retryWindowHelp:
+                        "Durante canto tempo se reintenta unha notificación, contado desde o seu voto. Baleiro significa {{seconds}} segundos (un día).",
+                    retryableCodes: "Códigos 401 que reintentar",
+                    retryableCodesHelp:
+                        "Códigos das respostas 401 que se reintentan, separados por comas ou saltos de liña. Baleiro significa que se reintenta calquera 401.",
+                    retryableCodesNoneHelp:
+                        "A lista gardada está baleira, así que non se reintenta ningún 401. Introduce os códigos dos que se deben reintentar, separados por comas ou saltos de liña.",
+                    trustedCertificates: "Certificados de confianza (PEM)",
+                    trustedCertificatesHelp:
+                        "Certificados cos que se confía no endpoint ademais das autoridades de certificación públicas, para un endpoint cun certificado autoasinado ou emitido por unha autoridade privada. Se non, déixao baleiro.",
+                },
+                keys: {
+                    title: "Claves de sinatura",
+                    helperText:
+                        "As notificacións asínanse coa clave máis recente que xa está activa. Entrega ao receptor a clave pública de cada clave. As claves privadas nunca se amosan.",
+                    empty: "Aínda non hai claves de sinatura.",
+                    kid: "ID de clave",
+                    alg: "Algoritmo",
+                    activeFrom: "Activa desde",
+                    fingerprint: "Pegada SHA-256",
+                    actions: "Accións",
+                    copy: "Copiar a clave pública",
+                    download: "Descargar a clave pública",
+                    copied: "Clave pública copiada",
+                    copyError: "Non se puido copiar a clave pública",
+                    importButton: "Importar clave",
+                },
+                importDialog: {
+                    title: "Importar clave de sinatura",
+                    generateHelp: "Xera a clave no teu propio equipo, por exemplo con:",
+                    secretNotice:
+                        "A clave privada envíase unha soa vez e gárdase nos segredos da plataforma. Non se pode volver ler nin substituír.",
+                    kidHelp:
+                        "De 1 a 64 letras, díxitos, '-', '_' ou '.'. Un ID de clave non se pode reutilizar.",
+                    activeFromHelp:
+                        "Cando comeza a clave a asinar notificacións, na túa hora local.",
+                    privateKey: "Clave privada (PEM)",
+                    chooseFile: "Cargar desde un ficheiro",
+                    fileReadError: "Non se puido ler o ficheiro",
+                    invalidKid:
+                        "O ID de clave debe ter de 1 a 64 letras, díxitos, '-', '_' ou '.'.",
+                    invalidActiveFrom: "Escolle cando se activa a clave.",
+                    missingPrivateKey: "Pega ou carga a clave privada.",
+                    submit: "Importar",
+                    error: "Non se puido importar a clave: {{error}}",
+                    success:
+                        "Clave {{kid}} importada. Aplícase cando se garde a configuración de notificacións de votos.",
+                },
+                status: {
+                    title: "Estado de entrega",
+                    electionEvent: "Evento electoral",
+                    pending: "Pendentes",
+                    delivered: "Entregadas",
+                    failed: "Fallidas",
+                    expired: "Caducadas",
+                    notDue: "Non corresponde",
+                    oldestPending: "Voto pendente máis antigo",
+                    none: "Ningún",
+                    refresh: "Actualizar",
+                    loadError: "Non se puido cargar o estado: {{error}}",
+                    eventsLoadError: "Non se puideron cargar os eventos electorais: {{error}}",
+                },
+                reconciliation: {
+                    download: "Descargar a conciliación",
+                    helperText:
+                        "A conciliación é un documento asinado coa clave activa que lista as notificacións que corresponden aos votos do evento electoral, para comparalas co que recibiu o receptor.",
+                    error: "Non se puido descargar a conciliación: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -604,6 +707,25 @@ const galegoTranslation: TranslationType = {
                     options: {
                         disabled: "Desactivada",
                         enabled: "Activada",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Notificacións de votos",
+                    helperText:
+                        "Se os votos deste evento electoral se notifican ao receptor do inquilino cunha notificación asinada. Todas as papeletas emitidas: unha notificación por votante, cando emitiu todas as papeletas dispoñibles para el no evento. Cada elección: unha notificación por votante e elección, cando emite unha papeleta nela. Os votos só se notifican se as notificacións de votos do inquilino tamén están activadas (Configuración → Integracións).",
+                    options: {
+                        "disabled": "Desactivadas",
+                        "all-ballots-cast": "Todas as papeletas emitidas",
+                        "each-election": "Cada elección",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Notificacións de votos ao volver votar",
+                    helperText:
+                        "Primeiro voto: un votante que volve votar non se notifica de novo. Cada voto: cada voto válido posterior tamén envía a súa propia notificación. Só se aplica cando as notificacións de votos están activadas.",
+                    options: {
+                        "first-vote": "Primeiro voto",
+                        "every-vote": "Cada voto",
                     },
                 },
                 showCastVoteLogs: {
@@ -910,6 +1032,54 @@ const galegoTranslation: TranslationType = {
                         "No puedes continuar con la ceremonia porque no se han seleccionado elecciones o las elecciones no están publicadas.",
                     ceremonyDisabled:
                         "No puedes continuar con la ceremonia porque la sesión de recuento no está conectada o el inicio de la ceremonia no está permitido.",
+                },
+            },
+            idpAreaMapping: {
+                title: "Asignación de áreas por IdP",
+                subtitle: "Área dos votantes que inician sesión cun provedor de identidade",
+                empty: "Ningún provedor de identidade deste evento electoral asigna áreas aos seus votantes. Engade primeiro un mapeador de áreas ao provedor de identidade en Keycloak.",
+                loadError: "Erro ao cargar a asignación de áreas",
+                keyFormat: "Formato da clave:",
+                summary:
+                    "Claves e rangos: {{keys}}. Áreas con clave: {{areas}}. Áreas sen clave: {{unmapped}}.",
+                unmappedAreas: "Sen clave: {{areas}}.",
+                moreAreas: "E {{areas}} máis.",
+                keycloakTooOld:
+                    "Hai que actualizar Keycloak antes de importar unha asignación. A súa versión actual daría aos votantes unha área incorrecta.",
+                invalidTable: "Os votantes non poden iniciar sesión con esta asignación: {{error}}",
+                unknownAreas:
+                    "Áreas desta asignación que non están no evento electoral: {{areas}}.",
+                storedInMapper:
+                    "Cada inicio de sesión le esta asignación da base de datos, o que é lento se é grande. Para mantela en memoria, expórtaa e impórtaa de novo.",
+                export: "Exportar CSV",
+                exportUnmapped: "Exportar áreas sen clave",
+                exportError: "Erro ao exportar a asignación de áreas",
+                import: "Importar CSV",
+                importError: "Erro ao importar a asignación de áreas",
+                importSuccess: "Asignación de áreas substituída",
+                fileFormat:
+                    "O ficheiro CSV necesita unha columna key e unha columna area_id. Unha clave pode ser un rango, como 09:0001..0420.",
+                fileErrors: "O ficheiro ten erros, así que non se cambiou nada. Erros: {{errors}}.",
+                line: "Liña {{line}}:",
+                confirm: {
+                    title: "Substituír a asignación de áreas?",
+                    changes:
+                        "Respecto á asignación actual, claves e rangos engadidos: {{added}}, eliminados: {{removed}}, movidos a outra área: {{moved}}.",
+                    replaces: "O ficheiro substitúe toda a asignación.",
+                    loggedInVoters:
+                        "Os votantes que xa iniciaron sesión poden recibir unha área distinta no seguinte inicio de sesión. Evita substituír a asignación durante a votación.",
+                    everyKeycloakNode:
+                        "Continúa só se se actualizaron todos os nodos de Keycloak. Un nodo cunha versión anterior daría aos votantes unha área incorrecta.",
+                    ok: "Substituír",
+                },
+                errors: {
+                    MISSING_COLUMNS: "O ficheiro necesita unha columna key e unha columna area_id.",
+                    MALFORMED_ROW: "A fila necesita unha clave e unha área.",
+                    INVALID_KEY: "A clave '{{value}}' non é válida.",
+                    CONFLICTING_KEY: "A clave '{{value}}' xa está asignada a outra área.",
+                    OVERLAPPING_RANGE: "O rango '{{value}}' solápase con outro rango.",
+                    UNKNOWN_AREA: "A área '{{value}}' non está neste evento electoral.",
+                    EMPTY_FILE: "O ficheiro non ten filas.",
                 },
             },
             importAreas: {
@@ -1370,6 +1540,7 @@ const galegoTranslation: TranslationType = {
                 "tenant-create": "Crear Inquilino",
                 "tenant-read": "Leer Inquilino",
                 "tenant-write": "Editar Inquilino",
+                "vote-notification-write": "Configurar Notificacións de Votos",
                 "tenant-delete": "Eliminar Inquilino",
                 "election-event-create": "Crear Evento Electoral",
                 "election-event-read": "Leer Evento Electoral",

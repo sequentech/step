@@ -71,7 +71,10 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
   private static final List<ProviderConfigProperty> CONFIG_PROPERTIES = buildConfigProperties();
 
   private record CachedSettings(
-      Map<String, String> config, MapperSettings settings, RuntimeException error) {}
+      Map<String, String> config,
+      String realmTable,
+      MapperSettings settings,
+      RuntimeException error) {}
 
   static final int SETTINGS_CACHE_SIZE = 128;
 
@@ -128,6 +131,17 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
                 + " Ranges apply to the last run of digits. A key with no row is a miss. Without a"
                 + " table, the joined value is stored.",
             ProviderConfigProperty.TEXT_TYPE,
+            null,
+            null),
+        property(
+            MapperSettings.LOOKUP_TABLE_NAME,
+            "Lookup table name",
+            "Optional, instead of the lookup table above: the name of a table kept in the realm"
+                + " attribute '"
+                + MapperSettings.LOOKUP_TABLE_ATTRIBUTE_PREFIX
+                + "<name>', in the same format. Keycloak keeps realm attributes in memory, so a"
+                + " large table isn't read from the database on every login.",
+            ProviderConfigProperty.STRING_TYPE,
             null,
             null),
         property(
@@ -226,27 +240,35 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
     return true;
   }
 
-  static MapperSettings settings(IdentityProviderMapperModel mapperModel) {
+  /**
+   * Parsed settings of a mapper. A named table comes from the realm, which Keycloak caches on each
+   * node, while the mapper itself is loaded from the database on every login.
+   */
+  static MapperSettings settings(IdentityProviderMapperModel mapperModel, RealmModel realm) {
     Map<String, String> config =
         mapperModel.getConfig() == null ? Map.of() : mapperModel.getConfig();
+    String tableAttribute = MapperSettings.lookupTableAttribute(config);
+    String realmTable = tableAttribute == null ? null : realm.getAttribute(tableAttribute);
     String key =
         mapperModel.getId() != null
             ? mapperModel.getId()
             : mapperModel.getIdentityProviderAlias() + "/" + mapperModel.getName();
     CachedSettings cached = SETTINGS_CACHE.get(key);
-    if (cached == null || !cached.config().equals(config)) {
+    if (cached == null
+        || !cached.config().equals(config)
+        || !Objects.equals(cached.realmTable(), realmTable)) {
       Map<String, String> copy = new HashMap<>(config);
       long start = System.nanoTime();
       try {
-        MapperSettings parsed = MapperSettings.parse(copy);
-        cached = new CachedSettings(copy, parsed, null);
+        MapperSettings parsed = MapperSettings.parse(copy, realmTable);
+        cached = new CachedSettings(copy, realmTable, parsed, null);
         log.infof(
             "Parsed mapper %s: %d table entries in %d ms",
             key,
             parsed.table() == null ? 0 : parsed.table().size(),
             (System.nanoTime() - start) / 1_000_000);
       } catch (RuntimeException e) {
-        cached = new CachedSettings(copy, null, e);
+        cached = new CachedSettings(copy, realmTable, null, e);
         log.errorf("Invalid configuration in mapper %s: %s", key, e.getMessage());
       }
       SETTINGS_CACHE.put(key, cached);
@@ -311,11 +333,12 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
   /** Value to store, or {@code null} to leave the target unset. */
   private String resolve(
       KeycloakSession session,
+      RealmModel realm,
       IdentityProviderMapperModel mapperModel,
       BrokeredIdentityContext context) {
     MapperSettings settings;
     try {
-      settings = settings(mapperModel);
+      settings = settings(mapperModel, realm);
     } catch (RuntimeException e) {
       throw rejection(
           session, context, Response.Status.INTERNAL_SERVER_ERROR, CONFIG_ERROR_MESSAGE);
@@ -356,12 +379,12 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
       RealmModel realm,
       IdentityProviderMapperModel mapperModel,
       BrokeredIdentityContext context) {
-    String value = resolve(session, mapperModel, context);
+    String value = resolve(session, realm, mapperModel, context);
     // Store a marker for a null value so later phases don't resolve again.
     context
         .getContextData()
         .put(resolutionKey(mapperModel), value == null ? Unset.INSTANCE : value);
-    MapperSettings settings = settings(mapperModel);
+    MapperSettings settings = settings(mapperModel, realm);
     if (settings.target() == Target.USERNAME) {
       if (value != null) {
         context.setModelUsername(value);
@@ -391,6 +414,7 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
 
   private String resolved(
       KeycloakSession session,
+      RealmModel realm,
       IdentityProviderMapperModel mapperModel,
       BrokeredIdentityContext context) {
     Object stored = context.getContextData().get(resolutionKey(mapperModel));
@@ -400,7 +424,7 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
     if (stored instanceof String value) {
       return value;
     }
-    return resolve(session, mapperModel, context);
+    return resolve(session, realm, mapperModel, context);
   }
 
   @Override
@@ -410,11 +434,11 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
       UserModel user,
       IdentityProviderMapperModel mapperModel,
       BrokeredIdentityContext context) {
-    MapperSettings settings = settings(mapperModel);
+    MapperSettings settings = settings(mapperModel, realm);
     if (settings.target() != Target.USER_ATTRIBUTE) {
       return;
     }
-    String value = resolved(session, mapperModel, context);
+    String value = resolved(session, realm, mapperModel, context);
     if (value != null) {
       write(user, settings.targetAttribute(), value);
     }
@@ -427,12 +451,12 @@ public class AttributeLookupMapper extends AbstractIdentityProviderMapper {
       UserModel user,
       IdentityProviderMapperModel mapperModel,
       BrokeredIdentityContext context) {
-    MapperSettings settings = settings(mapperModel);
+    MapperSettings settings = settings(mapperModel, realm);
     if (settings.target() != Target.USER_ATTRIBUTE) {
       return;
     }
     String attribute = settings.targetAttribute();
-    String value = resolved(session, mapperModel, context);
+    String value = resolved(session, realm, mapperModel, context);
     if (value != null) {
       write(user, attribute, value);
     } else {

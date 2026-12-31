@@ -51,6 +51,9 @@ CREATE INDEX cast_vote_participation_election_idx
 CREATE TABLE sequent_backend.area (
     id uuid PRIMARY KEY, tenant_id uuid, election_event_id uuid, presentation jsonb
 );
+CREATE TABLE sequent_backend.tenant (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), settings jsonb
+);
 CREATE TABLE sequent_backend.election_event (
     id uuid PRIMARY KEY, tenant_id uuid, presentation jsonb, bulletin_board_reference text
 );

@@ -10,9 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -25,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -38,6 +43,8 @@ import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.credential.hash.PasswordHashProvider;
 import org.keycloak.credential.hash.Pbkdf2PasswordHashProvider;
+import org.keycloak.events.EventBuilder;
+import org.keycloak.events.EventType;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -45,6 +52,7 @@ import org.keycloak.representations.userprofile.config.UPConfig;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.userprofile.UserProfileProvider;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 class LookupAndUpdateUserServiceTokenTest {
   private static final String SECRET = "synthetic-client-secret";
@@ -56,6 +64,7 @@ class LookupAndUpdateUserServiceTokenTest {
       "/realms/tenant-" + TENANT_ID + "/protocol/openid-connect/token";
   private static final String VERIFY_PATH = "/verify-application";
 
+  private final AtomicInteger tokenRequests = new AtomicInteger();
   private final AtomicReference<String> harvestAuthorization = new AtomicReference<>();
   private final List<String> logMessages = Collections.synchronizedList(new ArrayList<>());
   private final List<Logger> capturedLoggers = new ArrayList<>();
@@ -99,7 +108,12 @@ class LookupAndUpdateUserServiceTokenTest {
 
   private String serve(int tokenStatus, String tokenBody) throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-    server.createContext(TOKEN_PATH, exchange -> respond(exchange, tokenStatus, tokenBody));
+    server.createContext(
+        TOKEN_PATH,
+        exchange -> {
+          tokenRequests.incrementAndGet();
+          respond(exchange, tokenStatus, tokenBody);
+        });
     server.createContext(
         VERIFY_PATH,
         exchange -> {
@@ -136,6 +150,9 @@ class LookupAndUpdateUserServiceTokenTest {
     AuthenticatorConfigModel config = new AuthenticatorConfigModel();
     config.setConfig(new HashMap<>());
 
+    EventBuilder event = mock(EventBuilder.class, RETURNS_SELF);
+    when(context.newEvent()).thenReturn(event);
+    when(context.getEvent()).thenReturn(event);
     when(context.getAuthenticationSession()).thenReturn(authSession);
     when(context.getSession()).thenReturn(session);
     when(context.getRealm()).thenReturn(realm);
@@ -178,8 +195,48 @@ class LookupAndUpdateUserServiceTokenTest {
 
     assertDoesNotThrow(() -> newAuthenticator(host).authenticate(context));
 
+    assertEquals(1, tokenRequests.get());
+    assertPreparationFailure(context);
+  }
+
+  @Test
+  void invalidHarvestPolicyDoesNotExposeTheConfiguredValueOrRequestAToken() {
+    AuthenticationFlowContext context = enrollmentContext();
+    ServiceAccountTokenClient tokenClient = mock(ServiceAccountTokenClient.class);
+
+    new LookupAndUpdateUser(
+            tokenClient,
+            name -> HarvestEndpoint.ENV_HARVEST_TLS_POLICY.equals(name) ? SECRET : null)
+        .authenticate(context);
+
+    verifyNoInteractions(tokenClient);
+    assertPreparationFailure(context);
+  }
+
+  private void assertPreparationFailure(AuthenticationFlowContext context) {
     assertNull(harvestAuthorization.get());
-    verify(context).failureChallenge(eq(AuthenticationFlowError.INTERNAL_ERROR), any());
     assertFalse(capturedLogs().contains(SECRET));
+    EventBuilder event = context.getEvent();
+    var order = inOrder(context, event);
+    order.verify(context).newEvent();
+    order.verify(event).event(EventType.REGISTER);
+    order.verify(event).error("harvest_request_preparation_failed");
+    order.verify(context).failureChallenge(eq(AuthenticationFlowError.INTERNAL_ERROR), any());
+    verifyNoMoreInteractions(event);
+  }
+
+  @Test
+  void enrollmentShowsTheErrorPageWhenHarvestCannotBeReached() throws Exception {
+    String host = serve(200, "{\"access_token\":\"" + TOKEN + "\"}");
+    AuthenticationFlowContext context = enrollmentContext();
+    ServiceAccountTokenClient tokenClient =
+        new ServiceAccountTokenClient("http://" + host, "service-account", SECRET);
+
+    new LookupAndUpdateUser(tokenClient, "127.0.0.1:1").authenticate(context);
+
+    assertEquals(1, tokenRequests.get());
+    assertNull(harvestAuthorization.get());
+    verify(context.getEvent()).error("harvest_request_failed");
+    verify(context).failureChallenge(eq(AuthenticationFlowError.INTERNAL_ERROR), any());
   }
 }

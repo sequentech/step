@@ -8,6 +8,7 @@ use deadpool_postgres::Transaction;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::BallotStyle;
+use serde_json::Value;
 use tokio_postgres::row::Row;
 use tracing::instrument;
 use uuid::Uuid;
@@ -396,6 +397,89 @@ pub async fn get_publication_ballot_styles(
         .collect::<anyhow::Result<Vec<BallotStyle>>>()?;
 
     Ok(styles)
+}
+
+/// A published ballot style of an area, with what vote notifications read
+/// to tell when its election was open.
+#[derive(Debug, Clone)]
+pub struct AreaElectionRow {
+    pub election_id: Uuid,
+    pub ballot_eml: Option<String>,
+    /// The election's `status`.
+    pub election_status: Option<Value>,
+    pub voting_channels: Option<Value>,
+    /// The `status` of the election event.
+    pub event_status: Option<Value>,
+    /// The `presentation` of the area.
+    pub area_presentation: Option<Value>,
+}
+
+/// Each published ballot style of an area, as the voting portal lists them,
+/// with its election's status and channels, its election event's status and
+/// the area's presentation.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_area_elections_for_notification(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    area_id: &Uuid,
+) -> Result<Vec<AreaElectionRow>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT
+                style.election_id,
+                style.ballot_eml,
+                election.status AS election_status,
+                election.voting_channels,
+                event.status AS event_status,
+                area.presentation AS area_presentation
+            FROM
+                sequent_backend.ballot_style AS style
+            JOIN sequent_backend.ballot_publication AS publication ON
+                publication.id = style.ballot_publication_id AND
+                publication.tenant_id = style.tenant_id AND
+                publication.election_event_id = style.election_event_id
+            LEFT JOIN sequent_backend.election AS election ON
+                election.id = style.election_id AND
+                election.tenant_id = style.tenant_id AND
+                election.election_event_id = style.election_event_id
+            LEFT JOIN sequent_backend.election_event AS event ON
+                event.id = style.election_event_id AND
+                event.tenant_id = style.tenant_id
+            LEFT JOIN sequent_backend.area AS area ON
+                area.id = style.area_id AND
+                area.tenant_id = style.tenant_id AND
+                area.election_event_id = style.election_event_id
+            WHERE
+                style.tenant_id = $1 AND
+                style.election_event_id = $2 AND
+                style.area_id = $3 AND
+                style.deleted_at IS NULL AND
+                publication.is_generated IS TRUE AND
+                publication.published_at IS NOT NULL AND
+                publication.deleted_at IS NULL
+            "#,
+        )
+        .await
+        .context("Error reading the area's published ballot styles")?;
+
+    hasura_transaction
+        .query(&statement, &[tenant_id, election_event_id, area_id])
+        .await
+        .context("Error reading the area's published ballot styles")?
+        .into_iter()
+        .map(|row| {
+            Ok(AreaElectionRow {
+                election_id: row.try_get("election_id")?,
+                ballot_eml: row.try_get("ballot_eml")?,
+                election_status: row.try_get("election_status")?,
+                voting_channels: row.try_get("voting_channels")?,
+                event_status: row.try_get("event_status")?,
+                area_presentation: row.try_get("area_presentation")?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
