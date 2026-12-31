@@ -21,7 +21,11 @@ ARG TARGETARCH
 ENV JAVA_VERSION=22.0.2
 ENV JAVA_BUILD=c9ecb94cd31b495da20a27d4581645e8/9
 
-# Conditional logic to set the correct download URL and filename based on architecture
+# Conditional logic to set the correct download URL and filename based on architecture.
+# The apt packages are also the Robot battery driver's runtime (step-robot-10-1-cargo), which
+# runs no Python: software-properties-common is left out, as nothing here uses it and it brings
+# python3 in. OVCS's image keeps it on purpose (its driver also runs OVCS's Python backend
+# journeys); the two images differ there by design.
 RUN case "${TARGETARCH}" in \
     "amd64") \
         export JAVA_OS_ARCH=linux-x64; \
@@ -41,7 +45,7 @@ RUN case "${TARGETARCH}" in \
     echo "JAVA_FILENAME=${JAVA_FILENAME}" >> /etc/profile.d/java.sh; \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-    m4 make chromium libssl-dev protobuf-compiler libprotobuf-dev curl pkg-config wget software-properties-common && \
+    m4 make chromium libssl-dev protobuf-compiler libprotobuf-dev curl pkg-config wget && \
     wget https://download.java.net/java/GA/jdk${JAVA_VERSION}/${JAVA_BUILD}/GPL/${JAVA_FILENAME} \
     && tar xvf ${JAVA_FILENAME} \
     && mv jdk-${JAVA_VERSION} /usr/local/ \

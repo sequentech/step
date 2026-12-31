@@ -1,0 +1,336 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+SPDX-License-Identifier: AGPL-3.0-only
+
+A stand-in for the admin portal, for the AdminPortal page keywords against a
+real browser (admin_portal/fixture_tests.rs). It draws the controls and routes
+the keywords rely on, with the class names, roles and GraphQL operations the
+README lists: the sidebar's search and tree, record pages and their tabs,
+react-admin and MUI controls, the area drawer and the tenant settings.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Admin portal fixture</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; }
+  .MuiAppBar-root { position: fixed; top: 0; left: 0; right: 0; height: 64px; background: #234; color: #fff;
+    z-index: 10; display: flex; justify-content: flex-end; align-items: center; }
+  .header-actions { padding: 0 16px; }
+  .RaSidebar-paper { position: fixed; top: 64px; left: 0; width: 240px; bottom: 0; overflow: auto; background: #eee; }
+  .RaSidebar-paper a { display: block; padding: 4px; }
+  main { margin-left: 260px; padding: 80px 20px 3000px; }
+  .MuiDrawer-paper { position: fixed; top: 64px; right: 0; width: 420px; bottom: 0; background: #fafafa;
+    border-left: 1px solid #999; overflow: auto; z-index: 5; }
+  .menu { position: fixed; top: 200px; left: 700px; background: #fff; border: 1px solid #333; z-index: 20; }
+  .MuiFormControl-root { display: block; margin: 8px 0; }
+  .MuiSelect-nativeInput { position: absolute; opacity: 0; pointer-events: none; width: 1px; }
+  [hidden] { display: none !important; }
+</style></head>
+<body>
+<div id="root"><div class="layout">
+  <header class="MuiAppBar-root"><div class="header-actions">Welcome, Battery Admin</div></header>
+  <nav class="RaSidebar-paper">
+    <a href="/sequent_backend_election_event">Election Events</a>
+    <a href="/settings">Settings</a>
+    <div class="MuiFormControl-root"><label for="tree-search">Search</label><input id="tree-search"></div>
+    <div id="tree"></div>
+  </nav>
+  <main id="main"></main>
+</div></div>
+<script>
+if (!localStorage.getItem("signed")) {
+  location.replace("/realms/tenant-t/protocol/openid-connect/auth?client_id=admin-portal");
+}
+const main = document.getElementById("main");
+const TREE = [
+  ["/sequent_backend_election_event/e-1", "Battery event"],
+  ["/sequent_backend_election/el-1", "Council election"],
+  ["/sequent_backend_contest/c-1", "Council"],
+  ["/sequent_backend_candidate/k-1", "Alice"],
+];
+const ZONES = ["(GMT+09:00) Tokyo", "(GMT+01:00) Madrid", "(GMT-03:00) Buenos Aires"];
+const AREAS = [["a-1", "Council district"], ["a-2", "South"]];
+const LANGUAGES = ["en", "es", "cat", "fr", "tl", "gl", "nl", "eu"];
+const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+let generation = 0;
+let filter;
+
+document.getElementById("tree-search").addEventListener("input", () => {
+  clearTimeout(filter);
+  filter = setTimeout(drawTree, 150);
+});
+function drawTree() {
+  const shown = document.getElementById("tree-search").value === "Battery event";
+  document.getElementById("tree").innerHTML = shown
+    ? TREE.map(([href, title]) => `<a href="${href}">${title}</a>`).join("") : "";
+}
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[href^='/']");
+  if (!link) return;
+  event.preventDefault();
+  go(link.getAttribute("href"));
+});
+window.addEventListener("popstate", render);
+function go(path, replace) {
+  history[replace ? "replaceState" : "pushState"]({}, "", path);
+  render();
+}
+async function gql(operationName, query, variables) {
+  const answer = await fetch("/v1/graphql", {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify({operationName, query, variables})});
+  return answer.json();
+}
+
+function render() {
+  const run = ++generation;
+  const path = location.pathname.replace(/\/$/, "") || "/";
+  main.innerHTML = "";
+  const later = (ms, then) => setTimeout(() => run === generation && then(), ms);
+  if (path === "/") return later(100, () => go("/sequent_backend_election_event", true));
+  if (path === "/sequent_backend_election_event") {
+    main.innerHTML = "<p>Loading election events</p>";
+    return later(300, () => go("/sequent_backend_election_event/e-1", true));
+  }
+  if (path === "/sequent_backend_election_event/e-1") return eventBox(run);
+  if (path === "/sequent_backend_election/el-1") {
+    // The event page stays drawn while the election page replaces it.
+    eventBox(run);
+    return later(200, () => electionBox(run));
+  }
+  if (path === "/sequent_backend_contest/c-1") return recordForm(main, "contest", "c-1", "sequent_backend_contest", run);
+  if (path === "/sequent_backend_candidate/k-1") return recordForm(main, "candidate", "k-1", "sequent_backend_candidate", run);
+  if (path === "/settings") return settingsPage(run);
+}
+
+function tabs(box, names, open) {
+  box.innerHTML = `<div role="tablist">${names.map((name) =>
+    `<button type="button" role="tab" aria-selected="false">${name}</button>`).join("")}</div><div class="panel"></div>`;
+  const panel = box.querySelector(".panel");
+  box.querySelectorAll('[role="tab"]').forEach((tab) => tab.addEventListener("click", () => {
+    box.querySelectorAll('[role="tab"]').forEach((other) => other.setAttribute("aria-selected", String(other === tab)));
+    panel.innerHTML = "";
+    open(tab.textContent, panel);
+  }));
+}
+function eventBox(run) {
+  const box = document.createElement("div");
+  box.className = "events-box";
+  main.appendChild(box);
+  tabs(box, ["Data", "Areas", "Keys"], (name, panel) => {
+    if (name === "Data") recordForm(panel, "event", "e-1", "sequent_backend_election_event", run);
+    if (name === "Areas") areas(panel, run);
+    if (name === "Keys") panel.innerHTML = "<table><tbody><tr><td>Battery ceremony</td><td>Completed</td></tr></tbody></table>";
+  });
+}
+function electionBox(run) {
+  const box = document.createElement("div");
+  box.className = "election-box";
+  main.appendChild(box);
+  tabs(box, ["Data", "Voters"], (name, panel) => {
+    if (name === "Data") recordForm(panel, "election", "el-1", "sequent_backend_election", run);
+  });
+}
+function areas(panel, run) {
+  panel.innerHTML = `<table><tbody>${AREAS.map(([id, name]) =>
+    `<tr><td class="area-name">${name}</td><td><button type="button" class="edit-area-icon" data-id="${id}">Edit</button></td></tr>`
+  ).join("")}</tbody></table>`;
+  panel.querySelectorAll(".edit-area-icon").forEach((edit) => edit.addEventListener("click", () => {
+    document.querySelectorAll(".MuiDrawer-paper").forEach((open) => open.remove());
+    const drawer = document.createElement("div");
+    drawer.className = "MuiDrawer-paper";
+    document.body.appendChild(drawer);
+    recordForm(drawer, "area", edit.dataset.id, "sequent_backend_area", run);
+  }));
+}
+
+// Controls, drawn from the stored values.
+function controls(values) {
+  const value = (source, fallback = "") => values[source] ?? fallback;
+  return {
+    text: (source, label, type = "text") => `<div class="MuiFormControl-root"><label>${label}</label>` +
+      `<input type="${type}" name="${source}" value="${esc(type === "datetime-local" ? localOf(value(source)) : value(source))}"></div>`,
+    area: (source, label) => `<div class="MuiFormControl-root"><label>${label}</label>` +
+      `<textarea name="${source}">${esc(value(source))}</textarea></div>`,
+    toggle: (source, label) => `<label class="MuiFormControlLabel-root"><input type="checkbox" name="${source}"` +
+      `${value(source) === "true" ? " checked" : ""}> ${label}</label>`,
+    select: (source, label, options) => `<div class="MuiFormControl-root"><label>${label}</label>` +
+      `<div class="MuiInputBase-root"><div role="combobox" tabindex="0" aria-expanded="false" data-source="${source}"` +
+      ` data-options="${options.join(",")}">${esc(value(source, options[0]))}</div>` +
+      `<input aria-hidden="true" tabindex="-1" class="MuiSelect-nativeInput" name="${source}" value="${esc(value(source, options[0]))}"></div></div>`,
+    radios: (source, options, labelled) => `<div role="radiogroup"${labelled ? ` aria-labelledby="${labelled}"` : ""}>` +
+      options.map((option) => `<label><input type="radio" name="${source}" value="${option}"` +
+        `${value(source, options[0]) === option ? " checked" : ""}>${option}</label>`).join("") + "</div>",
+    zone: (source, label, multiple) => `<div class="MuiAutocomplete-root" data-multiple="${multiple}">` +
+      `<label for="zone-${source}">${label}</label>` +
+      (multiple ? String(value(source)).split("|").filter(Boolean).map((zone) =>
+        `<span class="MuiChip-root"><span class="MuiChip-label">${zone}</span></span>`).join("") : "") +
+      `<input id="zone-${source}" role="combobox" class="zone" data-source="${source}"` +
+      ` value="${multiple ? "" : esc(value(source))}" data-chosen="${esc(value(source))}"></div>`,
+    reference: (source, label, multiple) => `<div class="MuiAutocomplete-root" data-multiple="${multiple}">` +
+      `<label for="ref-${source}">${label}</label>` +
+      (multiple ? String(value(source)).split("|").filter(Boolean).map((name) =>
+        `<span class="MuiChip-root"><span class="MuiChip-label">${name}</span></span>`).join("") : "") +
+      `<input id="ref-${source}" role="combobox" name="${source}" class="reference" value="${multiple ? "" : esc(value(source))}"></div>`,
+    section: (title, inner) => `<div class="MuiAccordion-root"><div class="MuiAccordionSummary-root" role="button"` +
+      ` aria-expanded="false">${title}</div><div class="MuiAccordionDetails-root" hidden>${inner}</div></div>`,
+  };
+}
+function localOf(instant) {
+  if (!instant) return "";
+  const at = new Date(instant);
+  const two = (n) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+function fields(kind, values) {
+  const c = controls(values);
+  if (kind === "event") {
+    return c.text("name", "Name") + c.toggle("presentation.is_category_list", "Category list") +
+      c.select("presentation.under_vote_policy", "Under-vote policy", ["allowed", "warn", "warn-and-alert"]) +
+      c.section("Advanced", c.text("presentation.css", "CSS")) +
+      c.section("Privacy", c.radios("presentation.network_data_policy", ["store", "do-not-store"])) +
+      `<span id="event-log-time-zone">Logs time zone</span>` + c.radios("log_zone", ["primary", "utc"], "event-log-time-zone") +
+      `<label><input type="checkbox" name="voting_channels[online]" checked> Online</label>` +
+      c.area("presentation.help_links", "Help links") + c.text("dates.start", "Start", "datetime-local") +
+      c.zone("presentation.primary_zone", "Primary time zone", false) +
+      c.zone("presentation.zones", "Additional time zones", true);
+  }
+  if (kind === "election") {
+    return c.text("name", "Name") + c.toggle("presentation.is_disabled", "Disabled") +
+      c.select("presentation.contests_order", "Contests order", ["alphabetical", "random", "custom"]) +
+      c.radios("presentation.start_screen_title_policy", ["election", "election-event"]) +
+      c.text("permission_label", "Permission label");
+  }
+  if (kind === "area") {
+    return c.text("description", "Description") + c.reference("parent_id", "Parent", false) +
+      c.reference("area_contest_ids", "Contests", true);
+  }
+  return c.text("name", "Name") + c.toggle("presentation.is_write_in", "Write-ins");
+}
+
+async function recordForm(container, kind, id, table, run) {
+  const answer = await gql(`Get_${kind}`, `query Get_${kind}($id: uuid!) { ${table}(where: {id: {_eq: $id}}) { id presentation } }`, {id});
+  if (run !== generation) return;
+  const form = document.createElement("form");
+  form.innerHTML = fields(kind, answer.data.record || {}) +
+    `<div role="toolbar"><button type="button" class="save">Save</button></div>`;
+  container.appendChild(form);
+  wire(form, kind, id, table, run);
+}
+function collect(form) {
+  const values = {};
+  form.querySelectorAll("input[name], textarea[name]").forEach((input) => {
+    if (input.type === "checkbox") values[input.name] = String(input.checked);
+    else if (input.type === "radio") { if (input.checked) values[input.name] = input.value; }
+    else if (input.type === "datetime-local") values[input.name] = input.value ? new Date(input.value).toISOString() : "";
+    else if (input.classList.contains("reference") && input.closest('[data-multiple="true"]')) {
+      values[input.name] = [...input.closest(".MuiAutocomplete-root").querySelectorAll(".MuiChip-label")].map((chip) => chip.textContent).join("|");
+    } else values[input.name] = input.value;
+  });
+  form.querySelectorAll("input.zone").forEach((zone) => { values[zone.dataset.source] = zone.dataset.chosen; });
+  return values;
+}
+async function store(kind, table, id, values) {
+  const query = kind === "area"
+    ? "mutation UpsertArea($id: String, $values: jsonb) { upsert_area(id: $id, values: $values) { id } }"
+    : `mutation Update_${kind}($id: uuid!, $values: jsonb) { update_${table}_by_pk(pk_columns: {id: $id}, _set: $values) { id } }`;
+  return gql(kind === "area" ? "UpsertArea" : `Update_${kind}`, query, {id, values});
+}
+function wire(form, kind, id, table, run) {
+  wireControls(form);
+  form.querySelector(".save").addEventListener("click", async () => {
+    if (kind === "event") await gql("SetCustomUrls", "mutation SetCustomUrls { set_custom_urls(key: login) { success } }", {});
+    const answer = await store(kind, table, id, collect(form));
+    if (answer.errors) {
+      document.body.insertAdjacentHTML("beforeend", `<div role="alert">${esc(answer.errors[0].message)}</div>`);
+      return;
+    }
+    if (kind === "area") form.closest(".MuiDrawer-paper").remove();
+    // react-admin refreshes what it holds after a save.
+    await gql("Refresh", `query Refresh { ${table} { id } }`, {});
+    document.body.dataset.refreshed = String(Number(document.body.dataset.refreshed || 0) + 1);
+  });
+}
+function wireControls(scope, onChange) {
+  scope.querySelectorAll(".MuiAccordionSummary-root").forEach((summary) => summary.addEventListener("click", () => {
+    const open = summary.getAttribute("aria-expanded") !== "true";
+    summary.setAttribute("aria-expanded", String(open));
+    summary.nextElementSibling.hidden = !open;
+  }));
+  scope.querySelectorAll('[role="combobox"][data-source]:not(input)').forEach((box) => box.addEventListener("click", () => {
+    const source = box.dataset.source;
+    const menu = document.createElement("div");
+    menu.id = `menu-${source}`;
+    menu.className = "menu";
+    menu.innerHTML = `<ul role="listbox">${box.dataset.options.split(",").map((option) =>
+      `<li role="option" data-value="${option}">${option}</li>`).join("")}</ul>`;
+    document.body.appendChild(menu);
+    menu.querySelectorAll("li").forEach((item) => item.addEventListener("click", () => {
+      box.textContent = item.dataset.value;
+      box.nextElementSibling.value = item.dataset.value;
+      setTimeout(() => menu.remove(), 100);
+      if (onChange) onChange(source, item.dataset.value);
+    }));
+  }));
+  scope.querySelectorAll("input.zone, input.reference").forEach((input) => {
+    const root = input.closest(".MuiAutocomplete-root");
+    const multiple = root.dataset.multiple === "true";
+    const choices = input.classList.contains("zone") ? ZONES : AREAS.map(([, name]) => name);
+    const list = () => {
+      document.querySelectorAll(".options").forEach((open) => open.remove());
+      const options = document.createElement("ul");
+      options.className = "options menu";
+      options.setAttribute("role", "listbox");
+      options.innerHTML = choices.filter((choice) => choice.includes(input.value))
+        .map((choice) => `<li role="option">${choice}</li>`).join("");
+      document.body.appendChild(options);
+      options.querySelectorAll("li").forEach((item) => item.addEventListener("click", () => {
+        const choice = item.textContent;
+        if (multiple) {
+          input.insertAdjacentHTML("beforebegin", `<span class="MuiChip-root"><span class="MuiChip-label">${choice}</span></span>`);
+          input.dataset.chosen = [...root.querySelectorAll(".MuiChip-label")].map((chip) => chip.textContent).join("|");
+          input.value = "";
+        } else {
+          input.value = choice;
+          input.dataset.chosen = choice;
+        }
+        options.remove();
+        if (onChange) onChange(input.dataset.source, input.dataset.chosen);
+      }));
+    };
+    input.addEventListener("click", list);
+    input.addEventListener("input", list);
+  });
+}
+
+async function settingsPage(run) {
+  const answer = await gql("GetTenant", "query GetTenant($id: uuid!) { sequent_backend_tenant(where: {id: {_eq: $id}}) { id settings } }", {id: "t-1"});
+  if (run !== generation) return;
+  const values = answer.data.record || {};
+  const box = document.createElement("div");
+  main.appendChild(box);
+  const save = (changed) => store("settings", "sequent_backend_tenant", "t-1", changed);
+  tabs(box, ["Look & Feel", "Integrations", "LANGUAGES"], (name, panel) => {
+    if (name === "Look & Feel" || name === "Integrations") {
+      const form = document.createElement("form");
+      form.innerHTML = controls(values).area("settings.help_links", "Help links") +
+        `<div role="toolbar"><button type="button" class="save">Save</button></div>`;
+      panel.appendChild(form);
+      wire(form, "settings", "t-1", "sequent_backend_tenant", run);
+      return;
+    }
+    const c = controls(values);
+    panel.innerHTML = LANGUAGES.map((code) => `<label><input type="checkbox" class="MuiSwitch-input" data-code="${code}"` +
+      `${(values[`languages.${code}`] ?? String(code === "en")) === "true" ? " checked" : ""}> ${code}</label>`).join("") +
+      `<div class="MuiFormControl-root"><label id="default-language-label">Default Language</label>` +
+      `<div role="combobox" tabindex="0" id="default-language" aria-labelledby="default-language-label default-language"` +
+      ` data-source="default_language" data-options="en,es,fr">${esc(values.default_language || "en")}</div>` +
+      `<input aria-hidden="true" tabindex="-1" class="MuiSelect-nativeInput" value="${esc(values.default_language || "en")}"></div>` +
+      c.zone("logs_zone", "Logs time zone", false);
+    panel.querySelectorAll("input.MuiSwitch-input").forEach((toggle) => toggle.addEventListener("change", () =>
+      save({[`languages.${toggle.dataset.code}`]: String(toggle.checked)})));
+    wireControls(panel, (source, chosen) => save({[source]: chosen}));
+  });
+}
+
+render();
+</script>
+</body></html>

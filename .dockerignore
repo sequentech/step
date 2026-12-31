@@ -8,6 +8,9 @@ target/
 rust-local-target/
 **/rust-local-target/
 
+# Local test runner sources and evidence
+.cache/robot-election/
+
 # Node modules
 node_modules/
 **/node_modules/

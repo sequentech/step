@@ -42,6 +42,7 @@
   "scripts": {
         "typecheck:e2e": "tsc -p tsconfig.capture.json",
     "test": "jest --config jest.config.cjs",
+    "build:embed": "NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=4096}\" vite build --config vite.embed.config.ts",
     "test:login-hints:e2e": "nightwatch test/e2e/login_hints.test.ts --env firefox",
     "test:idp-initiated-login:e2e": "nightwatch --config nightwatch.conf.cjs test/e2e/idp_initiated_login.test.ts --env firefox",
     "start": "PORT=3000 NODE_OPTIONS='--openssl-legacy-provider --max-old-space-size=4096' webpack serve --config webpack.config.cjs  --mode development",

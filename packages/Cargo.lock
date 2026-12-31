@@ -3182,13 +3182,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "crc32fast",
  "csv",
+ "flate2",
  "rand 0.9.3",
  "reqwest",
  "rocket",
+ "roxmltree 0.20.0",
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]

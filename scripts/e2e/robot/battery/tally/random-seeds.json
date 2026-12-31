@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "fixed": 200,
+  "pinned": [],
+  "regression": [
+    {
+      "seed": 161,
+      "election": "seed-161-pending-external-tie.json",
+      "note": "The instant-runoff contest ends in a full tie left to an external procedure (pending_tie_resolution set, round winner null): no winner may be published. Mark-winners used to publish Ada, the first name among the tied last-round counts, until it took the winner from the rounds. Drawn on OVCS by the generator of PR 4996 round 3."
+    },
+    {
+      "seed": 527653222699,
+      "election": "seed-527653222699-tie-by-lot.json",
+      "note": "The instant-runoff contest ends in a full tie of Bo and Di settled by lot: the published winner must be the candidate the recorded draw names, which the core lane's fixed lot seed makes the same on every run. Mark-winners used to publish Bo, the first name among the tied last-round counts, whichever candidate the lot drew. Drawn on OVCS by the generator of PR 4996 round 3."
+    }
+  ],
+  "stack": [
+    {
+      "seed": 1284,
+      "election": "stack-seed-1284-nested-mixed-sheets.json",
+      "note": "The stack lane's pull-request election beside seed 1 (a plurality election): a region with two weighted child areas and a weighted area beside it; two plurality contests (one with an explicit blank option, one with a write-in line 13 voters write on) and one instant-runoff contest of four rounds; approved paper sheets on the region and disapproved ones on South and West, entered through harvest; two ballots the voting screen refuses. Drawn by step-robot random-elections draw --seed 1284 --stack."
+    }
+  ]
+}

@@ -1,0 +1,1901 @@
+{
+  "roots": {
+    "area.presentation": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "EarlyVotingPolicy": {
+          "enum": [
+            "allow_early_voting",
+            "no_early_voting"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "allow_early_voting": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EarlyVotingPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "AreaPresentation",
+      "type": "object"
+    },
+    "candidate.presentation": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "CandidateUrl": {
+          "properties": {
+            "is_image": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is_image",
+            "url"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": "object"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "invalid_vote_position": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_category_list": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "is_disabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "is_explicit_blank": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "is_explicit_invalid": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "is_write_in": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sort_order": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "urls": {
+          "items": {
+            "$ref": "#/definitions/CandidateUrl"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "title": "CandidatePresentation",
+      "type": "object"
+    },
+    "contest.presentation": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "CandidatesIconCheckboxPolicy": {
+          "enum": [
+            "square-checkbox",
+            "round-checkbox"
+          ],
+          "type": "string"
+        },
+        "CandidatesOrder": {
+          "enum": [
+            "random",
+            "custom",
+            "alphabetical"
+          ],
+          "type": "string"
+        },
+        "CandidatesSelectionPolicy": {
+          "enum": [
+            "radio",
+            "cumulative"
+          ],
+          "type": "string"
+        },
+        "EBlankVotePolicy": {
+          "enum": [
+            "allowed",
+            "warn",
+            "warn-only-in-review",
+            "not-allowed"
+          ],
+          "type": "string"
+        },
+        "EDuplicatedRankPolicy": {
+          "enum": [
+            "allowed-warn-and-dialog",
+            "not-allowed-warn-and-dialog"
+          ],
+          "type": "string"
+        },
+        "EOverVotePolicy": {
+          "enum": [
+            "allowed",
+            "allowed-with-msg",
+            "allowed-with-msg-and-alert",
+            "not-allowed-with-msg-and-alert",
+            "not-allowed-with-msg-and-disable"
+          ],
+          "type": "string"
+        },
+        "EPreferenceGapsPolicy": {
+          "enum": [
+            "allowed-warn-and-dialog",
+            "not-allowed-warn-and-dialog"
+          ],
+          "type": "string"
+        },
+        "EUnderVotePolicy": {
+          "enum": [
+            "allowed",
+            "warn",
+            "warn-only-in-review",
+            "warn-and-alert",
+            "warn-and-confirm-in-review"
+          ],
+          "type": "string"
+        },
+        "InvalidVotePolicy": {
+          "enum": [
+            "allowed",
+            "warn",
+            "warn-invalid-implicit-and-explicit",
+            "not-allowed",
+            "allowed-with-exclusive-explicit"
+          ],
+          "type": "string"
+        },
+        "SubtypePresentation": {
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name_i18n": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "sort_order": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "TypePresentation": {
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name_i18n": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "sort_order": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "subtypes_presentation": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/SubtypePresentation"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "properties": {
+        "allow_writeins": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "base32_writeins": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "blank_vote_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EBlankVotePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates_icon_checkbox_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CandidatesIconCheckboxPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates_order": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CandidatesOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates_selection_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CandidatesSelectionPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "collapsible_lists": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "columns": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cumulative_number_of_checkboxes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "duplicated_rank_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EDuplicatedRankPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enable_checkable_lists": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": "object"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "invalid_vote_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/InvalidVotePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_selections_per_type": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "over_vote_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EOverVotePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pagination_policy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preference_gaps_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EPreferenceGapsPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_points": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "shuffle_categories": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "shuffle_category_list": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sort_order": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "types_presentation": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TypePresentation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "under_vote_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EUnderVotePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "ContestPresentation",
+      "type": "object"
+    },
+    "election.presentation": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "AuditButtonCfg": {
+          "enum": [
+            "show",
+            "not-show",
+            "show-in-help"
+          ],
+          "type": "string"
+        },
+        "BlankBallotsPolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "disabled"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "enabled"
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "CastVoteGoldLevelPolicy": {
+          "enum": [
+            "gold-level",
+            "no-gold-level"
+          ],
+          "type": "string"
+        },
+        "ConsolidatedReportPolicy": {
+          "enum": [
+            "do-not-generate",
+            "generate"
+          ],
+          "type": "string"
+        },
+        "ContestsOrder": {
+          "enum": [
+            "random",
+            "custom",
+            "alphabetical"
+          ],
+          "type": "string"
+        },
+        "DeclineToVotePolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "disabled"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "enabled"
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "EGracePeriodPolicy": {
+          "enum": [
+            "no-grace-period",
+            "grace-period-without-alert"
+          ],
+          "type": "string"
+        },
+        "EInitializeReportPolicy": {
+          "enum": [
+            "required",
+            "not-required"
+          ],
+          "type": "string"
+        },
+        "ESecurityConfirmationPolicy": {
+          "enum": [
+            "none",
+            "mandatory"
+          ],
+          "type": "string"
+        },
+        "ElectionEventLanguageConf": {
+          "properties": {
+            "default_language_code": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled_language_codes": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "language_detection_policy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/LanguageDetectionPolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "InitReport": {
+          "enum": [
+            "allowed",
+            "disallowed"
+          ],
+          "type": "string"
+        },
+        "LanguageDetectionPolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "browser-detect"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "force-default"
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "ManualStartVotingPeriod": {
+          "enum": [
+            "allowed",
+            "only-when-initialization-report-has-been-performed"
+          ],
+          "type": "string"
+        },
+        "StartScreenTitlePolicy": {
+          "enum": [
+            "election",
+            "election-event"
+          ],
+          "type": "string"
+        },
+        "Tally": {
+          "enum": [
+            "always-allow",
+            "allow-when-voting-period-ends"
+          ],
+          "type": "string"
+        },
+        "VotingPeriodDates": {
+          "properties": {
+            "end_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "VotingPeriodEnd": {
+          "enum": [
+            "allowed",
+            "disallowed"
+          ],
+          "type": "string"
+        },
+        "VotingScreenBackPolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "election-selection-screen"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "start-screen"
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "properties": {
+        "audit_button_cfg": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditButtonCfg"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blank_ballots_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BlankBallotsPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cast_vote_confirm": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cast_vote_gold_level": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CastVoteGoldLevelPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "consolidated_report_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConsolidatedReportPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contests_order": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ContestsOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "css": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dates": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VotingPeriodDates"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decline_to_vote_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DeclineToVotePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grace_period_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EGracePeriodPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grace_period_secs": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": "object"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "init_report": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/InitReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "initialization_report_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EInitializeReportPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "is_grace_priod": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "language_conf": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ElectionEventLanguageConf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manual_start_voting_period": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ManualStartVotingPeriod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "security_confirmation_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ESecurityConfirmationPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort_order": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start_screen_title_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StartScreenTitlePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tally": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Tally"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voting_period_end": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VotingPeriodEnd"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voting_screen_back_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VotingScreenBackPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "ElectionPresentation",
+      "type": "object"
+    },
+    "election.status": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "AllowTallyStatus": {
+          "enum": [
+            "allowed",
+            "disallowed",
+            "requires-voting-period-end"
+          ],
+          "type": "string"
+        },
+        "InitReport": {
+          "enum": [
+            "allowed",
+            "disallowed"
+          ],
+          "type": "string"
+        },
+        "PeriodDates": {
+          "properties": {
+            "first_paused_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_stopped_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_paused_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_started_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_stopped_at": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "VotingStatus": {
+          "enum": [
+            "NOT_STARTED",
+            "OPEN",
+            "PAUSED",
+            "CLOSED"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "allow_tally": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AllowTallyStatus"
+            }
+          ]
+        },
+        "early_voting_period_dates": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PeriodDates"
+            }
+          ]
+        },
+        "early_voting_status": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/VotingStatus"
+            }
+          ]
+        },
+        "init_report": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InitReport"
+            }
+          ]
+        },
+        "is_published": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "kiosk_voting_period_dates": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PeriodDates"
+            }
+          ]
+        },
+        "kiosk_voting_status": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/VotingStatus"
+            }
+          ]
+        },
+        "telephone_voting_period_dates": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PeriodDates"
+            }
+          ]
+        },
+        "telephone_voting_status": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/VotingStatus"
+            }
+          ]
+        },
+        "voting_period_dates": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PeriodDates"
+            }
+          ]
+        },
+        "voting_status": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/VotingStatus"
+            }
+          ]
+        }
+      },
+      "title": "ElectionStatus",
+      "type": "object"
+    },
+    "event.presentation": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "CeremoniesPolicy": {
+          "enum": [
+            "manual-ceremonies",
+            "automated-ceremonies"
+          ],
+          "type": "string"
+        },
+        "ContestEncryptionPolicy": {
+          "enum": [
+            "multiple-contests",
+            "single-contest"
+          ],
+          "type": "string"
+        },
+        "CustomUrls": {
+          "properties": {
+            "enrollment": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "login": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "saml": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "DecodedBallotsInclusionPolicy": {
+          "enum": [
+            "included",
+            "not-included"
+          ],
+          "type": "string"
+        },
+        "DelegatedVotingPolicy": {
+          "enum": [
+            "disabled",
+            "enabled"
+          ],
+          "type": "string"
+        },
+        "ECountdownPolicy": {
+          "enum": [
+            "NO_COUNTDOWN",
+            "COUNTDOWN",
+            "COUNTDOWN_WITH_ALERT"
+          ],
+          "type": "string"
+        },
+        "ElectionEventLanguageConf": {
+          "properties": {
+            "default_language_code": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled_language_codes": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "language_detection_policy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/LanguageDetectionPolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "ElectionEventMaterials": {
+          "properties": {
+            "policy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SupportMaterialsPolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "ElectionsOrder": {
+          "enum": [
+            "random",
+            "custom",
+            "alphabetical"
+          ],
+          "type": "string"
+        },
+        "Enrollment": {
+          "enum": [
+            "enabled",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "KeysCeremonyPolicy": {
+          "enum": [
+            "ELECTION_EVENT",
+            "ELECTION"
+          ],
+          "type": "string"
+        },
+        "LanguageDetectionPolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "browser-detect"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "force-default"
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "LockedDown": {
+          "enum": [
+            "locked-down",
+            "not-locked-down"
+          ],
+          "type": "string"
+        },
+        "NumberFormatPolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "comma-period"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "period-comma"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "space-comma"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "space-period"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "apostrophe-period"
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "Otp": {
+          "enum": [
+            "enabled",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "PlatformBrandingPolicy": {
+          "enum": [
+            "show",
+            "hide"
+          ],
+          "type": "string"
+        },
+        "PublicBallotLookupPolicy": {
+          "enum": [
+            "disabled",
+            "enabled"
+          ],
+          "type": "string"
+        },
+        "Publish": {
+          "enum": [
+            "always",
+            "after-lockdown"
+          ],
+          "type": "string"
+        },
+        "ShowCastVoteLogs": {
+          "enum": [
+            "show-logs-tab",
+            "hide-logs-tab"
+          ],
+          "type": "string"
+        },
+        "SupportMaterialsPolicy": {
+          "enum": [
+            "off",
+            "optional",
+            "mandatory_for_voting"
+          ],
+          "type": "string"
+        },
+        "VoterCertificatePolicy": {
+          "enum": [
+            "disabled",
+            "enabled"
+          ],
+          "type": "string"
+        },
+        "VoterSigningPolicy": {
+          "enum": [
+            "no-signature",
+            "with-signature"
+          ],
+          "type": "string"
+        },
+        "VotingPortalCountdownPolicy": {
+          "properties": {
+            "countdown_alert_anticipation_secs": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "countdown_anticipation_secs": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "policy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ECountdownPolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "VotingPortalDateTimeFormat": {
+          "oneOf": [
+            {
+              "enum": [
+                "legacy-gb-24h",
+                "iso-local",
+                "us-12h",
+                "locale-medium",
+                "date-only"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "custom": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "custom"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "WeightedVotingPolicy": {
+          "enum": [
+            "disabled-weighted-voting",
+            "areas-weighted-voting",
+            "voters-weighted-voting"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "ceremonies_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CeremoniesPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contest_encryption_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ContestEncryptionPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "css": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "custom_urls": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CustomUrls"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decoded_ballot_inclusion_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DecodedBallotsInclusionPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delegated_voting_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DelegatedVotingPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elections_order": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ElectionsOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enrollment": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Enrollment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "favicon_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": "object"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "keys_ceremony_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/KeysCeremonyPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kiosk_redirect_finish_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language_conf": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ElectionEventLanguageConf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked_down": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LockedDown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logo_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "materials": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ElectionEventMaterials"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "number_format_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NumberFormatPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "otp": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Otp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform_branding_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PlatformBrandingPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "public_ballot_lookup_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PublicBallotLookupPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publish_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Publish"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redirect_finish_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "results_website": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "show_cast_vote_logs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ShowCastVoteLogs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_user_profile": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "skip_election_list": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "voter_certificate_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VoterCertificatePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voter_signing_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VoterSigningPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voting_portal_countdown_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VotingPortalCountdownPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voting_portal_datetime_format": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VotingPortalDateTimeFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weighted_voting_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WeightedVotingPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "ElectionEventPresentation",
+      "type": "object"
+    },
+    "event.presentation.results_website": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "ResultsWebsiteAccess": {
+          "enum": [
+            "public",
+            "authenticated"
+          ],
+          "type": "string"
+        },
+        "ResultsWebsiteStatus": {
+          "enum": [
+            "enabled",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "ResultsWebsiteVisibilityScope": {
+          "enum": [
+            "full_event",
+            "area_based"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "access": {
+          "$ref": "#/definitions/ResultsWebsiteAccess"
+        },
+        "status": {
+          "$ref": "#/definitions/ResultsWebsiteStatus"
+        },
+        "visibility_scope": {
+          "$ref": "#/definitions/ResultsWebsiteVisibilityScope"
+        }
+      },
+      "required": [
+        "access",
+        "status",
+        "visibility_scope"
+      ],
+      "title": "ResultsWebsitePolicy",
+      "type": "object"
+    },
+    "presentation.language_conf": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "LanguageDetectionPolicy": {
+          "oneOf": [
+            {
+              "enum": [
+                "browser-detect"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "force-default"
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "properties": {
+        "default_language_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled_language_codes": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "language_detection_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LanguageDetectionPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "ElectionEventLanguageConf",
+      "type": "object"
+    }
+  },
+  "types": {
+    "AutomaticRecountPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "enabled",
+        "disabled"
+      ],
+      "title": "AutomaticRecountPolicy",
+      "type": "string"
+    },
+    "CountingAlgType": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "plurality-at-large",
+        "instant-runoff",
+        "borda-nauru",
+        "borda",
+        "borda-mas-madrid",
+        "pairwise-beta",
+        "desborda3",
+        "desborda2",
+        "desborda",
+        "cumulative"
+      ],
+      "title": "CountingAlgType",
+      "type": "string"
+    },
+    "CredentialFieldPosition": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "LAST",
+        "FIRST"
+      ],
+      "title": "CredentialFieldPosition",
+      "type": "string"
+    },
+    "CredentialInputPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "standard",
+        "structured"
+      ],
+      "title": "CredentialInputPolicy",
+      "type": "string"
+    },
+    "LoginValidationPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "BROWSER",
+        "SERVER_ONLY"
+      ],
+      "title": "LoginValidationPolicy",
+      "type": "string"
+    },
+    "MobileCandidateLists": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "collapsed",
+        "expanded"
+      ],
+      "title": "MobileCandidateLists",
+      "type": "string"
+    },
+    "MultiContestEncodingMode": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "oneOf": [
+        {
+          "enum": [
+            "legacy"
+          ],
+          "type": "string"
+        },
+        {
+          "enum": [
+            "expanded-capacity"
+          ],
+          "type": "string"
+        }
+      ],
+      "title": "MultiContestEncodingMode"
+    },
+    "TallyOperation": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "process-ballots-all",
+        "aggregate-results",
+        "skip-candidate-results"
+      ],
+      "title": "TallyOperation",
+      "type": "string"
+    },
+    "TallySheetStatus": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "PENDING",
+        "APPROVED",
+        "DISAPPROVED"
+      ],
+      "title": "TallySheetStatus",
+      "type": "string"
+    },
+    "TieBreakingPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "random",
+        "external-procedure"
+      ],
+      "title": "TieBreakingPolicy",
+      "type": "string"
+    },
+    "VotingChannel": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "PAPER",
+        "POSTAL",
+        "IN_PERSON"
+      ],
+      "title": "VotingChannel",
+      "type": "string"
+    }
+  },
+  "version": 1
+}
