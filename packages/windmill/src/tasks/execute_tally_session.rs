@@ -2107,13 +2107,18 @@ mod tests {
     use crate::services::cast_votes::ElectionCastVotes;
     use crate::services::ceremonies::tally_boards::ElectionElectorates;
     use crate::tasks::execute_tally_session::{
-        count_cast_votes_election_with_census, generate_acclaimed_area_contests,
-        should_force_initial_results,
+        clean_tally_sheets, count_cast_votes_election_with_census,
+        generate_acclaimed_area_contests, should_force_initial_results,
     };
     use anyhow::anyhow;
     use anyhow::Result;
-    use sequent_core::ballot::{BallotStyle, Contest};
-    use sequent_core::types::hasura::core::{Area, TallySessionContest};
+    use sequent_core::ballot::{BallotStyle, Candidate, Contest};
+    use sequent_core::types::hasura::core::{Area, TallySessionContest, TallySheet};
+    use sequent_core::types::tally_sheets::{
+        AreaContestResults, CandidateResults, InvalidVotes, TallySheetStatus,
+    };
+    use uuid::Uuid;
+    use velvet::fixtures::ballot_styles::get_ballot_style_1;
 
     #[test]
     fn only_a_matching_coverage_receipt_vouches_for_a_report() {
@@ -2462,5 +2467,132 @@ mod tests {
             }]
         );
         Ok(())
+    }
+
+    /// A published ballot style of contest `contest`, with these candidates.
+    fn style_of_contest(area_id: &str, candidate_ids: &[&str]) -> BallotStyle {
+        let any = Uuid::nil();
+        BallotStyle {
+            area_id: area_id.to_string(),
+            contests: vec![Contest {
+                id: "contest".to_string(),
+                election_id: "election".to_string(),
+                max_votes: 1,
+                candidates: candidate_ids
+                    .iter()
+                    .map(|id| Candidate {
+                        id: id.to_string(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..get_ballot_style_1(&any, &any, &any, &any)
+        }
+    }
+
+    /// An approved sheet of area `north` with its ten votes for one
+    /// candidate.
+    fn sheet_with_votes_for(candidate_id: &str) -> TallySheet {
+        TallySheet {
+            id: "sheet".to_string(),
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            election_id: "election".to_string(),
+            contest_id: "contest".to_string(),
+            area_id: "north".to_string(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            reviewed_at: None,
+            reviewed_by_user_id: None,
+            content: Some(AreaContestResults {
+                area_id: "north".to_string(),
+                contest_id: "contest".to_string(),
+                total_votes: Some(10),
+                total_valid_votes: Some(10),
+                invalid_votes: Some(InvalidVotes {
+                    total_invalid: Some(0),
+                    implicit_invalid: Some(0),
+                    explicit_invalid: Some(0),
+                }),
+                total_blank_votes: Some(0),
+                blank_ballots: None,
+                census: Some(10),
+                candidate_results: [(
+                    candidate_id.to_string(),
+                    CandidateResults {
+                        candidate_id: candidate_id.to_string(),
+                        total_votes: Some(10),
+                    },
+                )]
+                .into(),
+                annotations: None,
+            }),
+            channel: Some("PAPER".to_string()),
+            deleted_at: None,
+            created_by_user_id: "user".to_string(),
+            status: TallySheetStatus::APPROVED,
+            version: 1,
+            import_id: None,
+        }
+    }
+
+    /// The ballot styles can hold different copies of a contest, when they
+    /// were published at different times: the last one decides.
+    #[test]
+    fn a_tally_sheet_is_checked_against_the_last_copy_of_its_contest() {
+        let without_the_candidate = style_of_contest("north", &["first"]);
+        let with_the_candidate = style_of_contest("south", &["first", "second"]);
+        let sheets = vec![sheet_with_votes_for("second")];
+
+        let accepted = clean_tally_sheets(
+            &sheets,
+            &vec![without_the_candidate.clone(), with_the_candidate.clone()],
+        );
+        assert_eq!(accepted.unwrap(), sheets);
+
+        let refused = clean_tally_sheets(&sheets, &vec![with_the_candidate, without_the_candidate]);
+        let message = refused.unwrap_err().full_message();
+        assert!(message.contains("can't find candidate second"), "{message}");
+    }
+
+    #[test]
+    fn a_tally_sheet_that_does_not_match_its_contest_area_is_refused() {
+        let styles = vec![style_of_contest("north", &["first"])];
+        let valid = sheet_with_votes_for("first");
+        assert!(clean_tally_sheets(&vec![valid.clone()], &styles).is_ok());
+
+        let without_content = TallySheet {
+            content: None,
+            ..valid.clone()
+        };
+        let of_another_area = TallySheet {
+            area_id: "south".to_string(),
+            ..valid.clone()
+        };
+        let of_another_contest = TallySheet {
+            contest_id: "another".to_string(),
+            ..valid.clone()
+        };
+        let mut of_an_unknown_contest = of_another_contest.clone();
+        if let Some(content) = of_an_unknown_contest.content.as_mut() {
+            content.contest_id = "another".to_string();
+        }
+        for (sheet, reason) in [
+            (without_content, "content missing"),
+            (of_another_area, "area not consistent"),
+            (of_another_contest, "contest not consistent"),
+            (of_an_unknown_contest, "can't find contest"),
+        ] {
+            let message = clean_tally_sheets(&vec![valid.clone(), sheet], &styles)
+                .unwrap_err()
+                .full_message();
+            assert!(
+                message.starts_with("Invalid tally sheet") && message.ends_with(reason),
+                "{reason}: {message}"
+            );
+        }
     }
 }

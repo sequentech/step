@@ -1197,8 +1197,16 @@ pub async fn run_velvet_tally(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sequent_core::ballot::{ElectionPresentation, VotingStatusChannel};
     use sequent_core::ballot_codec::vec::encode_vec_to_array;
+    use sequent_core::types::ceremonies::TieBreakingMethod;
+    use sequent_core::types::scheduled_event::{CronConfig, EventProcessors};
+    use sequent_core::types::tally_sheets::{AreaContestResults, TallySheetStatus};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    use velvet::fixtures::ballot_styles::get_ballot_style_1;
     use velvet::pipes::pipe_inputs::MALFORMED_PLAINTEXT_LINE;
+    use walkdir::WalkDir;
 
     /// A plaintext that does not decode still takes its place in the ballots
     /// file, so the file keeps one line per decrypted plaintext.
@@ -1267,5 +1275,629 @@ mod tests {
         })
         .unwrap();
         assert!(extra.get("public_bucket_url").is_none());
+    }
+
+    fn area_contest_of(
+        plaintexts: Vec<[u8; 30]>,
+        contest: &Contest,
+        ballot_style: &BallotStyle,
+        area: &Area,
+    ) -> AreaContestDataType {
+        AreaContestDataType {
+            plaintexts,
+            contest: contest.clone(),
+            ballot_style: ballot_style.clone(),
+            eligible_voters: 4,
+            area: area.clone(),
+            auditable_votes: 0,
+            votes_by_channel: None,
+        }
+    }
+
+    fn ballot_styles_of(config: &ElectionConfig) -> Vec<BallotStyle> {
+        config.ballot_styles.clone()
+    }
+
+    /// Writes velvet's inputs as `run_velvet_tally` does.
+    fn write_inputs(
+        base: &Path,
+        area_contests: &Vec<AreaContestDataType>,
+        tally_sheets: &Vec<TallySheet>,
+        tally_session: &TallySession,
+        tie_resolutions: &HashMap<String, Vec<TallySessionResolutionData>>,
+        cast_votes: &Vec<ElectionCastVotes>,
+        scheduled_events: &Vec<ScheduledEvent>,
+        elections: &HashMap<String, Election>,
+        closes: &HashMap<String, DisplayVotingClose>,
+        areas: &[TreeNodeArea],
+        election_event: &ElectionEvent,
+    ) {
+        let tally_sheet_map = create_tally_sheets_map(tally_sheets);
+        for area_contest in area_contests {
+            prepare_tally_for_area_contest(
+                base.to_path_buf(),
+                area_contest,
+                &tally_sheet_map,
+                tally_session,
+                tie_resolutions.get(&area_contest.contest.id),
+            )
+            .unwrap();
+        }
+        create_election_configs_blocking(
+            base.to_path_buf(),
+            area_contests,
+            cast_votes,
+            scheduled_events,
+            elections.clone(),
+            closes.clone(),
+            areas.to_vec(),
+            "en".to_string(),
+            election_event.clone(),
+        )
+        .unwrap();
+    }
+
+    fn event_area(
+        election_event: &ElectionEvent,
+        name: Option<&str>,
+        parent: Option<&Area>,
+    ) -> Area {
+        Area {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: election_event.tenant_id.clone(),
+            election_event_id: election_event.id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            name: name.map(str::to_string),
+            description: None,
+            r#type: None,
+            parent_id: parent.map(|parent| parent.id.clone()),
+            presentation: None,
+        }
+    }
+
+    fn empty_election_event() -> ElectionEvent {
+        ElectionEvent {
+            id: Uuid::new_v4().to_string(),
+            created_at: None,
+            updated_at: None,
+            labels: None,
+            annotations: None,
+            tenant_id: Uuid::new_v4().to_string(),
+            description: None,
+            presentation: None,
+            bulletin_board_reference: None,
+            is_archived: false,
+            voting_channels: None,
+            status: None,
+            user_boards: None,
+            encryption_protocol: "RSA256".to_string(),
+            is_audit: None,
+            audit_election_event_id: None,
+            public_key: None,
+            statistics: None,
+            external_id: None,
+        }
+    }
+
+    fn event_election(election_event: &ElectionEvent, id: &Uuid) -> Election {
+        Election {
+            id: id.to_string(),
+            tenant_id: election_event.tenant_id.clone(),
+            election_event_id: election_event.id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            description: None,
+            presentation: None,
+            status: None,
+            eml: None,
+            external_id: None,
+            num_allowed_revotes: None,
+            is_consolidated_ballot_encoding: None,
+            spoil_ballot_option: None,
+            is_kiosk: None,
+            voting_channels: None,
+            image_document_id: None,
+            statistics: None,
+            receipts: None,
+            permission_label: None,
+            initialization_report_generated: None,
+            keys_ceremony_id: None,
+        }
+    }
+
+    fn event_tally_session(
+        election_event: &ElectionEvent,
+        contest_encryption_policy: ContestEncryptionPolicy,
+    ) -> TallySession {
+        TallySession {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: election_event.tenant_id.clone(),
+            election_event_id: election_event.id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            election_ids: None,
+            area_ids: None,
+            is_execution_completed: false,
+            keys_ceremony_id: Uuid::new_v4().to_string(),
+            execution_status: None,
+            threshold: 1,
+            configuration: Some(TallySessionConfiguration {
+                contest_encryption_policy: Some(contest_encryption_policy),
+                ..Default::default()
+            }),
+            tally_type: None,
+            permission_label: None,
+        }
+    }
+
+    fn approved_sheet(
+        election_event: &ElectionEvent,
+        area: &Area,
+        contest: &Contest,
+        content: Option<AreaContestResults>,
+    ) -> TallySheet {
+        TallySheet {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: election_event.tenant_id.clone(),
+            election_event_id: election_event.id.clone(),
+            election_id: contest.election_id.clone(),
+            contest_id: contest.id.clone(),
+            area_id: area.id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            reviewed_at: None,
+            reviewed_by_user_id: None,
+            content,
+            channel: Some("PAPER".to_string()),
+            deleted_at: None,
+            created_by_user_id: "user".to_string(),
+            status: TallySheetStatus::APPROVED,
+            version: 1,
+            import_id: None,
+        }
+    }
+
+    fn sheet_content(area: &Area, contest: &Contest) -> AreaContestResults {
+        AreaContestResults {
+            area_id: area.id.clone(),
+            contest_id: contest.id.clone(),
+            total_votes: Some(3),
+            ..Default::default()
+        }
+    }
+
+    /// An election config as velvet reads it, with the ballot style each area
+    /// is counted with: the first of its area.
+    fn read_election_config(text: &str) -> serde_json::Value {
+        let config: ElectionConfig = serde_json::from_str(text).unwrap();
+        let mut styles = BTreeMap::new();
+        for ballot_style in ballot_styles_of(&config) {
+            styles
+                .entry(ballot_style.area_id.clone())
+                .or_insert_with(|| serde_json::to_value(&ballot_style).unwrap());
+        }
+        let mut config = serde_json::to_value(&config).unwrap();
+        config["ballot_styles"] = json!(styles);
+        config
+    }
+
+    /// Every file under `base` by its path, and every empty folder as null.
+    fn read_inputs(base: &Path) -> BTreeMap<String, serde_json::Value> {
+        WalkDir::new(base)
+            .into_iter()
+            .filter_map(|entry| {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let name = path.strip_prefix(base).unwrap().display().to_string();
+                let content = if entry.file_type().is_dir() {
+                    if fs::read_dir(path).unwrap().next().is_some() {
+                        return None;
+                    }
+                    serde_json::Value::Null
+                } else {
+                    let text = fs::read_to_string(path).unwrap();
+                    match path.file_name().and_then(|name| name.to_str()) {
+                        Some("ballots.csv") => json!(text),
+                        Some("election-config.json") => read_election_config(&text),
+                        _ => serde_json::from_str(&text).unwrap(),
+                    }
+                };
+                Some((name, content))
+            })
+            .collect()
+    }
+
+    /// The files velvet counts a small event from, each spelled out from the
+    /// event it was written from: an election with two areas, one under the
+    /// other, a contest that is acclaimed, and an election that the event's
+    /// list doesn't have.
+    #[test]
+    fn velvet_reads_the_event_from_the_files_of_its_tally() {
+        let mut election_event = empty_election_event();
+        election_event.annotations = Some(json!({"event-key": "event value"}));
+        let tenant = Uuid::parse_str(&election_event.tenant_id).unwrap();
+        let event = Uuid::parse_str(&election_event.id).unwrap();
+        let [listed, unlisted] = [Uuid::new_v4(), Uuid::new_v4()];
+        let mut north = event_area(&election_event, Some("North"), None);
+        north.annotations = Some(json!({"area-key": "area value"}));
+        let south = event_area(&election_event, None, Some(&north));
+        let style = |election: &Uuid, area: &Area| {
+            get_ballot_style_1(
+                &tenant,
+                &event,
+                election,
+                &Uuid::parse_str(&area.id).unwrap(),
+            )
+        };
+        let mut north_style = style(&listed, &north);
+        let president = north_style.contests[0].clone();
+        let mayor = Contest {
+            id: Uuid::new_v4().to_string(),
+            is_acclaimed: Some(true),
+            ..president.clone()
+        };
+        north_style.contests.push(mayor.clone());
+        // The southern area's ballots were published later, with another name.
+        let mut south_style = style(&listed, &south);
+        let renamed_president = Contest {
+            name: Some("Renamed".to_string()),
+            ..president.clone()
+        };
+        south_style.contests = vec![renamed_president.clone()];
+        let unlisted_style = style(&unlisted, &south);
+        let council = unlisted_style.contests[0].clone();
+        let plaintext = |value: u8| encode_vec_to_array(&vec![value]).unwrap();
+        let area_contests = vec![
+            AreaContestDataType {
+                eligible_voters: 12,
+                auditable_votes: 1,
+                votes_by_channel: Some(VotesByChannel::from([(
+                    VotingStatusChannel::ONLINE.into(),
+                    3,
+                )])),
+                ..area_contest_of(
+                    vec![plaintext(5), [0xFF; 30], plaintext(7)],
+                    &president,
+                    &north_style,
+                    &north,
+                )
+            },
+            area_contest_of(vec![plaintext(9)], &renamed_president, &south_style, &south),
+            area_contest_of(vec![], &council, &unlisted_style, &south),
+            // Nobody votes in it, whatever the area contest says.
+            AreaContestDataType {
+                auditable_votes: 2,
+                votes_by_channel: Some(VotesByChannel::from([(
+                    VotingStatusChannel::ONLINE.into(),
+                    0,
+                )])),
+                ..area_contest_of(vec![], &mayor, &north_style, &north)
+            },
+        ];
+        let north_sheet = approved_sheet(
+            &election_event,
+            &north,
+            &president,
+            Some(sheet_content(&north, &president)),
+        );
+        let south_sheet = approved_sheet(
+            &election_event,
+            &south,
+            &president,
+            Some(sheet_content(&south, &president)),
+        );
+        let tally_sheets = vec![
+            north_sheet.clone(),
+            approved_sheet(&election_event, &north, &president, None),
+            approved_sheet(
+                &election_event,
+                &north,
+                &mayor,
+                Some(sheet_content(&north, &mayor)),
+            ),
+            south_sheet.clone(),
+        ];
+        let resolutions = vec![TallySessionResolutionData {
+            round_number: Some(1),
+            tied_candidate_ids: vec!["a".to_string(), "b".to_string()],
+            vote_count: 3,
+            method_used: TieBreakingMethod::Random,
+            resolved_by_candidate_id: Some("a".to_string()),
+        }];
+        let presentation = json!({"i18n": {"en": {"name": "General", "alias": "GE"}}});
+        let elections = HashMap::from([(
+            listed.to_string(),
+            Election {
+                annotations: Some(json!({"election-key": "election value"})),
+                description: Some("The general election".to_string()),
+                presentation: Some(presentation.clone()),
+                ..event_election(&election_event, &listed)
+            },
+        )]);
+        let scheduled = |event_processor: EventProcessors, date: &str| ScheduledEvent {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: Some(election_event.tenant_id.clone()),
+            election_event_id: Some(election_event.id.clone()),
+            created_at: None,
+            stopped_at: None,
+            archived_at: None,
+            labels: None,
+            annotations: None,
+            event_processor: Some(event_processor),
+            cron_config: Some(CronConfig {
+                scheduled_date: Some(date.to_string()),
+                ..Default::default()
+            }),
+            event_payload: Some(json!({"election_id": listed})),
+            task_id: None,
+        };
+        let scheduled_events = vec![
+            scheduled(EventProcessors::START_VOTING_PERIOD, "2026-11-03T08:00:00Z"),
+            scheduled(EventProcessors::END_VOTING_PERIOD, "2026-11-03T20:00:00Z"),
+        ];
+        // The signed close replaces the scheduled one.
+        let close = DisplayVotingClose {
+            scheduled_at: Some("2026-11-03T19:00:00Z".to_string()),
+            timezone: Some("Europe/Madrid".to_string()),
+        };
+        let closes = HashMap::from([
+            (listed.to_string(), close.clone()),
+            (unlisted.to_string(), close),
+        ]);
+        let cast_votes = vec![ElectionCastVotes {
+            election_id: listed.to_string(),
+            census: 16,
+            cast_votes: 4,
+        }];
+        let areas: Vec<TreeNodeArea> = vec![(&north).into(), (&south).into()];
+
+        let area_nodes = json!([
+            {
+                "id": north.id, "tenant_id": tenant, "election_event_id": event,
+                "annotations": {"area-key": "area value"}, "parent_id": null
+            },
+            {
+                "id": south.id, "tenant_id": tenant, "election_event_id": event,
+                "annotations": null, "parent_id": north.id
+            },
+        ]);
+        let listed_config = json!({
+            "id": listed,
+            "name": "General",
+            "alias": "GE",
+            "description": "The general election",
+            "annotations": {"election-key": "election value"},
+            "election_event_annotations": {"event-key": "event value"},
+            "tenant_id": tenant,
+            "election_event_id": event,
+            "census": 16,
+            "total_votes": 4,
+            "ballot_styles": {&north.id: north_style, &south.id: south_style},
+            "areas": area_nodes,
+            "dates": {
+                "first_started_at": null,
+                "last_started_at": null,
+                "first_paused_at": null,
+                "last_paused_at": null,
+                "first_stopped_at": null,
+                "last_stopped_at": null,
+                "scheduled_event_dates": {
+                    "START_VOTING_PERIOD": {
+                        "scheduled_at": "2026-11-03T08:00:00Z", "stopped_at": "-"
+                    },
+                    "END_VOTING_PERIOD": {
+                        "scheduled_at": "2026-11-03T19:00:00Z", "stopped_at": "-",
+                        "timezone": "Europe/Madrid"
+                    },
+                },
+            },
+            "presentation":
+                serde_json::from_value::<ElectionPresentation>(presentation).unwrap(),
+        });
+        let unlisted_config = json!({
+            "id": unlisted,
+            "name": "",
+            "alias": "",
+            "description": "",
+            "annotations": {},
+            "election_event_annotations": {"event-key": "event value"},
+            "tenant_id": tenant,
+            "election_event_id": event,
+            "census": 0,
+            "total_votes": 0,
+            "ballot_styles": {&south.id: unlisted_style},
+            "areas": area_nodes,
+            "dates": null,
+            "presentation": null,
+        });
+        // The contest is counted as its last area contest has it.
+        let mut president_config = serde_json::to_value(&renamed_president).unwrap();
+        president_config["annotations"] =
+            json!({"tie_resolutions": serde_json::to_string(&resolutions).unwrap()});
+        let area_config = |area: &Area, name: &str, election: &Uuid, census: u64| {
+            json!({
+                "id": area.id, "name": name, "tenant_id": tenant, "election_event_id": event,
+                "election_id": election, "census": census, "parent_id": area.parent_id,
+                "auditable_votes": 0
+            })
+        };
+        let mut north_president = area_config(&north, "North", &listed, 12);
+        north_president["auditable_votes"] = json!(1);
+        north_president["votes_by_channel"] = json!({"ONLINE": 3});
+
+        let config_dir = format!("input/{DEFAULT_DIR_CONFIGS}");
+        let ballots_dir = format!("input/{DEFAULT_DIR_BALLOTS}");
+        let sheets_dir = format!("input/{DEFAULT_DIR_TALLY_SHEETS}");
+        let north_president_dir = format!(
+            "election__{listed}/contest__{}/area__{}",
+            president.id, north.id
+        );
+        let south_president_dir = format!(
+            "election__{listed}/contest__{}/area__{}",
+            president.id, south.id
+        );
+        let north_mayor_dir = format!(
+            "election__{listed}/contest__{}/area__{}",
+            mayor.id, north.id
+        );
+        let south_council_dir = format!(
+            "election__{unlisted}/contest__{}/area__{}",
+            council.id, south.id
+        );
+        let shared_files = BTreeMap::from([
+            (
+                format!("{config_dir}/election__{listed}/election-config.json"),
+                listed_config,
+            ),
+            (
+                format!("{config_dir}/election__{unlisted}/election-config.json"),
+                unlisted_config,
+            ),
+            (
+                format!(
+                    "{config_dir}/election__{listed}/contest__{}/contest-config.json",
+                    president.id
+                ),
+                president_config,
+            ),
+            (
+                format!(
+                    "{config_dir}/election__{listed}/contest__{}/contest-config.json",
+                    mayor.id
+                ),
+                json!(mayor),
+            ),
+            (
+                format!(
+                    "{config_dir}/election__{unlisted}/contest__{}/contest-config.json",
+                    council.id
+                ),
+                json!(council),
+            ),
+            (
+                format!("{config_dir}/{north_president_dir}/area-config.json"),
+                north_president,
+            ),
+            (
+                format!("{config_dir}/{south_president_dir}/area-config.json"),
+                area_config(&south, "", &listed, 4),
+            ),
+            (
+                format!("{config_dir}/{north_mayor_dir}/area-config.json"),
+                area_config(&north, "North", &listed, 0),
+            ),
+            (
+                format!("{config_dir}/{south_council_dir}/area-config.json"),
+                area_config(&south, "", &unlisted, 4),
+            ),
+            (
+                format!(
+                    "{sheets_dir}/{north_president_dir}/tally_sheet__{}/tally-sheet.json",
+                    north_sheet.id
+                ),
+                json!(north_sheet),
+            ),
+            (
+                format!(
+                    "{sheets_dir}/{south_president_dir}/tally_sheet__{}/tally-sheet.json",
+                    south_sheet.id
+                ),
+                json!(south_sheet),
+            ),
+        ]);
+        let north_ballots = json!(format!("5\n{MALFORMED_PLAINTEXT_LINE}\n7"));
+        let ballots_of = |policy: &ContestEncryptionPolicy| match policy {
+            ContestEncryptionPolicy::SINGLE_CONTEST => vec![
+                (
+                    format!("{ballots_dir}/{north_president_dir}/ballots.csv"),
+                    north_ballots.clone(),
+                ),
+                (
+                    format!("{ballots_dir}/{south_president_dir}/ballots.csv"),
+                    json!("9"),
+                ),
+                (
+                    format!("{ballots_dir}/{north_mayor_dir}/ballots.csv"),
+                    json!(""),
+                ),
+                (
+                    format!("{ballots_dir}/{south_council_dir}/ballots.csv"),
+                    json!(""),
+                ),
+            ],
+            // One ballot of all the contests of an area, in one file.
+            ContestEncryptionPolicy::MULTIPLE_CONTESTS => vec![
+                (
+                    format!(
+                        "{ballots_dir}/election__{listed}/area__{}/ballots.csv",
+                        north.id
+                    ),
+                    north_ballots.clone(),
+                ),
+                (
+                    format!(
+                        "{ballots_dir}/election__{listed}/area__{}/ballots.csv",
+                        south.id
+                    ),
+                    json!("9"),
+                ),
+                (
+                    format!(
+                        "{ballots_dir}/election__{unlisted}/area__{}/ballots.csv",
+                        south.id
+                    ),
+                    json!(""),
+                ),
+                (
+                    format!("{ballots_dir}/{north_president_dir}"),
+                    serde_json::Value::Null,
+                ),
+                (
+                    format!("{ballots_dir}/{south_president_dir}"),
+                    serde_json::Value::Null,
+                ),
+                (
+                    format!("{ballots_dir}/{north_mayor_dir}"),
+                    serde_json::Value::Null,
+                ),
+                (
+                    format!("{ballots_dir}/{south_council_dir}"),
+                    serde_json::Value::Null,
+                ),
+            ],
+        };
+
+        for policy in [
+            ContestEncryptionPolicy::SINGLE_CONTEST,
+            ContestEncryptionPolicy::MULTIPLE_CONTESTS,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_inputs(
+                dir.path(),
+                &area_contests,
+                &tally_sheets,
+                &event_tally_session(&election_event, policy.clone()),
+                &HashMap::from([(president.id.clone(), resolutions.clone())]),
+                &cast_votes,
+                &scheduled_events,
+                &elections,
+                &closes,
+                &areas,
+                &election_event,
+            );
+
+            let mut expected = shared_files.clone();
+            expected.extend(ballots_of(&policy));
+            assert_eq!(read_inputs(dir.path()), expected, "{policy:?}");
+        }
     }
 }
