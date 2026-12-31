@@ -205,6 +205,13 @@ RUST_TEST_THREADS = "2"
 RAYON_NUM_THREADS = "2"
 DOC_RENDERER_BACKEND = "inplace"
 
+[profiles.velvet.excluded_files]
+"src/pipes/do_tally/aggregate_tests.rs" = "Standalone unit-test module under cfg(test); adding up an area's results remains measured."
+"src/pipes/do_tally/lookup_tests.rs" = "Standalone unit-test module under cfg(test); the ballot style and area lookups remain measured."
+"src/pipes/generate_reports/memory_tests.rs" = "Standalone unit-test module under cfg(test); report generation remains measured."
+"src/pipes/generate_reports/results_reader_tests.rs" = "Standalone unit-test module under cfg(test); the results reader remains measured."
+"src/pipes/generate_reports/tests.rs" = "Standalone unit-test module under cfg(test); report generation remains measured."
+
 [profiles.velvet.scope_exceptions]
 "src/cli/mod.rs" = "Module declarations and re-exports only."
 "src/config/mod.rs" = "Module declarations and re-exports only."
@@ -220,7 +227,6 @@ DOC_RENDERER_BACKEND = "inplace"
 "src/pipes/mark_winners/mod.rs" = "Module declarations and re-exports only."
 "src/pipes/mod.rs" = "Module declarations and re-exports only."
 "src/config/config.rs" = "Struct declarations and derives without handwritten executable methods. LLVM attributes no line regions to this file; configuration deserialization is exercised through CLI tests."
-"src/config/generate_reports.rs" = "Struct/enum declarations, derives and a constant without handwritten executable methods. This native compiler export attributes no line regions to this file."
 
 [profiles.wrap-map-err]
 package = "wrap-map-err"
