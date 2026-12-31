@@ -53,11 +53,16 @@ FROM debian:bookworm
 # Installing also AWS CLI and Vault CLI for trustee configuration
 # Set the default Vault version (put 'latest' for automatic substitution)
 ARG VAULT_VERSION=1.15.5
+# glibc is named so that apt upgrades it: the base image can be older than
+# Debian's fix for CVE-2026-136270. The build stops if it still is.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3 \
+    libc6 \
+    libc-bin \
     ca-certificates \
     curl \
     unzip \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.36-9+deb12u15 \
     && curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" \
     && unzip -o awscliv2.zip \
     && ./aws/install \

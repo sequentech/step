@@ -45,9 +45,12 @@ FROM debian:bookworm
 
 # Install any necessary runtime dependencies for production
 
+# glibc is named so that apt upgrades it: the base image can be older than
+# Debian's fix for CVE-2026-136270. The build stops if it still is.
 RUN echo "deb http://deb.debian.org/debian/ bookworm-proposed-updates main" >> /etc/apt/sources.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libssl3 chromium ca-certificates wget software-properties-common \
+    && apt-get install -y --no-install-recommends libssl3 libc6 libc-bin chromium ca-certificates wget software-properties-common \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.36-9+deb12u15 \
     && rm -rf /var/lib/apt/lists/*
 RUN update-ca-certificates
 
