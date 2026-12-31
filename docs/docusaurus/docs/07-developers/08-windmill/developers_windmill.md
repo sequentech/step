@@ -232,6 +232,27 @@ Discarded Ballots that for some reason are not included in the tally. Possible r
 
 Eligible voters are voters that can vote. Voters not included here are disabled and deleted voters.
 
+## Memory allocator
+
+On Linux with glibc the worker binary (`main`) uses jemalloc as its global
+allocator, through the default `jemalloc` cargo feature. After a large task (a
+tally, an import), jemalloc gradually returns the freed memory to the operating
+system; with the glibc allocator the worker's resident memory stays at the peak
+of its largest task. How soon it is returned depends on what the worker does
+next, because by default jemalloc only does this while the worker allocates and
+frees memory.
+
+- No flag or environment variable is needed: `cargo run`, `cargo build` and the
+  release images use it.
+- macOS, musl and Windows builds keep the system allocator.
+- To build a Linux worker with the system allocator, use
+  `cargo build --no-default-features --features fips_full`.
+- jemalloc runs with its default settings. It reads run-time options from
+  `_RJEM_MALLOC_CONF` (not `MALLOC_CONF`). For example, with
+  `_RJEM_MALLOC_CONF=background_thread:true` jemalloc's own threads return the
+  memory, also while the worker is idle.
+- `beat`, `harvest` and the other binaries keep the system allocator.
+
 ## Report document storage
 
 Generated reports are stored in the private bucket by default, including previews,
