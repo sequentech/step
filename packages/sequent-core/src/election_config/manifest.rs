@@ -1142,7 +1142,7 @@ impl Budget {
     /// Reads one member, stopping as soon as it passes what is allowed.
     fn read(
         &mut self,
-        entry: &mut impl Read,
+        entry: &mut dyn Read,
         declared: u64,
         name: &str,
         what: &str,
@@ -1268,14 +1268,14 @@ fn read_members(
         canonical_archive(bytes, what, budget.members_left)?;
     budget.take_members(archive.len().max(names.len()), what)?;
     let mut members: Vec<Artifact> = Vec::new();
-    for index in 0..archive.len() {
+    // `canonical_archive` checked that the entries have these names, in order.
+    for (index, name) in names.into_iter().enumerate() {
         let mut entry = archive
             .by_index(index)
             .map_err(|error| unreadable_zip(what, error.to_string()))?;
-        if entry.is_dir() || !wanted(entry.name()) {
+        if entry.is_dir() || !wanted(&name) {
             continue;
         }
-        let name = entry.name().to_string();
         let declared = entry.size();
         let contents = budget.read(&mut entry, declared, &name, what)?;
         members.push(Artifact {
@@ -1595,7 +1595,9 @@ fn canonical_archive<'a>(
         let entry = archive
             .by_index(index)
             .map_err(|error| unreadable_zip(what, error.to_string()))?;
-        if entry.name() != name || entry.name_raw() != name.as_bytes() {
+        if !entry.name().is_ok_and(|read| read == name.as_str())
+            || entry.name_raw() != name.as_bytes()
+        {
             return Err(unreadable_zip(
                 what,
                 "archive readers disagree about member names".into(),

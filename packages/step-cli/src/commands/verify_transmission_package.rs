@@ -296,7 +296,7 @@ mod tests {
         let returns = {
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
             let entry = archive.by_name("ccs-1/er_1234567.zip").unwrap();
-            (entry.data_start() + entry.compressed_size() / 2) as usize
+            (entry.data_start().unwrap() + entry.compressed_size() / 2) as usize
         };
         bytes[returns] ^= 0xff;
         let changed = directory.path().join("all_servers.zip");

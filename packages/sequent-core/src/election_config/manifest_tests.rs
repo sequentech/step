@@ -289,19 +289,47 @@ fn a_member_larger_than_allowed_is_refused() {
     assert_eq!(problem.details["limit"], "64");
 }
 
-#[test]
-fn a_member_that_understates_its_size_is_stopped_while_it_is_read() {
+/// A zip of one 100,000-byte member whose directory entry says it holds one.
+fn understated_in_the_directory() -> Vec<u8> {
     let mut lying = zip(&[artifact("a.csv", &[b'a'; 100_000])]).unwrap();
     let directory = lying
         .windows(CENTRAL_DIRECTORY_HEADER.len())
         .rposition(|window| window == CENTRAL_DIRECTORY_HEADER)
         .unwrap();
-    // The uncompressed size, in the directory entry.
     lying[directory + 24..directory + 28].copy_from_slice(&1u32.to_le_bytes());
+    lying
+}
+
+#[test]
+fn a_member_that_understates_its_size_is_stopped_while_it_is_read() {
+    // The zip library refuses such a member before the budget has to, so the
+    // budget is given one directly.
+    let contents = [b'a'; 100_000];
+    let mut member = contents.as_slice();
+    let read = Budget::new(limits()).read(&mut member, 1, "a.csv", "package");
+
+    assert_eq!(refusal(read), "package.member-too-large");
+    // It stopped one byte past the 64 allowed.
+    assert_eq!(member.len(), 100_000 - 65);
+}
+
+#[test]
+fn a_member_larger_than_its_headers_say_is_refused() {
+    let mut lying = understated_in_the_directory();
+    // The same lie in the member's own header, the first one in the zip.
+    lying[22..26].copy_from_slice(&1u32.to_le_bytes());
 
     assert_eq!(
         refusal(read_within(&lying, limits())),
-        "package.member-too-large"
+        "package.unreadable-zip"
+    );
+}
+
+#[test]
+fn a_member_whose_headers_disagree_about_its_size_is_refused() {
+    assert_eq!(
+        refusal(read_within(&understated_in_the_directory(), limits())),
+        "package.unreadable-zip"
     );
 }
 

@@ -185,10 +185,11 @@ fn export_event(
         export.to_str().context("Export path must be UTF-8")?,
     )?;
     let mut archive = zip::ZipArchive::new(File::open(export.join("election_event_export.zip"))?)?;
-    let names: Vec<_> = archive
+    let names: Vec<String> = archive
         .file_names()
+        .filter_map(|name| name.ok())
         .filter(|name| name.ends_with(".json"))
-        .map(str::to_owned)
+        .map(|name| name.into_owned())
         .collect();
     ensure!(
         names.len() == 1,

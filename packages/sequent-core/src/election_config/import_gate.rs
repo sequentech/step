@@ -120,11 +120,11 @@ pub(crate) fn event_member(importable: &[Artifact]) -> Vec<u8> {
         .expect("the importable zip reads back");
     let names: Vec<String> = archive
         .file_names()
+        .map(|name| name.expect("a readable entry name").into_owned())
         .filter(|name| {
             name.starts_with("export_election_event-")
                 && name.ends_with(".json")
         })
-        .map(str::to_string)
         .collect();
     assert_eq!(
         names.len(),
