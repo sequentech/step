@@ -8,12 +8,12 @@
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
 use super::notify::{http_client, lock_voter, send, Notified};
-use super::settings::SETTINGS_KEY;
-use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT};
+use super::resend::{resend, Unsent};
+use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT, USERNAME_TIMEOUT};
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
-    is_backoff, key, one_key, username_of, verified_claims, Fixture, MockEndpoint, DAY,
-    RETRY_AFTER_SECS,
+    is_backoff, key, one_key, silent_database, username_of, verified_claims, Fixture, MockEndpoint,
+    DAY, POLICIES, RETRY_AFTER_SECS,
 };
 use super::webhook::{classify, Outcome, SIGNATURE_LIFETIME_SECS};
 use crate::postgres::cast_vote::set_vote_notification_state;
@@ -30,6 +30,7 @@ use sequent_core::types::vote_notification::{
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -37,15 +38,6 @@ use tokio::time::{pause, resume, sleep, timeout};
 use uuid::Uuid;
 
 impl Fixture {
-    /// The claims of every request `endpoint` got, in the order it got them.
-    fn claims(&self, endpoint: &MockEndpoint) -> Vec<Value> {
-        endpoint
-            .bodies()
-            .iter()
-            .map(|jws| verified_claims(jws, &self.public_keys[0]))
-            .collect()
-    }
-
     /// Whether `claims` report the time `vote` was cast.
     async fn reports_the_time_of(&self, claims: &Value, vote: Uuid) -> bool {
         let voted_at: DateTime<Utc> = claims["voted_at"].as_str().unwrap().parse().unwrap();
@@ -74,33 +66,6 @@ impl Fixture {
         if n % 4 != 0 {
             self.notify(voter).await;
         }
-    }
-
-    /// Brings the pending votes to their next attempt and decides on their
-    /// voters, once for each vote and all at the same time, until no vote is
-    /// pending.
-    async fn review_until_settled(&self) {
-        for _ in 0..20 {
-            let voters: Vec<String> = self
-                .client
-                .query(
-                    "UPDATE sequent_backend.cast_vote \
-                     SET notification_next_attempt_at = now() - interval '1 second' \
-                     WHERE election_event_id = $1 AND notification_status = 'pending' \
-                     RETURNING voter_id_string",
-                    &[&self.event],
-                )
-                .await
-                .unwrap()
-                .iter()
-                .map(|row| row.get(0))
-                .collect();
-            if voters.is_empty() {
-                return;
-            }
-            join_all(voters.iter().map(|voter| self.notify(voter))).await;
-        }
-        panic!("Some votes are still pending");
     }
 }
 
@@ -387,24 +352,7 @@ async fn each_notification_is_accepted_once_whatever_happens_on_the_way() {
     let usernames: HashMap<String, String> = (0..VOTERS * VOTES)
         .map(|n| (voter(n), username_of(&voter(n))))
         .collect();
-    for (policy, revote) in [
-        (
-            VoteNotificationPolicy::AllBallotsCast,
-            VoteNotificationRevotePolicy::FirstVote,
-        ),
-        (
-            VoteNotificationPolicy::AllBallotsCast,
-            VoteNotificationRevotePolicy::EveryVote,
-        ),
-        (
-            VoteNotificationPolicy::EachElection,
-            VoteNotificationRevotePolicy::FirstVote,
-        ),
-        (
-            VoteNotificationPolicy::EachElection,
-            VoteNotificationRevotePolicy::EveryVote,
-        ),
-    ] {
+    for (policy, revote) in POLICIES {
         let endpoint = MockEndpoint::start(&script).await;
         let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
         fixture.set_event_policies(policy, revote).await;
@@ -425,21 +373,8 @@ async fn each_notification_is_accepted_once_whatever_happens_on_the_way() {
         .await;
         fixture.review_until_settled().await;
 
-        let mut accepted: Vec<String> = fixture
-            .claims(&endpoint)
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| script.get(*n).is_none_or(|(status, _)| *status == 202))
-            .map(|(_, claims)| claims["notification_id"].as_str().unwrap().to_string())
-            .collect();
-        accepted.sort();
-        let mut given: Vec<String> = fixture
-            .notifications(fixture.valid_votes().await, &usernames)
-            .await
-            .iter()
-            .map(|notification| notification.id.to_string())
-            .collect();
-        given.sort();
+        let accepted = fixture.accepted(&endpoint, &script);
+        let given = fixture.given(&usernames).await;
         assert!(given.len() >= VOTERS as usize);
         assert_eq!(accepted, given, "{policy} {revote}");
     }
@@ -481,16 +416,14 @@ async fn a_vote_in_progress_is_waited_for_until_the_window_ends() {
     fixture.set_status(vote, CastVoteStatus::Valid).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
 
-    // One that is never confirmed is given up when its window ends.
+    // One that is not confirmed is given up when its window ends.
     let unconfirmed = fixture
         .vote_as("voter-2", fixture.election, CastVoteStatus::InProgress)
         .await;
     fixture.age(unconfirmed, 3601.0).await;
-    assert_eq!(
-        fixture.notify("voter-2").await,
-        Notified::Nothing("no_notification")
-    );
-    assert_eq!(fixture.state(unconfirmed).await, not_due());
+    assert_eq!(fixture.notify("voter-2").await, Notified::Expired);
+    let given_up = State::settled(Status::Expired, None);
+    assert_eq!(fixture.state(unconfirmed).await, given_up);
     // A discarded vote finishes nobody, and a voter with no vote has nothing
     // pending.
     let discarded = fixture
@@ -657,9 +590,8 @@ async fn a_voter_who_gets_no_slot_is_left_as_they_are() {
     let vote = fixture.vote("voter-1", fixture.election).await;
     let undecided = fixture.state(vote).await;
     let (http, voter) = (http_client().unwrap(), fixture.voter("voter-1"));
-    let notify = || {
-        let username = Some(username_of("voter-1"));
-        let keycloak = async || unreachable!("the task has the username");
+    let notify = |username| {
+        let keycloak = async || unreachable!("there is no username to be read");
         notify_in_slot(&fixture.pool, keycloak, &http, &voter, username)
     };
     // The only slot there is while the endpoint is down.
@@ -667,13 +599,48 @@ async fn a_voter_who_gets_no_slot_is_left_as_they_are() {
     (0..FAILURE_LIMIT).for_each(|_| slots.record_failure());
     let taken = slots.take().await;
     assert!(taken.is_some());
-    assert_eq!(notify().await, None);
-    assert_eq!(fixture.state(vote).await, undecided);
+    // The review sends its tasks without the username.
+    for username in [Some(username_of("voter-1")), None] {
+        assert_eq!(notify(username).await, None);
+        assert_eq!(fixture.state(vote).await, undecided);
+    }
 
     drop(taken);
-    assert_eq!(notify().await, Some(Notified::Delivered));
+    let outcome = notify(Some(username_of("voter-1"))).await;
+    assert_eq!(outcome, Some(Notified::Delivered));
     assert_eq!(endpoint.bodies().len(), 1);
     assert!(slots.is_up());
+}
+
+/// The votes whose tasks have the username do not wait for it.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn usernames_that_cannot_be_read_keep_no_slot_and_no_connection_from_others() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture.vote("voter-1", fixture.election).await;
+    let (_silent, keycloak) = silent_database().await;
+    let keycloak = Arc::new(keycloak);
+    let (http, voter) = (http_client().unwrap(), fixture.voter("voter-1"));
+    let notify = |username| {
+        let keycloak = async || keycloak.clone();
+        notify_in_slot(&fixture.pool, keycloak, &http, &voter, username)
+    };
+    // The only slot there is while the endpoint is down.
+    let slots = Slots::of(&fixture.tenant);
+    (0..FAILURE_LIMIT).for_each(|_| slots.record_failure());
+    let unknown = join_all((0..2 * CONNECTIONS).map(|_| notify(None)));
+    let known = async {
+        let known = notify(Some(username_of("voter-1")));
+        let outcome = timeout(USERNAME_TIMEOUT / 2, known).await;
+        // The others have only their time left to wait for.
+        pause();
+        outcome
+    };
+    let (unknown, known) = tokio::join!(unknown, known);
+    assert_eq!(known, Ok(Some(Notified::Delivered)));
+    assert!(unknown.iter().all(Option::is_none));
+    assert_eq!(keycloak.status().size, 0);
 }
 
 /// As when the host of the database is lost, which closes no connection.
@@ -942,12 +909,9 @@ async fn the_settings_are_read_from_the_tenant() {
     assert!(fixture.settings(&Uuid::new_v4()).await.unwrap().is_none());
 
     // The settings can be JSON in a string.
-    let tenant_settings = fixture.tenant_settings().await;
+    let stored = fixture.stored_settings().await;
     fixture
-        .set_tenant_settings(json!({
-            SETTINGS_KEY: tenant_settings[SETTINGS_KEY].to_string(),
-            "other": "x",
-        }))
+        .store_settings(Some(json!(stored.to_string())))
         .await;
     let read = fixture.settings(&fixture.tenant).await.unwrap().unwrap();
     assert_eq!(read.webhook.audience, "receiver");
@@ -955,27 +919,16 @@ async fn the_settings_are_read_from_the_tenant() {
     // when their policy can, so that no vote goes without its pending
     // notification while they are being corrected.
     fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: {"policy": "enabled", "extra": 1} }))
+        .store_settings(Some(json!({"policy": "enabled", "extra": 1})))
         .await;
     assert!(enabled(fixture.tenant).await);
     assert!(fixture.settings(&fixture.tenant).await.is_err());
     // Without a policy that can be read, they are off.
-    fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: "not json" }))
-        .await;
+    fixture.store_settings(Some(json!("not json"))).await;
     assert!(!enabled(fixture.tenant).await);
     assert!(fixture.settings(&fixture.tenant).await.is_err());
-    // Without the key, or without any settings, they are off.
-    fixture.set_tenant_settings(json!({"other": "x"})).await;
-    assert!(!enabled(fixture.tenant).await);
-    fixture
-        .client
-        .execute(
-            "UPDATE sequent_backend.tenant SET settings = NULL WHERE id = $1",
-            &[&fixture.tenant],
-        )
-        .await
-        .unwrap();
+    // So they are without settings.
+    fixture.store_settings(None).await;
     assert!(!enabled(fixture.tenant).await);
     assert!(fixture.settings(&fixture.tenant).await.unwrap().is_none());
 }
@@ -986,7 +939,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let vote = fixture.vote("voter-1", fixture.election).await;
-    let tenant_settings = fixture.tenant_settings().await;
+    let stored = fixture.stored_settings().await;
 
     // The settings name no key that is in the secrets: nothing can sign.
     fixture
@@ -996,7 +949,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
     // They have no webhook, or cannot be read: every pending vote of the
     // voter waits for the longest delay.
-    fixture.set_tenant_settings(tenant_settings.clone()).await;
+    fixture.store_settings(Some(stored.clone())).await;
     fixture
         .change_settings(|settings| {
             settings.as_object_mut().unwrap().remove("webhook");
@@ -1004,8 +957,15 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
         .await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
+    fixture.store_settings(Some(json!("{not json"))).await;
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
+    // So it does while their endpoint is one that is not allowed.
+    fixture.store_settings(Some(stored.clone())).await;
     fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: "{not json" }))
+        .change_settings(|settings| {
+            settings["webhook"]["endpoint"] = json!("ftp://receiver.invalid/");
+        })
         .await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
@@ -1026,7 +986,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     assert!(put_off.next_attempt_at.unwrap() > Utc::now() + ChronoDuration::minutes(10));
 
     // Once the settings are right again, the next attempt delivers it.
-    fixture.set_tenant_settings(tenant_settings).await;
+    fixture.store_settings(Some(stored)).await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
     assert_eq!(fixture.state(revote).await, not_due());
@@ -1034,12 +994,12 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
 
     // A tenant whose settings were removed has no notifications.
     let later = fixture.vote("voter-2", fixture.election).await;
-    fixture.set_tenant_settings(json!({})).await;
+    fixture.store_settings(None).await;
     assert_eq!(
         fixture.notify("voter-2").await,
         Notified::Nothing("disabled")
     );
-    assert_eq!(fixture.state(later).await, not_due());
+    assert_eq!(fixture.state(later).await, State::default());
     assert_eq!(endpoint.bodies().len(), 1);
 }
 
@@ -1063,9 +1023,9 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
     fixture.come_due(retried).await;
     for (voter, vote) in [("voter-1", vote), ("voter-2", retried)] {
         assert_eq!(fixture.notify(voter).await, Notified::Nothing("disabled"));
-        assert_eq!(fixture.state(vote).await, not_due());
+        assert_eq!(fixture.state(vote).await, State::default());
     }
-    // Turning them on again does not send them.
+    // Turning them on again does not send them, unless they are asked for.
     fixture
         .set_event_policy(VoteNotificationPolicy::AllBallotsCast)
         .await;
@@ -1074,6 +1034,17 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
             fixture.notify(voter).await,
             Notified::Nothing("nothing_pending")
         );
+    }
+    resend(
+        &fixture.pool,
+        &fixture.tenant,
+        &fixture.event,
+        &[Unsent::Off],
+    )
+    .await
+    .unwrap();
+    for voter in ["voter-1", "voter-2"] {
+        assert_eq!(fixture.notify(voter).await, Notified::Delivered);
     }
 
     // The tenant turns them off: no election event of it notifies, and the
@@ -1087,7 +1058,7 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
         fixture.notify("voter-3").await,
         Notified::Nothing("disabled")
     );
-    assert_eq!(fixture.state(later).await, not_due());
+    assert_eq!(fixture.state(later).await, State::default());
     let kept = fixture.settings(&fixture.tenant).await.unwrap().unwrap();
     assert_eq!(kept.keys.len(), 1);
     // So does a tenant whose settings have no policy.
@@ -1101,7 +1072,7 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
         fixture.notify("voter-4").await,
         Notified::Nothing("disabled")
     );
-    assert_eq!(endpoint.bodies().len(), 1);
+    assert_eq!(endpoint.bodies().len(), 3);
 }
 
 /// The vote that finished the voter was cast long ago, while notifications
@@ -1380,12 +1351,26 @@ async fn a_key_is_stored_encrypted_and_never_replaced() {
     let mut client = fixture.pool.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     let key = &one_key()[0];
-    assert!(store(
-        &transaction,
-        &fixture.tenant,
-        key,
-        &testing::private_key(key.alg)
-    )
-    .await
-    .is_err());
+    let private_key = testing::private_key(key.alg);
+    let again = store(&transaction, &fixture.tenant, key, &private_key).await;
+    assert_eq!(again.unwrap(), None);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn of_two_imports_of_a_key_at_once_only_one_stores_it() {
+    let fixture = Fixture::new("http://receiver.invalid/", Vec::new(), DAY).await;
+    let key = &one_key()[0];
+    let private_key = testing::private_key(key.alg);
+    let import = async || {
+        let mut client = fixture.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let stored = store(&transaction, &fixture.tenant, key, &private_key).await;
+        // The other import starts before this one ends.
+        sleep(Duration::from_millis(100)).await;
+        transaction.commit().await.unwrap();
+        stored.unwrap()
+    };
+    let (one, other) = tokio::join!(import(), import());
+    assert_eq!([one, other].iter().flatten().count(), 1);
 }

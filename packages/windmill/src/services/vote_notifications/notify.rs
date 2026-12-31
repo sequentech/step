@@ -20,6 +20,7 @@ use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
 use crate::services::vote_notifications::carriers::{carriers, Carriers};
 use crate::services::vote_notifications::event::{Areas, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
+use crate::services::vote_notifications::receivers::Receivers;
 use crate::services::vote_notifications::settings::{self, EventPolicies, Settings};
 use crate::services::vote_notifications::slots::{with_connection, Slots};
 use crate::services::vote_notifications::status::{State, Status, CLAIM};
@@ -48,8 +49,9 @@ const WAITING: &str = "waiting";
 /// Another decision took the carrier.
 const SUPERSEDED: &str = "superseded";
 
-/// The HTTP client notifications are sent with. Redirects are not followed:
-/// a signed notification goes to the configured endpoint only.
+/// The HTTP client notifications are sent with. It connects only to the
+/// endpoints the deployment allows. Redirects are not followed: a signed
+/// notification goes to the configured endpoint only.
 pub(crate) fn http_client() -> Result<reqwest::Client> {
     client_builder()
         .build()
@@ -57,7 +59,8 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
 }
 
 fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+    Receivers::allowed()
+        .limit(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()))
 }
 
 /// The HTTP client for a tenant's endpoint: the shared one, or, when the
@@ -270,7 +273,7 @@ async fn attempt(
 /// for the disk, which the commits of the votes need. States lost because
 /// the database stopped before it wrote them are decided on again, and their
 /// notifications sent again with the same IDs.
-async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
+pub(super) async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
     let transaction = client.transaction().await?;
     transaction
         .batch_execute("SET LOCAL synchronous_commit = off")
@@ -345,12 +348,12 @@ async fn decide(
         settings::event_policies(&transaction, &voter.tenant_id, &voter.election_event_id).await?;
     detail.policy = Some(policies.notify);
     let settings = if policies.is_enabled() {
-        settings::load(&transaction, &voter.tenant_id).await
+        settings::load_enabled(&transaction, &voter.tenant_id).await
     } else {
         Ok(None)
     };
     let decision = match settings {
-        Ok(Some(settings)) if settings.is_enabled() => {
+        Ok(Some(settings)) => {
             decide_with(
                 &transaction,
                 voter,
@@ -362,10 +365,21 @@ async fn decide(
             )
             .await?
         }
-        // Turned off since the votes were cast.
-        Ok(_) => {
-            for vote in &open {
-                set_state(&transaction, vote, &State::settled(Status::NotDue, None)).await?;
+        // Turned off since the votes were cast: they are left as the ones
+        // cast while notifications are off, of which the discarded ones cannot
+        // be sent again. When one of these carried a notification, the valid
+        // votes settled with none are left so too: one of them can give it now.
+        Ok(None) => {
+            let discarded_carrier = open
+                .iter()
+                .any(|vote| vote.notification.id.is_some() && !vote.is_valid());
+            let settled_with_none = votes.iter().filter(|vote| {
+                discarded_carrier
+                    && vote.is_valid()
+                    && vote.notification.status == Some(Status::NotDue)
+            });
+            for vote in open.iter().copied().chain(settled_with_none) {
+                set_state(&transaction, vote, &State::default()).await?;
             }
             Decision::Done(Notified::Nothing("disabled"))
         }
@@ -401,19 +415,28 @@ async fn decide_with(
     let Carriers {
         due,
         unconfirmed,
+        given_up,
         not_due,
     } = carriers(votes, &given, settings.retry_window(), now);
     for vote in &not_due {
         set_state(transaction, vote, &State::settled(Status::NotDue, None)).await?;
     }
+    for vote in &given_up {
+        set_state(transaction, vote, &State::settled(Status::Expired, None)).await?;
+    }
     for vote in unconfirmed
         .iter()
         .filter(|vote| vote.notification.is_due(now))
     {
-        let state = State::pending(None, now + backoff(vote.created_at, None));
+        let state = State::pending(None, now + backoff(vote.since(), None));
         set_state(transaction, vote, &state).await?;
     }
     let Some(((carrier, first), others)) = due.split_first() else {
+        if let Some(vote) = given_up.first() {
+            detail.carrier = Some(vote.id);
+            detail.error = Some("The vote was not confirmed within the retry window".to_string());
+            return Ok(Decision::Done(Notified::Expired));
+        }
         let reason = if !unconfirmed.is_empty() {
             "waiting_for_confirmation"
         } else if votes.iter().any(|vote| vote.notification.is_held(now)) {
@@ -435,9 +458,14 @@ async fn decide_with(
     detail.notification_id = Some(first.id);
     detail.election_id = first.election_id;
 
-    // A later vote carries the notification of one cast while notifications
-    // were off: it could not be sent before.
-    let since = first.voted_at.max(carrier.created_at);
+    // The window starts when the notification could first be sent: with the
+    // vote that gives it or the one that carries it, a later one when the
+    // first was cast while notifications were off. It starts again when the
+    // voter's votes are left pending again, whichever of them carries it.
+    let since = votes
+        .iter()
+        .filter_map(|vote| vote.requested_at)
+        .fold(first.voted_at.max(carrier.created_at), Ord::max);
     let window_ends = since + settings.retry_window();
     if now >= window_ends {
         let state = State::settled(Status::Expired, Some(first.id));

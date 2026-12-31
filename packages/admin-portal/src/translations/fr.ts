@@ -258,6 +258,7 @@ const frenchTranslation: TranslationType = {
                 DELETE_TENANT: "Supprimer l’organisation",
                 PUBLISH_BALLOT: "Publier le bulletin",
                 VOTER_INFORMATION_LETTER: "Lettre d'information de l'électeur",
+                RESEND_VOTE_NOTIFICATIONS: "Renvoyer les notifications de votes",
                 EXPORT_ELECTION_EVENT: "Exporter l'événement électoral",
                 CREATE_ELECTION_EVENT: "Créer Événement Électoral",
                 IMPORT_ELECTION_EVENT: "Importer l'événement électoral",
@@ -349,7 +350,7 @@ const frenchTranslation: TranslationType = {
                     missingReceiver:
                         "Le point de terminaison, l'émetteur et l'audience sont obligatoires.",
                     invalidRetryWindow:
-                        "La fenêtre de nouvelles tentatives doit être un nombre entier de secondes.",
+                        "La fenêtre de nouvelles tentatives doit être un nombre entier de secondes, {{seconds}} au minimum.",
                 },
                 policy: {
                     label: "Politique du locataire",
@@ -427,12 +428,23 @@ const frenchTranslation: TranslationType = {
                     failed: "En échec",
                     expired: "Expirées",
                     notDue: "Non dues",
+                    off: "Notifications désactivées",
                     oldestPending: "Plus ancien vote en attente",
                     none: "Aucun",
                     refresh: "Actualiser",
                     loadError: "L'état n'a pas pu être chargé : {{error}}",
                     eventsLoadError:
                         "Les événements électoraux n'ont pas pu être chargés : {{error}}",
+                },
+                resend: {
+                    button: "Renvoyer",
+                    title: "Renvoyer les notifications",
+                    help: "Les notifications d'environ 6 000 électeurs sont programmées pour chaque minute. Ce qui est envoyé dépend de la politique de notifications de votes actuelle de l'événement électoral. Chacune est retentée pendant toute une fenêtre de nouvelles tentatives. Celles qui avaient déjà été tentées gardent leur ID, pour que le destinataire sache que ce sont les mêmes.",
+                    failed: "Refusées par le destinataire, ou l'électeur n'avait pas de nom d'utilisateur.",
+                    expired:
+                        "Non livrées, ou vote non confirmé, pendant la fenêtre de nouvelles tentatives.",
+                    off: "Votes déposés alors que les notifications étaient désactivées, ou dont la notification était en attente lorsqu'elles l'ont été.",
+                    error: "Les notifications n'ont pas pu être renvoyées : {{error}}",
                 },
                 reconciliation: {
                     download: "Télécharger le rapprochement",

@@ -225,6 +225,7 @@ const catalanTranslation: TranslationType = {
                 DELETE_TENANT: "Suprimir organització",
                 PUBLISH_BALLOT: "Publicar papereta",
                 VOTER_INFORMATION_LETTER: "Carta d'informació per al votant",
+                RESEND_VOTE_NOTIFICATIONS: "Reenviar notificacions de vots",
                 EXPORT_ELECTION_EVENT: "Exportar esdeveniment electoral",
                 CREATE_ELECTION_EVENT: "Crear Esdeveniment Electoral",
                 IMPORT_ELECTION_EVENT: "Importar esdeveniment electoral",
@@ -348,7 +349,7 @@ const catalanTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "L'endpoint, l'emissor i l'audiència són obligatoris.",
                     invalidRetryWindow:
-                        "La finestra de reintents ha de ser un nombre enter de segons.",
+                        "La finestra de reintents ha de ser un nombre enter de segons, {{seconds}} com a mínim.",
                 },
                 policy: {
                     label: "Política de l'inquilí",
@@ -424,12 +425,23 @@ const catalanTranslation: TranslationType = {
                     failed: "Fallides",
                     expired: "Caducades",
                     notDue: "No correspon",
+                    off: "Notificacions desactivades",
                     oldestPending: "Vot pendent més antic",
                     none: "Cap",
                     refresh: "Actualitzar",
                     loadError: "No s'ha pogut carregar l'estat: {{error}}",
                     eventsLoadError:
                         "No s'han pogut carregar els esdeveniments electorals: {{error}}",
+                },
+                resend: {
+                    button: "Reenviar",
+                    title: "Reenviar notificacions",
+                    help: "Es programen les notificacions d'uns 6.000 votants per a cada minut. El que s'envia depèn de la política de notificacions de vots que tingui ara l'esdeveniment electoral. Cadascuna es reintenta durant una finestra de reintents completa. Les que ja s'havien intentat conserven el seu ID, perquè el receptor sàpiga que són les mateixes.",
+                    failed: "El receptor les ha rebutjat, o el votant no tenia nom d'usuari.",
+                    expired:
+                        "No s'han lliurat, o no s'ha confirmat el vot, dins de la finestra de reintents.",
+                    off: "Vots emesos mentre les notificacions estaven desactivades, o amb la notificació pendent quan es van desactivar.",
+                    error: "No s'han pogut reenviar les notificacions: {{error}}",
                 },
                 reconciliation: {
                     download: "Descarregar la conciliació",

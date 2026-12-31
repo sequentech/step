@@ -946,6 +946,20 @@ actions:
       permissions:
           - role: vote-notification-write
           - role: admin-user
+    - name: resend_vote_notifications
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/resend-vote-notifications
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: vote-notification-write
+          - role: admin-user
     - name: generate_report
       definition:
           kind: synchronous
@@ -2032,6 +2046,17 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: TELEPHONE
+        - name: UnsentVoteNotification
+          values:
+              - description: null
+                is_deprecated: null
+                value: failed
+              - description: null
+                is_deprecated: null
+                value: expired
+              - description: null
+                is_deprecated: null
+                value: "off"
     input_objects:
         - name: TemplateInput
         - name: PgAuditFilter

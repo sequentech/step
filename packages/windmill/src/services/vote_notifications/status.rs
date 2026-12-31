@@ -44,7 +44,8 @@ pub enum Status {
     Delivered,
     /// The receiver refused it, or the voter has no username.
     Failed,
-    /// It was not delivered within the retry window.
+    /// It was not delivered within the retry window, or the vote was not
+    /// confirmed within it and carries none.
     Expired,
     /// The vote carries no notification.
     NotDue,

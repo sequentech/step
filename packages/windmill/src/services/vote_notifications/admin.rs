@@ -7,9 +7,9 @@
 //! event went.
 
 use crate::postgres::cast_vote::count_vote_notification_states;
-use crate::postgres::tenant::{get_tenant_setting, set_tenant_setting};
+use crate::postgres::tenant::{get_vote_notification_settings, set_vote_notification_settings};
 use crate::services::vote_notifications::keys::{KeyRing, PublicKey};
-use crate::services::vote_notifications::settings::{stored_keys, Settings, SETTINGS_KEY};
+use crate::services::vote_notifications::settings::{stored_keys, Settings};
 use crate::services::vote_notifications::status::Status;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
@@ -30,8 +30,8 @@ pub struct StoredSettings {
 
 #[derive(Debug, Error)]
 pub enum SaveError {
-    /// The settings would not be read when a notification is sent, or add a
-    /// key the tenant's secrets do not have.
+    /// The settings cannot be read, turn notifications on that could not be
+    /// sent with them, or add a key the tenant's secrets do not have.
     #[error("{0:#}")]
     Invalid(anyhow::Error),
     #[error("The tenant does not exist")]
@@ -62,7 +62,7 @@ pub async fn stored_settings(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
 ) -> Result<Option<StoredSettings>> {
-    let Some(value) = get_tenant_setting(transaction, tenant_id, SETTINGS_KEY).await? else {
+    let Some(value) = get_vote_notification_settings(transaction, tenant_id).await? else {
         return Ok(None);
     };
     let keys = match Settings::parse(&value) {
@@ -82,7 +82,8 @@ pub async fn stored_settings(
 }
 
 /// Saves the tenant's settings once they are read as they will be when a
-/// notification is sent and every key they add is in the tenant's secrets.
+/// notification is sent, could be used to send one if they turn notifications
+/// on, and every key they add is in the tenant's secrets.
 // No `err`: the error of settings that cannot be read can quote them.
 #[instrument(skip(transaction, value))]
 pub async fn save_settings(
@@ -92,7 +93,8 @@ pub async fn save_settings(
 ) -> Result<StoredSettings, SaveError> {
     let object = as_object(value).map_err(SaveError::Invalid)?;
     let settings = Settings::parse(&object).map_err(SaveError::Invalid)?;
-    let stored = get_tenant_setting(transaction, tenant_id, SETTINGS_KEY)
+    settings.check_enabled().map_err(SaveError::Invalid)?;
+    let stored = get_vote_notification_settings(transaction, tenant_id)
         .await
         .map_err(SaveError::Internal)?
         .as_ref()
@@ -102,7 +104,7 @@ pub async fn save_settings(
         .await
         .map_err(SaveError::Invalid)?
         .public_keys();
-    let written = set_tenant_setting(transaction, tenant_id, SETTINGS_KEY, &object)
+    let written = set_vote_notification_settings(transaction, tenant_id, &object)
         .await
         .map_err(SaveError::Internal)?;
     if !written {
@@ -133,21 +135,24 @@ pub struct Counts {
     /// Votes that carry no notification: the voter had ballots left to
     /// cast, or another of their votes carries it.
     pub not_due: i64,
+    /// Votes that were not notified of because notifications were off.
+    pub off: i64,
     /// When the oldest vote whose notification is still pending was cast.
     pub oldest_pending: Option<DateTime<Utc>>,
 }
 
 impl Counts {
-    fn add(&mut self, status: Status, votes: i64, oldest: Option<DateTime<Utc>>) {
+    fn add(&mut self, status: Option<Status>, votes: i64, oldest: Option<DateTime<Utc>>) {
         match status {
-            Status::Pending => {
+            Some(Status::Pending) => {
                 self.pending = votes;
                 self.oldest_pending = oldest;
             }
-            Status::Delivered => self.delivered = votes,
-            Status::Failed => self.failed = votes,
-            Status::Expired => self.expired = votes,
-            Status::NotDue => self.not_due = votes,
+            Some(Status::Delivered) => self.delivered = votes,
+            Some(Status::Failed) => self.failed = votes,
+            Some(Status::Expired) => self.expired = votes,
+            Some(Status::NotDue) => self.not_due = votes,
+            None => self.off = votes,
         }
     }
 }
@@ -159,12 +164,13 @@ pub async fn counts(
     election_event_id: &Uuid,
 ) -> Result<Counts> {
     let mut counts = Counts::default();
-    for (status, votes, oldest) in
+    for in_status in
         count_vote_notification_states(transaction, tenant_id, election_event_id).await?
     {
         // A status this version does not know is not counted.
-        if let Ok(status) = Status::from_str(&status) {
-            counts.add(status, votes, oldest);
+        let status = in_status.status.as_deref().map(Status::from_str);
+        if let Ok(status) = status.transpose() {
+            counts.add(status, in_status.votes, in_status.oldest);
         }
     }
     Ok(counts)
@@ -189,11 +195,12 @@ mod tests {
     fn each_status_is_counted_and_only_pending_has_an_oldest_vote() {
         let at = Utc::now();
         let mut counts = Counts::default();
-        counts.add(Status::Pending, 2, Some(at));
-        counts.add(Status::Delivered, 3, Some(at));
-        counts.add(Status::Failed, 4, None);
-        counts.add(Status::Expired, 5, None);
-        counts.add(Status::NotDue, 6, Some(at));
+        counts.add(Some(Status::Pending), 2, Some(at));
+        counts.add(Some(Status::Delivered), 3, Some(at));
+        counts.add(Some(Status::Failed), 4, None);
+        counts.add(Some(Status::Expired), 5, None);
+        counts.add(Some(Status::NotDue), 6, Some(at));
+        counts.add(None, 7, Some(at));
         assert_eq!(
             counts,
             Counts {
@@ -202,6 +209,7 @@ mod tests {
                 failed: 4,
                 expired: 5,
                 not_due: 6,
+                off: 7,
                 oldest_pending: Some(at),
             }
         );

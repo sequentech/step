@@ -9,22 +9,30 @@ use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use rocket::http::Status;
-use rocket::serde::json::Json;
+use rocket::serde::json::{self, Json};
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id_if_exist;
+use windmill::services::celery_app::try_get_celery_app;
 use windmill::services::database::get_hasura_pool;
+use windmill::services::tasks_execution::{post, update_fail};
 use windmill::services::vote_notifications::admin::{
     counts, save_settings, stored_settings, SaveError, StoredSettings,
 };
 use windmill::services::vote_notifications::keys::{
-    exists, store, KeyAlgorithm, KeyConfig, PrivateKey, PublicKey,
+    store, KeyAlgorithm, KeyConfig, PrivateKey, PublicKey,
 };
 use windmill::services::vote_notifications::reconcile::reconcile;
-use windmill::services::vote_notifications::settings::{self, Settings};
+use windmill::services::vote_notifications::resend::Unsent;
+use windmill::services::vote_notifications::settings::{
+    self, event_policies, tenant_is_enabled, Settings,
+};
+use windmill::tasks::vote_notifications as tasks;
+use windmill::types::tasks::ETasksExecution;
 
 /// Longest key ID accepted. It is part of the name of the key's secret and
 /// travels in the header of every signature.
@@ -110,7 +118,19 @@ pub struct VoteNotificationStatusOutput {
     failed: i64,
     expired: i64,
     not_due: i64,
+    off: i64,
     oldest_pending: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct ResendVoteNotificationsInput {
+    election_event_id: Uuid,
+    unsent: Vec<Unsent>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ResendVoteNotificationsOutput {
+    task_execution: TasksExecution,
 }
 
 /// Errors are JSON: Hasura passes an action's refusal on to the caller only
@@ -218,6 +238,23 @@ fn valid_kid(kid: &str) -> bool {
     !kid.is_empty() && kid.len() <= MAX_KID_LENGTH && kid.chars().all(allowed)
 }
 
+/// The key of an import. Rocket logs the whole body of a request it cannot
+/// read, so such an import is refused here, without its private key.
+fn key_to_import(
+    input: Result<Json<ImportVoteNotificationKeyInput>, json::Error<'_>>,
+) -> Result<ImportVoteNotificationKeyInput, RouteError> {
+    input.map(Json::into_inner).map_err(|_| {
+        ErrorResponse::new(
+            Status::BadRequest,
+            &format!(
+                "An import needs a kid, the alg {}, an active_from such as 2026-02-01T00:00:00Z and a private_key",
+                KeyAlgorithm::RS256
+            ),
+            ErrorCode::InvalidVoteNotificationKey,
+        )
+    })
+}
+
 /// Imports a signing key for the tenant's vote notifications: stores its
 /// private key in the secrets and answers with the key's entry for the
 /// settings and its public key. The private key is never logged.
@@ -225,10 +262,10 @@ fn valid_kid(kid: &str) -> bool {
 #[post("/import-vote-notification-key", format = "json", data = "<input>")]
 pub async fn import_vote_notification_key(
     claims: JwtClaims,
-    input: Json<ImportVoteNotificationKeyInput>,
+    input: Result<Json<ImportVoteNotificationKeyInput>, json::Error<'_>>,
 ) -> Result<Json<VoteNotificationPublicKey>, RouteError> {
     let tenant_id = authorized_tenant(&claims)?;
-    let body = input.into_inner();
+    let body = key_to_import(input)?;
     if !valid_kid(&body.kid) {
         return Err(ErrorResponse::new(
             Status::BadRequest,
@@ -255,23 +292,19 @@ pub async fn import_vote_notification_key(
     let mut client: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
     let transaction = client.transaction().await.map_err(internal)?;
-    let taken = exists(&transaction, &tenant_id, &key.kid)
-        .await
-        .map_err(internal)?;
-    if taken {
-        return Err(ErrorResponse::new(
-            Status::Conflict,
-            &format!(
-                "The tenant already has a key {}; a signing key is never replaced",
-                key.kid
-            ),
-            ErrorCode::VoteNotificationKeyExists,
-        ));
-    }
-
     let public_key = store(&transaction, &tenant_id, &key, &private_key)
         .await
-        .map_err(internal)?;
+        .map_err(internal)?
+        .ok_or_else(|| {
+            ErrorResponse::new(
+                Status::Conflict,
+                &format!(
+                    "The tenant already has a key {}; a signing key is never replaced",
+                    key.kid
+                ),
+                ErrorCode::VoteNotificationKeyExists,
+            )
+        })?;
     transaction.commit().await.map_err(internal)?;
     Ok(Json(public_key.into()))
 }
@@ -378,8 +411,84 @@ pub async fn vote_notification_status(
         failed: counts.failed,
         expired: counts.expired,
         not_due: counts.not_due,
+        off: counts.off,
         oldest_pending: counts.oldest_pending.as_ref().map(rfc3339_timestamp),
     }))
+}
+
+/// Starts the task that sends again the notifications of an election event
+/// that were not sent. They would not be sent either while the notifications
+/// are off, so the request is refused then.
+#[instrument(skip(claims))]
+#[post("/resend-vote-notifications", format = "json", data = "<input>")]
+pub async fn resend_vote_notifications(
+    claims: JwtClaims,
+    input: Json<ResendVoteNotificationsInput>,
+) -> Result<Json<ResendVoteNotificationsOutput>, RouteError> {
+    let tenant_id = authorized_tenant(&claims)?;
+    let ResendVoteNotificationsInput {
+        election_event_id,
+        unsent,
+    } = input.into_inner();
+    {
+        let mut client: DbClient =
+            get_hasura_pool().await.get().await.map_err(internal)?;
+        let transaction = client.transaction().await.map_err(internal)?;
+        authorize_election_event(
+            &transaction,
+            &claims,
+            &tenant_id,
+            &election_event_id,
+        )
+        .await?;
+        let policies =
+            event_policies(&transaction, &tenant_id, &election_event_id)
+                .await
+                .map_err(internal)?;
+        let enabled = policies.is_enabled()
+            && tenant_is_enabled(&transaction, &tenant_id)
+                .await
+                .map_err(internal)?;
+        if !enabled {
+            return Err(ErrorResponse::new(
+                Status::Conflict,
+                "Vote notifications are off for the election event or its tenant",
+                ErrorCode::VoteNotificationsDisabled,
+            ));
+        }
+    }
+
+    // Before the task is recorded, which nothing would run without a broker.
+    let celery_app = try_get_celery_app().await.map_err(internal)?;
+    let executer_name = claims
+        .name
+        .clone()
+        .unwrap_or_else(|| claims.hasura_claims.user_id.clone());
+    let (tenant_id, election_event_id) =
+        (tenant_id.to_string(), election_event_id.to_string());
+    let task_execution = post(
+        &tenant_id,
+        Some(&election_event_id),
+        ETasksExecution::RESEND_VOTE_NOTIFICATIONS,
+        &executer_name,
+    )
+    .await
+    .map_err(internal)?;
+    let task = tasks::resend_vote_notifications::new(
+        tenant_id,
+        election_event_id,
+        unsent,
+        task_execution.clone(),
+    );
+    if let Err(error) = celery_app.send_task(task).await {
+        let message = format!("The task could not be sent: {error}");
+        // Otherwise it is shown in progress with nothing to run it.
+        update_fail(&task_execution, &message)
+            .await
+            .map_err(internal)?;
+        return Err(internal(message));
+    }
+    Ok(Json(ResendVoteNotificationsOutput { task_execution }))
 }
 
 #[cfg(test)]
@@ -395,5 +504,29 @@ mod tests {
         assert!(valid_kid(&long[1..]));
         assert!(valid_kid("2026-02"));
         assert!(valid_kid("k_1.a"));
+    }
+
+    #[test]
+    fn refuses_an_import_it_cannot_read_without_its_private_key() {
+        let read = |active_from: &str| {
+            let body = serde_json::json!({
+                "kid": "2026-02",
+                "alg": "RS256",
+                "active_from": active_from,
+                "private_key": "a private key",
+            })
+            .to_string();
+            let input = serde_json::from_str(&body)
+                .map(Json)
+                .map_err(|error| json::Error::Parse(&body, error));
+            key_to_import(input).map(|key| key.kid).map_err(|refused| {
+                (refused.0, serde_json::to_string(&*refused.1).unwrap())
+            })
+        };
+        assert_eq!(read("2026-02-01T00:00:00Z"), Ok("2026-02".to_string()));
+        let (status, answer) = read("2026-02-01").unwrap_err();
+        assert_eq!(status, Status::BadRequest);
+        assert!(answer.contains("active_from"), "{answer}");
+        assert!(!answer.contains("a private key"), "{answer}");
     }
 }

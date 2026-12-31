@@ -1022,7 +1022,8 @@ const NOTIFICATION_VOTE_COLUMNS: &str = r#"
     annotations,
     notification_status,
     notification_next_attempt_at,
-    notification_id
+    notification_id,
+    notification_requested_at
 "#;
 
 /// The valid votes of an election event that vote notifications can read,
@@ -1062,14 +1063,25 @@ pub async fn get_valid_cast_votes_for_notification(
         .collect()
 }
 
-/// How many votes of an election event are in each notification status, and
-/// when the oldest of them was cast.
+/// The votes of an election event that are in one notification status.
+pub struct NotificationStatusVotes {
+    /// `None` for the votes that were not notified of.
+    pub status: Option<String>,
+    pub votes: i64,
+    /// When the oldest of them was cast.
+    pub oldest: Option<DateTime<Utc>>,
+}
+
+/// How many votes of an election event are in each notification status, or in
+/// none. Of the votes in none, the discarded ones are left out: they would not
+/// be notified of.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn count_vote_notification_states(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
-) -> Result<Vec<(String, i64, Option<DateTime<Utc>>)>> {
+) -> Result<Vec<NotificationStatusVotes>> {
+    let discarded = CastVoteStatus::Discarded.to_string();
     let statement = hasura_transaction
         .prepare(
             r#"
@@ -1081,7 +1093,7 @@ pub async fn count_vote_notification_states(
                 WHERE
                     tenant_id = $1 AND
                     election_event_id = $2 AND
-                    notification_status IS NOT NULL
+                    (notification_status IS NOT NULL OR status <> $3)
                 GROUP BY notification_status
             "#,
         )
@@ -1089,16 +1101,16 @@ pub async fn count_vote_notification_states(
         .context("Error counting the election event's vote notifications")?;
 
     hasura_transaction
-        .query(&statement, &[tenant_id, election_event_id])
+        .query(&statement, &[tenant_id, election_event_id, &discarded])
         .await
         .context("Error counting the election event's vote notifications")?
         .into_iter()
         .map(|row| {
-            Ok((
-                row.try_get("notification_status")?,
-                row.try_get("votes")?,
-                row.try_get("oldest")?,
-            ))
+            Ok(NotificationStatusVotes {
+                status: row.try_get("notification_status")?,
+                votes: row.try_get("votes")?,
+                oldest: row.try_get("oldest")?,
+            })
         })
         .collect()
 }
@@ -1190,6 +1202,73 @@ pub async fn set_vote_notification_state(
         .await
         .context("Error writing the vote's notification state")?;
     Ok(written == 1)
+}
+
+/// The next voters of an election event whose notifications are left pending
+/// again.
+pub struct VotersToReopen<'a> {
+    /// The ones after this voter, in the order of their IDs.
+    pub after: &'a str,
+    /// As many as this number of votes belong to.
+    pub votes: i64,
+    /// When the first voter is due.
+    pub due_at: DateTime<Utc>,
+    /// How much later than the one before each of the others is due.
+    pub interval: Duration,
+}
+
+/// The votes that were left pending again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReopenedVotes {
+    pub votes: i64,
+    pub voters: i64,
+    /// `None` when no voter was left.
+    pub last_voter: Option<String>,
+}
+
+/// Leaves pending again the notifications of the next voters of an election
+/// event: those of all their votes in one of `statuses`, where `None` is a
+/// vote that was not notified of.
+#[instrument(skip(hasura_transaction, next), err)]
+pub async fn reopen_vote_notifications(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    statuses: &[Option<NotificationStatus>],
+    next: &VotersToReopen<'_>,
+) -> Result<ReopenedVotes> {
+    let with_status: Vec<String> = statuses
+        .iter()
+        .flatten()
+        .map(|status| status.to_string())
+        .collect();
+    let without_status = statuses.contains(&None);
+    let statement = hasura_transaction
+        .prepare(include_str!("sql/reopen_vote_notifications.sql"))
+        .await
+        .context("Error leaving the vote notifications pending again")?;
+
+    let row = hasura_transaction
+        .query_one(
+            &statement,
+            &[
+                tenant_id,
+                election_event_id,
+                &with_status,
+                &without_status,
+                &next.after,
+                &next.votes,
+                &next.due_at,
+                &next.interval.as_secs_f64(),
+            ],
+        )
+        .await
+        .context("Error leaving the vote notifications pending again")?;
+    Ok(ReopenedVotes {
+        votes: row.try_get("votes")?,
+        voters: row.try_get("voters")?,
+        last_voter: row.try_get("last_voter")?,
+    })
 }
 
 /// A voter with a vote whose notification is due.

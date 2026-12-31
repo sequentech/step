@@ -10,9 +10,9 @@
 //! finished them: the first of their valid votes, in the order they were
 //! cast, after which they had a valid vote in every election they could still
 //! vote in when that vote was cast. These are the elections of their area
-//! with a ballot, their session was authorized for, and that were open on the
-//! vote's channel at the vote's time, by the rule the voting portal applies
-//! to send a voter to the end of voting
+//! with a ballot published by then, their session was authorized for, and
+//! that were open on the vote's channel at the vote's time, by the rule the
+//! voting portal applies to send a voter to the end of voting
 //! (`sequent_core::services::voting_availability`).
 //!
 //! With `each-election` they give one with their first valid vote in each
@@ -57,6 +57,8 @@ pub struct Vote {
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub notification: State,
+    /// When an administrator had the notification sent again, if they did.
+    pub requested_at: Option<DateTime<Utc>>,
     /// The channel the vote was cast through, from its annotations.
     pub voting_channel: Option<VotingStatusChannel>,
     /// The elections the voter's session was authorized for, when it was not
@@ -83,6 +85,7 @@ impl TryFrom<Row> for Vote {
                 next_attempt_at: row.try_get("notification_next_attempt_at")?,
                 id: row.try_get("notification_id")?,
             },
+            requested_at: row.try_get("notification_requested_at")?,
             voting_channel: annotations
                 .as_ref()
                 .and_then(|annotations| annotations.get("voting_channel"))
@@ -99,6 +102,13 @@ impl Vote {
 
     pub fn is_in_progress(&self) -> bool {
         self.status == CastVoteStatus::InProgress.to_string()
+    }
+
+    /// When the backoff and the retry window of its notification start: when
+    /// it was cast, or had its notification sent again.
+    pub fn since(&self) -> DateTime<Utc> {
+        self.requested_at
+            .map_or(self.created_at, |at| at.max(self.created_at))
     }
 
     fn is_kiosk(&self) -> bool {
@@ -126,10 +136,14 @@ fn read_status<T: DeserializeOwned + Default>(value: Option<Value>) -> Option<T>
     }
 }
 
-/// An election with a ballot for an area, with what tells when it was open.
+/// An election with a ballot for an area, with what tells when it could be
+/// voted in.
 #[derive(Debug, Clone)]
 pub(super) struct AreaElection {
     pub id: Uuid,
+    /// When its ballot was first published for the area, also by a
+    /// publication that a later one replaced.
+    pub first_published_at: DateTime<Utc>,
     /// `None` when the election's status cannot be read: it is then taken to
     /// be open, so that a voter is never taken as finished early.
     pub status: Option<ElectionStatus>,
@@ -184,6 +198,7 @@ impl AreaElections {
             }
             loaded.elections.push(AreaElection {
                 id: row.election_id,
+                first_published_at: row.first_published_at,
                 status: read_status(row.election_status),
                 channels: row
                     .voting_channels
@@ -194,10 +209,10 @@ impl AreaElections {
     }
 
     /// The elections the voter of `vote` could still vote in when it was
-    /// cast: those with a ballot, of the session's authorized ones, that were
-    /// open on its channel at its time. The vote's own election is always
-    /// one of them: a vote accepted in a grace period is cast after its
-    /// election closed.
+    /// cast: those with a ballot published by then, of the session's
+    /// authorized ones, that were open on its channel at its time. The vote's
+    /// own election is always one of them: a vote accepted in a grace period
+    /// is cast after its election closed.
     pub(super) fn required_at(&self, vote: &Vote) -> Vec<Uuid> {
         let authorized: Option<Vec<Uuid>> = vote.authorized_election_ids.as_ref().map(|ids| {
             ids.iter()
@@ -212,6 +227,7 @@ impl AreaElections {
                     .as_ref()
                     .is_none_or(|authorized| authorized.contains(&election.id))
             })
+            .filter(|election| election.first_published_at <= vote.created_at)
             .filter(|election| match (&election.status, &self.event) {
                 (Some(status), Some(event)) => was_election_open_for_voting_at(
                     status,
@@ -443,6 +459,7 @@ pub(super) mod tests {
             status: CastVoteStatus::Valid.to_string(),
             created_at: time(minutes),
             notification: State::default(),
+            requested_at: None,
             voting_channel: Some(VotingStatusChannel::ONLINE),
             authorized_election_ids: None,
         }
@@ -469,6 +486,7 @@ pub(super) mod tests {
         };
         AreaElection {
             id: Uuid::new_v4(),
+            first_published_at: time(0),
             status: Some(status),
             channels: None,
         }
@@ -529,6 +547,19 @@ pub(super) mod tests {
         assert_eq!(finished(&area, &[vote(a, 40)]), None);
         let both = [vote(a, 40), vote(b, 50)];
         assert_eq!(finished(&area, &both), Some(both[1].id));
+    }
+
+    #[test]
+    fn an_election_not_published_yet_is_not_waited_for() {
+        // B was open from the start, and its ballot was published at 30.
+        let mut area = area(vec![election(Some(0), None), election(Some(0), None)]);
+        area.elections[1].first_published_at = time(30);
+        let (a, b) = (area.elections[0].id, area.elections[1].id);
+        let early = vote(a, 20);
+        assert_eq!(finished(&area, &[early.clone()]), Some(early.id));
+        assert_eq!(finished(&area, &[vote(a, 30)]), None);
+        // The vote's own election always counts.
+        assert_eq!(finished(&area, &[vote(b, 20)]), None);
     }
 
     #[test]

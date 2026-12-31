@@ -2034,6 +2034,19 @@ type Query {
     ): VoteNotificationStatusOutput
 }
 
+type Mutation {
+    resend_vote_notifications(
+        election_event_id: uuid!
+        unsent: [UnsentVoteNotification!]!
+    ): taskOutput
+}
+
+enum UnsentVoteNotification {
+    failed
+    expired
+    off
+}
+
 type VoteNotificationSettingsOutput {
     settings: jsonb
     keys: [VoteNotificationPublicKey!]!
@@ -2045,6 +2058,7 @@ type VoteNotificationStatusOutput {
     failed: Int!
     expired: Int!
     not_due: Int!
+    off: Int!
     oldest_pending: String
 }
 

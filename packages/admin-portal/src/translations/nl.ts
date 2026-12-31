@@ -258,6 +258,7 @@ const dutchTranslation: TranslationType = {
                 DELETE_TENANT: "Tenant verwijderen",
                 PUBLISH_BALLOT: "Stembiljet publiceren",
                 VOTER_INFORMATION_LETTER: "Kiezersinformatiebrief",
+                RESEND_VOTE_NOTIFICATIONS: "Stemmeldingen opnieuw verzenden",
                 EXPORT_ELECTION_EVENT: "Verkiezingsevenement Exporteren",
                 CREATE_ELECTION_EVENT: "Verkiezingsevenement Aanmaken",
                 IMPORT_ELECTION_EVENT: "Verkiezingsevenement Importeren",
@@ -347,7 +348,8 @@ const dutchTranslation: TranslationType = {
                     "De instellingen voor stemmeldingen konden niet worden opgeslagen: {{error}}",
                 errors: {
                     missingReceiver: "Endpoint, uitgever en doelgroep zijn verplicht.",
-                    invalidRetryWindow: "Het herhaalvenster moet een geheel aantal seconden zijn.",
+                    invalidRetryWindow:
+                        "Het herhaalvenster moet een geheel aantal seconden zijn, minimaal {{seconds}}.",
                 },
                 policy: {
                     label: "Beleid van de tenant",
@@ -425,12 +427,22 @@ const dutchTranslation: TranslationType = {
                     failed: "Mislukt",
                     expired: "Verlopen",
                     notDue: "Niet van toepassing",
+                    off: "Meldingen uitgeschakeld",
                     oldestPending: "Oudste stem in afwachting",
                     none: "Geen",
                     refresh: "Vernieuwen",
                     loadError: "De status kon niet worden geladen: {{error}}",
                     eventsLoadError:
                         "De verkiezingsevenementen konden niet worden geladen: {{error}}",
+                },
+                resend: {
+                    button: "Opnieuw verzenden",
+                    title: "Meldingen opnieuw verzenden",
+                    help: "Voor elke minuut worden de meldingen van ongeveer 6.000 kiezers ingepland. Wat er wordt verzonden, hangt af van het huidige beleid voor stemmeldingen van het verkiezingsevenement. Elke melding wordt gedurende een heel herhaalvenster opnieuw geprobeerd. Een melding die al eerder is geprobeerd, houdt haar ID, zodat de ontvanger weet dat het dezelfde is.",
+                    failed: "Geweigerd door de ontvanger, of de kiezer had geen gebruikersnaam.",
+                    expired: "Niet bezorgd, of de stem niet bevestigd, binnen het herhaalvenster.",
+                    off: "Stemmen uitgebracht terwijl de meldingen waren uitgeschakeld, of waarvan de melding in afwachting was toen ze werden uitgeschakeld.",
+                    error: "De meldingen konden niet opnieuw worden verzonden: {{error}}",
                 },
                 reconciliation: {
                     download: "Afstemming downloaden",

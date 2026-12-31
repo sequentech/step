@@ -2,19 +2,20 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The vote notification settings of a tenant: the JSON under
-//! `vote_notification` in its `settings`. They apply to every election event
-//! of the tenant. Voters cannot read a tenant's settings; the annotations of
-//! an election event are not used because they are copied into the ballot
-//! styles it publishes.
+//! The vote notification settings of a tenant: the JSON in its
+//! `vote_notification_settings`. They apply to every election event of the
+//! tenant. No role reads or writes that column through GraphQL, only
+//! [`admin`](super::admin) does. The annotations of an election event are not
+//! used because they are copied into the ballot styles it publishes.
 //!
 //! Votes are notified of only when the tenant's policy, in these settings,
 //! is enabled and the election event's own, in its presentation, says what
 //! its votes are notified of.
 
 use crate::postgres::election_event::get_election_event_presentation_values;
-use crate::postgres::tenant::get_tenant_setting;
+use crate::postgres::tenant::get_vote_notification_settings;
 use crate::services::vote_notifications::keys::KeyConfig;
+use crate::services::vote_notifications::receivers::Receivers;
 use crate::services::vote_notifications::webhook::WebhookConfig;
 use anyhow::{bail, Context, Error, Result};
 use deadpool_postgres::Transaction;
@@ -29,9 +30,6 @@ use std::time::Duration;
 use tracing::instrument;
 use uuid::Uuid;
 
-/// The key of the tenant's settings that holds the vote notification settings.
-pub(super) const SETTINGS_KEY: &str = "vote_notification";
-
 /// The key of the settings that holds the tenant's policy.
 pub const POLICY_KEY: &str = "policy";
 
@@ -42,8 +40,19 @@ pub(super) const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
 /// added to a vote's time.
 const MAX_RETRY_WINDOW_SECS: u64 = 10 * 365 * 24 * 60 * 60;
 
+/// Shortest retry window that settings can turn notifications on with. The
+/// review sends the notifications whose task was lost, and the ones sent
+/// again, a minute or two after they are due: a shorter window could end
+/// before their first attempt.
+pub(super) const MIN_RETRY_WINDOW_SECS: u64 = 5 * 60;
+
 fn default_retry_window_secs() -> u64 {
     DEFAULT_RETRY_WINDOW_SECS
+}
+
+/// What an error in the settings starts with: where they are wrong.
+fn wrong_at(path: &str) -> String {
+    format!("Error reading the tenant's vote notification settings at {path}")
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,8 +79,6 @@ impl Settings {
     /// string. The error says where they are wrong, and only its causes can
     /// quote them.
     pub fn parse(value: &Value) -> Result<Self> {
-        let wrong_at =
-            |path: &str| format!("Error reading the tenant's {SETTINGS_KEY} settings at {path}");
         let value: Value = match value {
             Value::String(text) => serde_json::from_str(text).with_context(|| wrong_at("."))?,
             other => other.clone(),
@@ -86,11 +93,36 @@ impl Settings {
             .with_context(|| wrong_at("webhook.trusted_certificates"))?;
         if settings.retry_window_secs > MAX_RETRY_WINDOW_SECS {
             bail!(
-                "{SETTINGS_KEY}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
+                "retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
                 settings.retry_window_secs
             );
         }
         Ok(settings)
+    }
+
+    /// Refuses an endpoint that the deployment does not allow. It is not part
+    /// of reading the settings, because only the requests need one that is
+    /// allowed.
+    pub(super) fn check_endpoint(&self) -> Result<()> {
+        Receivers::allowed()
+            .check(&self.webhook.endpoint)
+            .with_context(|| wrong_at("webhook.endpoint"))
+    }
+
+    /// Refuses settings that turn notifications on and that these could not
+    /// be sent with. The ones that turn them off are never refused for it.
+    pub(super) fn check_enabled(&self) -> Result<()> {
+        if !self.is_enabled() {
+            return Ok(());
+        }
+        self.check_endpoint()?;
+        if self.retry_window_secs < MIN_RETRY_WINDOW_SECS {
+            bail!(
+                "retry_window_secs is {}, less than the {MIN_RETRY_WINDOW_SECS} needed",
+                self.retry_window_secs
+            );
+        }
+        Ok(())
     }
 
     pub fn retry_window(&self) -> Duration {
@@ -159,7 +191,7 @@ pub async fn tenant_is_enabled(
     tenant_id: &Uuid,
 ) -> Result<bool> {
     Ok(
-        get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
+        get_vote_notification_settings(hasura_transaction, tenant_id)
             .await?
             .as_ref()
             .is_some_and(tenant_enables),
@@ -196,11 +228,29 @@ pub async fn load(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
 ) -> Result<Option<Settings>> {
-    get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
+    get_vote_notification_settings(hasura_transaction, tenant_id)
         .await?
         .as_ref()
         .map(Settings::parse)
         .transpose()
+}
+
+/// The settings that the notifications of a tenant are sent with, or nothing
+/// when the tenant does not notify of its votes. Settings that cannot be
+/// read, and an endpoint that is not allowed, are an error.
+// No `err`: see `load`.
+#[instrument(skip(hasura_transaction))]
+pub(super) async fn load_enabled(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+) -> Result<Option<Settings>> {
+    let settings = load(hasura_transaction, tenant_id)
+        .await?
+        .filter(Settings::is_enabled);
+    if let Some(settings) = &settings {
+        settings.check_endpoint()?;
+    }
+    Ok(settings)
 }
 
 #[cfg(test)]
@@ -233,6 +283,34 @@ mod tests {
         assert!(Settings::parse(&json!("{}")).is_err());
     }
 
+    #[test]
+    fn settings_that_turn_notifications_on_need_an_endpoint_and_a_window_to_send_them() {
+        let check = |policy: &str, endpoint: &str, secs: u64| {
+            let settings = json!({
+                "policy": policy,
+                "retry_window_secs": secs,
+                "webhook": {"endpoint": endpoint, "issuer": "i", "audience": "a"},
+            });
+            Settings::parse(&settings).unwrap().check_enabled()
+        };
+        let allowed = "https://receiver.invalid/v1";
+        assert!(check("enabled", allowed, MIN_RETRY_WINDOW_SECS).is_ok());
+        for (endpoint, secs) in [
+            ("ftp://receiver.invalid/", MIN_RETRY_WINDOW_SECS),
+            (allowed, MIN_RETRY_WINDOW_SECS - 1),
+            (allowed, 0),
+        ] {
+            assert!(
+                check("enabled", endpoint, secs).is_err(),
+                "{endpoint} {secs}"
+            );
+            assert!(
+                check("disabled", endpoint, secs).is_ok(),
+                "{endpoint} {secs}"
+            );
+        }
+    }
+
     /// The error is logged without its causes.
     #[test]
     fn an_error_says_where_the_settings_are_wrong_without_quoting_them() {
@@ -243,10 +321,19 @@ mod tests {
             let err = Settings::parse(&settings).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "Error reading the tenant's vote_notification settings at keys[0].alg"
+                "Error reading the tenant's vote notification settings at keys[0].alg"
             );
             assert!(format!("{err:#}").contains("quoted"));
         }
+    }
+
+    /// Whoever could write it would leave out what a save checks.
+    #[test]
+    fn no_role_has_the_settings_through_graphql() {
+        let permissions = include_str!("../../../../../hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml");
+        assert!(permissions.contains("- settings\n"));
+        assert!(!permissions.contains("vote_notification_settings"));
+        assert!(!permissions.contains('*'));
     }
 
     #[test]

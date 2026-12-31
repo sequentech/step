@@ -7,19 +7,27 @@ use crate::services::celery_app::{
     get_celery_app, get_celery_connection, try_get_celery_app, Queue,
 };
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
+use crate::services::serialize_tasks_logs::append_general_log;
+use crate::services::tasks_execution::{update, update_fail};
 use crate::services::users::get_username_by_id;
 use crate::services::vote_notifications::notify::{self, http_client, Notified, Voter};
-use crate::services::vote_notifications::slots::{with_connection, Slots};
+use crate::services::vote_notifications::resend::{resend, Unsent};
+use crate::services::vote_notifications::slots::{
+    with_connection, with_username_connection, Slots,
+};
 use crate::services::vote_notifications::status::GRACE;
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
 use celery::error::TaskError;
+use chrono::SecondsFormat;
 use deadpool_postgres::Pool;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use lapin::options::QueueDeclareOptions;
 use lapin::types::FieldTable;
 use lapin::Channel;
 use sequent_core::services::keycloak::get_event_realm;
+use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::hasura::extra::TasksExecutionStatus;
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -95,12 +103,13 @@ pub(crate) async fn notify_in_slot(
     username: Option<String>,
 ) -> Option<Notified> {
     let slots = Slots::of(&voter.tenant_id);
-    let Some(_slot) = slots.take().await else {
-        debug!("No slot for the voter, who is left to the review");
-        return None;
-    };
+    let no_slot = || debug!("No slot for the voter, who is left to the review");
     let username = match username {
         Some(username) => Some(username),
+        None if !slots.has_any() => {
+            no_slot();
+            return None;
+        }
         // The review sends the task without the voter's username. No other
         // task depends on Keycloak's database.
         None => match username_of(keycloak, voter).await {
@@ -111,6 +120,10 @@ pub(crate) async fn notify_in_slot(
                 return None;
             }
         },
+    };
+    let Some(_slot) = slots.take().await else {
+        no_slot();
+        return None;
     };
     Some(notify::notify_voter(hasura, http, voter, username.as_deref()).await)
 }
@@ -126,7 +139,7 @@ async fn username_of(
         &voter.election_event_id.to_string(),
     );
     let keycloak = keycloak().await;
-    with_connection(&keycloak, async |client| {
+    with_username_connection(&keycloak, async |client| {
         let transaction = client.transaction().await?;
         get_username_by_id(&transaction, &realm, &voter.voter_id).await
     })
@@ -242,6 +255,49 @@ where
             items.len()
         ))
     })
+}
+
+/// Leaves pending again the notifications an administrator sends again
+/// ([`resend`]), and writes how many on the record of the task. The review
+/// sends them. A worker that stops with the task leaves it to another, which
+/// goes on with the votes that are left.
+#[instrument(skip(task_execution), err)]
+#[wrap_map_err::wrap_map_err(TaskError)]
+#[celery::task(acks_late = true, max_retries = 0)]
+pub async fn resend_vote_notifications(
+    tenant_id: String,
+    election_event_id: String,
+    unsent: Vec<Unsent>,
+    task_execution: TasksExecution,
+) -> Result<()> {
+    let parse = |id: &str| Uuid::parse_str(id).map_err(|err| format!("Invalid ID: {err}"));
+    let (tenant, election_event) = (parse(&tenant_id)?, parse(&election_event_id)?);
+    let hasura = get_hasura_pool().await;
+    let resent = match resend(&hasura, &tenant, &election_event, &unsent).await {
+        Ok(resent) => resent,
+        Err(err) => {
+            update_fail(&task_execution, &format!("{err:#}")).await?;
+            return Err(err.into());
+        }
+    };
+    let logs = append_general_log(
+        &task_execution.logs,
+        &format!(
+            "Votes whose notification is sent again: {}, of {} voters. The last voter is due at {}",
+            resent.votes,
+            resent.voters,
+            resent.until.to_rfc3339_opts(SecondsFormat::Secs, true)
+        ),
+    );
+    update(
+        &tenant_id,
+        &task_execution.id,
+        TasksExecutionStatus::SUCCESS,
+        serde_json::to_value(logs)?,
+        None,
+    )
+    .await?;
+    Ok(())
 }
 
 /// The tasks in the communication queue that no worker has taken.

@@ -258,6 +258,7 @@ const basqueTranslation: TranslationType = {
                 DELETE_TENANT: "Ezabatu erakundea",
                 PUBLISH_BALLOT: "Boto-papera argitaratu",
                 VOTER_INFORMATION_LETTER: "Bozkatzailearen informazio-gutuna",
+                RESEND_VOTE_NOTIFICATIONS: "Bidali berriro boto jakinarazpenak",
                 EXPORT_ELECTION_EVENT: "Esportatu Hauteskunde Gertaera",
                 CREATE_ELECTION_EVENT: "Sortu Hauteskunde Gertaera",
                 IMPORT_ELECTION_EVENT: "Inportatu Hauteskunde Gertaera",
@@ -346,7 +347,7 @@ const basqueTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "Endpointa, igorlea eta audientzia derrigorrezkoak dira.",
                     invalidRetryWindow:
-                        "Berriro saiatzeko leihoak segundo kopuru oso bat izan behar du.",
+                        "Berriro saiatzeko leihoak segundo kopuru oso bat izan behar du, gutxienez {{seconds}}.",
                 },
                 policy: {
                     label: "Maizterraren politika",
@@ -422,11 +423,22 @@ const basqueTranslation: TranslationType = {
                     failed: "Hutsegiteak",
                     expired: "Iraungiak",
                     notDue: "Ez dagokio",
+                    off: "Jakinarazpenak desgaituta",
                     oldestPending: "Zain dagoen boto zaharrena",
                     none: "Bat ere ez",
                     refresh: "Freskatu",
                     loadError: "Ezin izan da egoera kargatu: {{error}}",
                     eventsLoadError: "Ezin izan dira hauteskunde gertaerak kargatu: {{error}}",
+                },
+                resend: {
+                    button: "Bidali berriro",
+                    title: "Bidali jakinarazpenak berriro",
+                    help: "Minutu bakoitzerako 6.000 hautesle ingururen jakinarazpenak programatzen dira. Bidaltzen dena hauteskunde gertaerak orain duen boto jakinarazpen politikaren araberakoa da. Bakoitza berriro saiatzeko leiho oso batean saiatzen da. Lehendik saiatutakoek beren IDa gordetzen dute, hartzaileak berberak direla jakin dezan.",
+                    failed: "Hartzaileak baztertu ditu, edo hautesleak ez zuen erabiltzaile izenik.",
+                    expired:
+                        "Ez dira entregatu, edo botoa ez da berretsi, berriro saiatzeko leihoaren barruan.",
+                    off: "Jakinarazpenak desgaituta zeudela emandako botoak, edo desgaitu zirenean jakinarazpena zain zutenak.",
+                    error: "Ezin izan dira jakinarazpenak berriro bidali: {{error}}",
                 },
                 reconciliation: {
                     download: "Deskargatu adiskidetzea",

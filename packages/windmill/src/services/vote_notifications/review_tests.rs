@@ -13,9 +13,10 @@ use crate::postgres::cast_vote::{
 };
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::{Duration as ChronoDuration, SubsecRound, Utc};
 use sequent_core::ballot::VotingStatusChannel;
 use serde_json::{json, Value};
+use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -392,28 +393,179 @@ fn vote_scans<'a>(above: &'a str, node: &'a Value, scans: &mut Vec<(&'a str, Opt
     }
 }
 
-#[tokio::test]
-#[ignore = "requires the disposable devenv database fixture"]
-async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
+/// The plan of `statement` in a table with many votes: the few of the test
+/// database are not read whole.
+async fn plan(statement: &str, parameters: &[&(dyn ToSql + Sync)]) -> Value {
     let mut client = test_database_pool().get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
-    // Otherwise the few votes of the test database are read whole.
     transaction
         .batch_execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
         .await
         .unwrap();
-    let statement = include_str!("../../postgres/sql/get_due_vote_notification_voters.sql");
-    let plan: Value = transaction
-        .query_one(
-            &format!("EXPLAIN (FORMAT JSON) {statement}"),
-            &[&GRACE.as_secs_f64(), &10_i64],
-        )
+    transaction
+        .query_one(&format!("EXPLAIN (FORMAT JSON) {statement}"), parameters)
         .await
         .unwrap()
-        .get(0);
+        .get(0)
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
+    let plan = plan(
+        include_str!("../../postgres/sql/get_due_vote_notification_voters.sql"),
+        &[&GRACE.as_secs_f64(), &10_i64],
+    )
+    .await;
     let mut scans = Vec::new();
     vote_scans("", &plan[0]["Plan"], &mut scans);
     // No sort between the limit and the index.
     let in_order = ("Limit", Some("idx_cast_vote_notification_due_by_tenant"));
     assert_eq!(scans, [in_order, in_order], "{plan:#}");
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_votes_to_be_sent_again_are_read_in_the_order_of_their_index() {
+    let event = Uuid::new_v4();
+    let plan = plan(
+        include_str!("../../postgres/sql/reopen_vote_notifications.sql"),
+        &[
+            &event,
+            &event,
+            &vec![Status::Failed.to_string()],
+            &true,
+            &"",
+            &10_i64,
+            &Utc::now(),
+            &1.0_f64,
+        ],
+    )
+    .await;
+    let mut scans = Vec::new();
+    vote_scans("", &plan[0]["Plan"], &mut scans);
+    let in_order = ("Limit", Some("cast_vote_participation_event_idx"));
+    assert_eq!(scans[0], in_order, "{plan:#}");
+}
+
+/// The migrations that made the columns of the state, each with its rollback.
+const MIGRATIONS: [[&str; 2]; 4] = [
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1796400000000_cast_vote_notification_columns/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1796400000000_cast_vote_notification_columns/down.sql"),
+    ],
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1797933600000_cast_vote_notification_id/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1797933600000_cast_vote_notification_id/down.sql"),
+    ],
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1797940800000_cast_vote_notification_due_by_tenant/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1797940800000_cast_vote_notification_due_by_tenant/down.sql"),
+    ],
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1798639200000_cast_vote_notification_requested_at/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1798639200000_cast_vote_notification_requested_at/down.sql"),
+    ],
+];
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_states_outlive_the_rollback_of_their_migrations() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let id = Some(Uuid::new_v4());
+    let later = (Utc::now() + ChronoDuration::hours(1)).trunc_subsecs(6);
+    let older_state = json!({
+        "authorized_election_ids": ["election-1"],
+        "status": Status::Pending.to_string(),
+        "next_attempt_at": Utc::now(),
+        "notification_id": Uuid::new_v4(),
+    });
+    let mut votes = Vec::new();
+    for state in [
+        State::default(),
+        State {
+            status: Some(Status::Pending),
+            ..State::default()
+        },
+        State::pending(None, later),
+        State::pending(id, later),
+        State::settled(Status::Delivered, id),
+        State::settled(Status::Failed, id),
+        State::settled(Status::Expired, id),
+        State::settled(Status::NotDue, None),
+    ] {
+        // One of them has in its annotations what an earlier rollback left.
+        for older in [false, true] {
+            let voter = format!("voter-{}", votes.len());
+            let vote = fixture.vote(&voter, fixture.election).await;
+            fixture.set_state(vote, &state).await;
+            if older {
+                fixture.annotate(vote, &older_state).await;
+            }
+            votes.push((vote, state.clone(), older));
+        }
+    }
+
+    let mut client = fixture.pool.get().await.unwrap();
+    // It is never committed.
+    let transaction = client.transaction().await.unwrap();
+    for [_, down] in MIGRATIONS.iter().rev() {
+        transaction.batch_execute(down).await.unwrap();
+    }
+    for [up, _] in &MIGRATIONS {
+        transaction.batch_execute(up).await.unwrap();
+    }
+    for (vote, state, older) in votes {
+        let read = fixture.state_in(&transaction, vote).await;
+        assert_eq!(read, state, "older state: {older}");
+        let kept: Option<Value> = transaction
+            .query_one(
+                "SELECT annotations->'vote_notification'->'authorized_election_ids' \
+                 FROM sequent_backend.cast_vote WHERE id = $1",
+                &[&vote],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(kept, older.then(|| json!(["election-1"])));
+    }
+}
+
+/// Votes are cast and notified of until the rollback has the table.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_state_written_before_a_rollback_has_the_table_is_kept() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let state = State::settled(Status::Delivered, Some(Uuid::new_v4()));
+    let mut voting = fixture.pool.get().await.unwrap();
+    let mut client = fixture.pool.get().await.unwrap();
+    for [up, down] in &MIGRATIONS[..2] {
+        let writing = voting.transaction().await.unwrap();
+        let vote = fixture
+            .insert_vote(
+                &writing,
+                "voter-1",
+                fixture.election,
+                CastVoteStatus::Valid,
+                VotingStatusChannel::ONLINE,
+                None,
+            )
+            .await;
+        fixture.set_state_in(&writing, vote, &state).await;
+        // It is never committed.
+        let transaction = client.transaction().await.unwrap();
+        let rollback: i32 = transaction
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let commit = async {
+            fixture.wait_until_blocked(rollback).await;
+            writing.commit().await.unwrap();
+        };
+        let (rolled_back, ()) = tokio::join!(transaction.batch_execute(down), commit);
+        rolled_back.unwrap();
+        transaction.batch_execute(up).await.unwrap();
+        assert_eq!(fixture.state_in(&transaction, vote).await, state);
+    }
 }

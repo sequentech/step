@@ -258,6 +258,7 @@ const tagalogTranslation: TranslationType = {
                 DELETE_TENANT: "Tanggalin ang tenant",
                 PUBLISH_BALLOT: "I-publish ang balota",
                 VOTER_INFORMATION_LETTER: "Liham ng impormasyon para sa botante",
+                RESEND_VOTE_NOTIFICATIONS: "Ipadala muli ang mga abiso ng boto",
                 EXPORT_ELECTION_EVENT: "I-export ang Kaganapan sa Halalan",
                 CREATE_ELECTION_EVENT: "Lumikha ng Kaganapan ng Halalan",
                 IMPORT_ELECTION_EVENT: "I-import ang Kaganapan sa Halalan",
@@ -346,7 +347,8 @@ const tagalogTranslation: TranslationType = {
                 saveError: "Hindi ma-save ang mga setting ng abiso ng boto: {{error}}",
                 errors: {
                     missingReceiver: "Kailangan ang endpoint, issuer at audience.",
-                    invalidRetryWindow: "Ang retry window ay dapat buong bilang ng segundo.",
+                    invalidRetryWindow:
+                        "Ang retry window ay dapat buong bilang ng segundo, hindi bababa sa {{seconds}}.",
                 },
                 policy: {
                     label: "Patakaran ng tenant",
@@ -423,11 +425,22 @@ const tagalogTranslation: TranslationType = {
                     failed: "Nabigo",
                     expired: "Nag-expire",
                     notDue: "Hindi kailangan",
+                    off: "Naka-disable ang mga abiso",
                     oldestPending: "Pinakalumang nakabinbing boto",
                     none: "Wala",
                     refresh: "I-refresh",
                     loadError: "Hindi ma-load ang status: {{error}}",
                     eventsLoadError: "Hindi ma-load ang mga election event: {{error}}",
+                },
+                resend: {
+                    button: "Ipadala muli",
+                    title: "Ipadala muli ang mga abiso",
+                    help: "Iniiskedyul ang mga abiso ng humigit-kumulang 6,000 botante para sa bawat minuto. Nakadepende ang ipinapadala sa kasalukuyang patakaran sa abiso ng boto ng election event. Sinusubukang muli ang bawat isa sa loob ng isang buong retry window. Nananatili ang ID ng mga nasubukan na dati, para malaman ng receiver na pareho ang mga ito.",
+                    failed: "Tinanggihan ng receiver, o walang username ang botante.",
+                    expired:
+                        "Hindi naihatid, o hindi nakumpirma ang boto, sa loob ng retry window.",
+                    off: "Mga botong ibinigay habang naka-disable ang mga abiso, o nakabinbin ang abiso noong na-disable ang mga ito.",
+                    error: "Hindi maipadala muli ang mga abiso: {{error}}",
                 },
                 reconciliation: {
                     download: "I-download ang reconciliation",

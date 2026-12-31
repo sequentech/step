@@ -10332,6 +10332,36 @@
         "possibleTypes": null
       },
       {
+        "kind": "ENUM",
+        "name": "UnsentVoteNotification",
+        "description": null,
+        "isOneOf": null,
+        "fields": null,
+        "inputFields": null,
+        "interfaces": null,
+        "enumValues": [
+          {
+            "name": "expired",
+            "description": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "failed",
+            "description": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "off",
+            "description": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          }
+        ],
+        "possibleTypes": null
+      },
+      {
         "kind": "OBJECT",
         "name": "UpdateElectionVotingStatusOutput",
         "description": null,
@@ -10939,6 +10969,22 @@
           },
           {
             "name": "not_due",
+            "description": null,
+            "args": [],
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Int",
+                "ofType": null
+              }
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "off",
             "description": null,
             "args": [],
             "type": {
@@ -25375,6 +25421,59 @@
             "type": {
               "kind": "OBJECT",
               "name": "RenderDocumentPDFOutput",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "resend_vote_notifications",
+            "description": null,
+            "args": [
+              {
+                "name": "election_event_id",
+                "description": null,
+                "type": {
+                  "kind": "NON_NULL",
+                  "name": null,
+                  "ofType": {
+                    "kind": "SCALAR",
+                    "name": "uuid",
+                    "ofType": null
+                  }
+                },
+                "defaultValue": null,
+                "isDeprecated": false,
+                "deprecationReason": null
+              },
+              {
+                "name": "unsent",
+                "description": null,
+                "type": {
+                  "kind": "NON_NULL",
+                  "name": null,
+                  "ofType": {
+                    "kind": "LIST",
+                    "name": null,
+                    "ofType": {
+                      "kind": "NON_NULL",
+                      "name": null,
+                      "ofType": {
+                        "kind": "ENUM",
+                        "name": "UnsentVoteNotification",
+                        "ofType": null
+                      }
+                    }
+                  }
+                },
+                "defaultValue": null,
+                "isDeprecated": false,
+                "deprecationReason": null
+              }
+            ],
+            "type": {
+              "kind": "OBJECT",
+              "name": "taskOutput",
               "ofType": null
             },
             "isDeprecated": false,
@@ -64198,6 +64297,18 @@
             "deprecationReason": null
           },
           {
+            "name": "notification_requested_at",
+            "description": null,
+            "args": [],
+            "type": {
+              "kind": "SCALAR",
+              "name": "timestamptz",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "notification_status",
             "description": null,
             "args": [],
@@ -64680,6 +64791,18 @@
             "deprecationReason": null
           },
           {
+            "name": "notification_requested_at",
+            "description": null,
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "timestamptz_comparison_exp",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "notification_status",
             "description": null,
             "type": {
@@ -65082,6 +65205,18 @@
             "deprecationReason": null
           },
           {
+            "name": "notification_requested_at",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "notification_status",
             "description": null,
             "type": {
@@ -65270,6 +65405,18 @@
           },
           {
             "name": "notification_next_attempt_at",
+            "description": null,
+            "args": [],
+            "type": {
+              "kind": "SCALAR",
+              "name": "timestamptz",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "notification_requested_at",
             "description": null,
             "args": [],
             "type": {
@@ -65470,6 +65617,18 @@
           },
           {
             "name": "notification_next_attempt_at",
+            "description": null,
+            "args": [],
+            "type": {
+              "kind": "SCALAR",
+              "name": "timestamptz",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "notification_requested_at",
             "description": null,
             "args": [],
             "type": {
@@ -65850,6 +66009,18 @@
             "deprecationReason": null
           },
           {
+            "name": "notification_requested_at",
+            "description": null,
+            "type": {
+              "kind": "ENUM",
+              "name": "order_by",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "notification_status",
             "description": null,
             "type": {
@@ -66092,6 +66263,12 @@
             "deprecationReason": null
           },
           {
+            "name": "notification_requested_at",
+            "description": "column name",
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "notification_status",
             "description": "column name",
             "isDeprecated": false,
@@ -66291,6 +66468,18 @@
           },
           {
             "name": "notification_next_attempt_at",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "notification_requested_at",
             "description": null,
             "type": {
               "kind": "SCALAR",
@@ -66578,6 +66767,18 @@
             "deprecationReason": null
           },
           {
+            "name": "notification_requested_at",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "notification_status",
             "description": null,
             "type": {
@@ -66719,6 +66920,12 @@
           },
           {
             "name": "notification_next_attempt_at",
+            "description": "column name",
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "notification_requested_at",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null
@@ -170703,6 +170910,31 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "args": [
+              {
+                "name": "path",
+                "description": "JSON select path",
+                "type": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                },
+                "defaultValue": null,
+                "isDeprecated": false,
+                "deprecationReason": null
+              }
+            ],
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "args": [
@@ -171006,6 +171238,18 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -171214,6 +171458,18 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "jsonb_comparison_exp",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -171322,6 +171578,26 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                }
+              }
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -171390,6 +171666,18 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "Int",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -171439,6 +171727,18 @@
           },
           {
             "name": "settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "String",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": null,
             "type": {
               "kind": "SCALAR",
@@ -171599,6 +171899,18 @@
             "type": {
               "kind": "SCALAR",
               "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
               "ofType": null
             },
             "defaultValue": null,
@@ -172038,6 +172350,18 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "ENUM",
+              "name": "order_by",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -172126,6 +172450,18 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -172201,6 +172537,12 @@
           },
           {
             "name": "updated_at",
+            "description": "column name",
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null
@@ -172323,6 +172665,18 @@
             "type": {
               "kind": "SCALAR",
               "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
               "ofType": null
             },
             "defaultValue": null,
@@ -172574,6 +172928,18 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -172673,6 +173039,12 @@
           },
           {
             "name": "updated_at",
+            "description": "column name",
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null

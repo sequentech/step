@@ -3,19 +3,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The fixture of the vote notification tests against a real PostgreSQL and
-//! a mock endpoint, with synthetic data only: settings in a tenant's
-//! settings, keys in the secrets and synthetic votes with their notification
-//! state. Run the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p
-//! windmill --lib services::vote_notifications -- --include-ignored
-//! --test-threads=1`. The database has no foreign keys enforced: the votes
-//! name areas that have no row.
+//! a mock endpoint, with synthetic data only: the settings of a tenant, keys
+//! in the secrets and synthetic votes with their notification state. Run the
+//! tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
+//! services::vote_notifications -- --include-ignored --test-threads=1`. The
+//! database has no foreign keys enforced: the votes name areas that have no
+//! row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
 use super::event::{notification_id, Areas, Vote};
 use super::keys::{store, testing, KeyAlgorithm, KeyConfig, PublicKey};
 use super::notify::{http_client, notify_voter, Notified, Voter};
+use super::receivers::{Receivers, RECEIVERS_ENV};
 use super::reconcile::notifications;
-use super::settings::{self, Settings, SETTINGS_KEY};
+use super::settings::{self, Settings};
 use super::status::{self, State, Status, GRACE};
 use super::webhook::Notification;
 use crate::postgres::cast_vote::{
@@ -26,7 +27,8 @@ use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
 use crate::services::vault::ENV_LOCK;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use deadpool_postgres::{GenericClient, Pool};
+use deadpool_postgres::{GenericClient, Pool, Runtime};
+use futures::future::join_all;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::vote_notification::{
@@ -39,10 +41,30 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 const MASTER_SECRET: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 pub(super) const DAY: u64 = 86_400;
+/// The policies an election event can notify with.
+pub(super) const POLICIES: [(VoteNotificationPolicy, VoteNotificationRevotePolicy); 4] = [
+    (
+        VoteNotificationPolicy::AllBallotsCast,
+        VoteNotificationRevotePolicy::FirstVote,
+    ),
+    (
+        VoteNotificationPolicy::AllBallotsCast,
+        VoteNotificationRevotePolicy::EveryVote,
+    ),
+    (
+        VoteNotificationPolicy::EachElection,
+        VoteNotificationRevotePolicy::FirstVote,
+    ),
+    (
+        VoteNotificationPolicy::EachElection,
+        VoteNotificationRevotePolicy::EveryVote,
+    ),
+];
 /// What the mock endpoint's `429` asks to wait.
 pub(super) const RETRY_AFTER_SECS: u64 = 7;
 pub(super) struct Received {
@@ -126,6 +148,21 @@ impl MockEndpoint {
     }
 }
 
+/// A pool of a database that takes connections and never answers, as when its
+/// host is lost, with what keeps it listening.
+pub(super) async fn silent_database() -> (TcpListener, Pool) {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = deadpool_postgres::Config::new();
+    config.url = Some(format!(
+        "postgres://postgres@{}/silent",
+        silent.local_addr().unwrap()
+    ));
+    let pool = config
+        .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
+        .unwrap();
+    (silent, pool)
+}
+
 /// An election event of a tenant with vote notifications, open online, that
 /// notifies of voters who cast all their ballots, with one area and one open
 /// election published for it.
@@ -163,6 +200,8 @@ impl Fixture {
             let _env_lock = ENV_LOCK.lock().await;
             std::env::set_var("SECRETS_BACKEND", "EnvVarMasterSecret");
             std::env::set_var("MASTER_SECRET", MASTER_SECRET);
+            // The mock endpoints are on this host.
+            std::env::set_var(RECEIVERS_ENV, Receivers::Any.to_string());
         }
         let pool = test_database_pool();
         let mut client = pool.get().await.unwrap();
@@ -170,11 +209,9 @@ impl Fixture {
         let transaction = client.transaction().await.unwrap();
         let mut public_keys = Vec::new();
         for key in &keys {
-            public_keys.push(
-                store(&transaction, &tenant, key, &testing::private_key(key.alg))
-                    .await
-                    .unwrap(),
-            );
+            let private_key = testing::private_key(key.alg);
+            let stored = store(&transaction, &tenant, key, &private_key).await;
+            public_keys.extend(stored.unwrap());
         }
         let settings = json!({
             "policy": TenantVoteNotificationPolicy::Enabled,
@@ -184,13 +221,9 @@ impl Fixture {
         });
         transaction
             .execute(
-                "INSERT INTO sequent_backend.tenant (id, slug, settings) \
+                "INSERT INTO sequent_backend.tenant (id, slug, vote_notification_settings) \
                  VALUES ($1, $2, $3)",
-                &[
-                    &tenant,
-                    &tenant.to_string(),
-                    &json!({ SETTINGS_KEY: settings }),
-                ],
+                &[&tenant, &tenant.to_string(), &settings],
             )
             .await
             .unwrap();
@@ -248,7 +281,7 @@ impl Fixture {
     }
 
     /// The row of an election, which lets its voters vote again.
-    async fn open_election(&self, election: Uuid) {
+    pub(super) async fn open_election(&self, election: Uuid) {
         self.client
             .execute(
                 r#"INSERT INTO sequent_backend.election
@@ -261,15 +294,38 @@ impl Fixture {
     }
 
     /// A ballot publication with one ballot style for each
-    /// `(election, area)`.
+    /// `(election, area)`, published before any vote or not at all.
     pub(super) async fn publish(&self, published: bool, styles: &[(Uuid, Uuid)]) {
+        let published_at = published.then(|| Utc::now() - ChronoDuration::days(30));
+        self.publish_at(published_at, styles).await;
+    }
+
+    /// Publishes these ballot styles now, in place of the ones of the
+    /// election event.
+    pub(super) async fn publish_again(&self, styles: &[(Uuid, Uuid)]) {
+        for table in ["ballot_style", "ballot_publication"] {
+            self.client
+                .execute(
+                    &format!(
+                        "UPDATE sequent_backend.{table} SET deleted_at = now() \
+                         WHERE election_event_id = $1 AND deleted_at IS NULL"
+                    ),
+                    &[&self.event],
+                )
+                .await
+                .unwrap();
+        }
+        self.publish_at(Some(Utc::now()), styles).await;
+    }
+
+    async fn publish_at(&self, published_at: Option<DateTime<Utc>>, styles: &[(Uuid, Uuid)]) {
         let publication: Uuid = self
             .client
             .query_one(
                 "INSERT INTO sequent_backend.ballot_publication \
                  (tenant_id, election_event_id, is_generated, published_at) \
-                 VALUES ($1, $2, true, CASE WHEN $3 THEN now() END) RETURNING id",
-                &[&self.tenant, &self.event, &published],
+                 VALUES ($1, $2, true, $3) RETURNING id",
+                &[&self.tenant, &self.event, &published_at],
             )
             .await
             .unwrap()
@@ -383,8 +439,12 @@ impl Fixture {
 
     /// The notification state of a vote.
     pub(super) async fn state(&self, vote: Uuid) -> State {
-        let row = self
-            .client
+        self.state_in(&self.client, vote).await
+    }
+
+    /// The notification state of a vote, read through `client`.
+    pub(super) async fn state_in(&self, client: &impl GenericClient, vote: Uuid) -> State {
+        let row = client
             .query_one(
                 "SELECT notification_status, notification_next_attempt_at, notification_id \
                  FROM sequent_backend.cast_vote WHERE id = $1",
@@ -407,7 +467,17 @@ impl Fixture {
 
     /// Sets the notification state of a vote.
     pub(super) async fn set_state(&self, vote: Uuid, state: &State) {
-        self.client
+        self.set_state_in(&self.client, vote, state).await;
+    }
+
+    /// Sets the notification state of a vote through `client`.
+    pub(super) async fn set_state_in(
+        &self,
+        client: &impl GenericClient,
+        vote: Uuid,
+        state: &State,
+    ) {
+        client
             .execute(
                 "UPDATE sequent_backend.cast_vote \
                  SET notification_status = $2, notification_next_attempt_at = $3, \
@@ -422,6 +492,32 @@ impl Fixture {
             )
             .await
             .unwrap();
+    }
+
+    /// Sets what the annotations of a vote say of its notification.
+    pub(super) async fn annotate(&self, vote: Uuid, annotation: &Value) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET annotations = jsonb_set(annotations, ARRAY[$2], $3) WHERE id = $1",
+                &[&vote, &status::ANNOTATION, annotation],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// Returns once the connection of the backend `pid` waits for a lock.
+    pub(super) async fn wait_until_blocked(&self, pid: i32) {
+        let is_blocked = "SELECT cardinality(pg_blocking_pids($1)) > 0";
+        while !self
+            .client
+            .query_one(is_blocked, &[&pid])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        {
+            sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Leaves a vote pending, not decided on: as its casting left it.
@@ -469,6 +565,19 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Moves the time every vote was cast into the past.
+    pub(super) async fn age_all(&self, secs: f64) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET created_at = created_at - make_interval(secs => $2) \
+                 WHERE election_event_id = $1",
+                &[&self.event, &secs],
+            )
+            .await
+            .unwrap();
+    }
+
     /// When a vote was cast.
     pub(super) async fn cast_at(&self, vote: Uuid) -> DateTime<Utc> {
         self.client
@@ -502,6 +611,40 @@ impl Fixture {
             username,
         )
         .await
+    }
+
+    /// Brings the pending votes to their next attempt and decides on their
+    /// voters, once for each vote and all at the same time. Returns whether
+    /// there was any.
+    pub(super) async fn review(&self) -> bool {
+        let voters: Vec<String> = self
+            .client
+            .query(
+                "UPDATE sequent_backend.cast_vote \
+                 SET notification_next_attempt_at = now() - interval '1 second' \
+                 WHERE election_event_id = $1 AND notification_status = 'pending' \
+                 RETURNING voter_id_string",
+                &[&self.event],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        for voters in voters.chunks(200) {
+            join_all(voters.iter().map(|voter| self.notify(voter))).await;
+        }
+        !voters.is_empty()
+    }
+
+    /// Reviews the votes until none is pending.
+    pub(super) async fn review_until_settled(&self) {
+        for _ in 0..20 {
+            if !self.review().await {
+                return;
+            }
+        }
+        panic!("Some votes are still pending");
     }
 
     /// The vote that finished `voter`, from their valid votes.
@@ -538,11 +681,46 @@ impl Fixture {
         notification_id(&self.event, voter, election.as_ref(), again.as_ref())
     }
 
-    /// The settings of the fixture's tenant.
-    pub(super) async fn tenant_settings(&self) -> Value {
+    /// The claims of every request `endpoint` got, in the order it got them.
+    pub(super) fn claims(&self, endpoint: &MockEndpoint) -> Vec<Value> {
+        endpoint
+            .bodies()
+            .iter()
+            .map(|jws| verified_claims(jws, &self.public_keys[0]))
+            .collect()
+    }
+
+    /// The IDs of the notifications that `endpoint` accepted, answering from
+    /// `script`, in order.
+    pub(super) fn accepted(&self, endpoint: &MockEndpoint, script: &[(u16, &str)]) -> Vec<String> {
+        let mut accepted: Vec<String> = self
+            .claims(endpoint)
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| script.get(*n).is_none_or(|(status, _)| *status == 202))
+            .map(|(_, claims)| claims["notification_id"].as_str().unwrap().to_string())
+            .collect();
+        accepted.sort();
+        accepted
+    }
+
+    /// The IDs of the notifications that the reconciliation lists, in order.
+    pub(super) async fn given(&self, usernames: &HashMap<String, String>) -> Vec<String> {
+        let mut given: Vec<String> = self
+            .notifications(self.valid_votes().await, usernames)
+            .await
+            .iter()
+            .map(|notification| notification.id.to_string())
+            .collect();
+        given.sort();
+        given
+    }
+
+    /// The settings of the fixture's tenant, as they are stored.
+    pub(super) async fn stored_settings(&self) -> Value {
         self.client
             .query_one(
-                "SELECT settings FROM sequent_backend.tenant WHERE id = $1",
+                "SELECT vote_notification_settings FROM sequent_backend.tenant WHERE id = $1",
                 &[&self.tenant],
             )
             .await
@@ -550,21 +728,21 @@ impl Fixture {
             .get(0)
     }
 
-    pub(super) async fn set_tenant_settings(&self, settings: Value) {
+    /// Stores settings that nothing checks.
+    pub(super) async fn store_settings(&self, settings: Option<Value>) {
         self.client
             .execute(
-                "UPDATE sequent_backend.tenant SET settings = $2 WHERE id = $1",
+                "UPDATE sequent_backend.tenant SET vote_notification_settings = $2 WHERE id = $1",
                 &[&self.tenant, &settings],
             )
             .await
             .unwrap();
     }
 
-    /// Changes the vote notification settings of the tenant.
     pub(super) async fn change_settings(&self, change: impl FnOnce(&mut Value)) {
-        let mut tenant_settings = self.tenant_settings().await;
-        change(&mut tenant_settings[SETTINGS_KEY]);
-        self.set_tenant_settings(tenant_settings).await;
+        let mut settings = self.stored_settings().await;
+        change(&mut settings);
+        self.store_settings(Some(settings)).await;
     }
 
     /// Whether `tenant` enables vote notifications, read in a transaction

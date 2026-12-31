@@ -1211,6 +1211,12 @@ export type TotalAggregate = {
   aggregate: Aggregate;
 };
 
+export enum UnsentVoteNotification {
+  Expired = 'expired',
+  Failed = 'failed',
+  Off = 'off'
+}
+
 export type UpdateElectionVotingStatusOutput = {
   __typename?: 'UpdateElectionVotingStatusOutput';
   election_id?: Maybe<Scalars['uuid']['output']>;
@@ -1290,6 +1296,7 @@ export type VoteNotificationStatusOutput = {
   expired: Scalars['Int']['output'];
   failed: Scalars['Int']['output'];
   not_due: Scalars['Int']['output'];
+  off: Scalars['Int']['output'];
   oldest_pending?: Maybe<Scalars['String']['output']>;
   pending: Scalars['Int']['output'];
 };
@@ -1896,6 +1903,7 @@ export type Mutation_Root = {
   /** Refresh the public results publication index using the current results website policy */
   refreshResultsPublicationIndex: RefreshResultsPublicationIndexOutput;
   render_document_pdf?: Maybe<RenderDocumentPdfOutput>;
+  resend_vote_notifications?: Maybe<TaskOutput>;
   restore_private_key?: Maybe<RestorePrivateKeyOutput>;
   /** review_tally_sheet */
   review_tally_sheet?: Maybe<TallySheetOutput>;
@@ -4034,6 +4042,13 @@ export type Mutation_RootRender_Document_PdfArgs = {
   document_id: Scalars['uuid']['input'];
   election_event_id?: InputMaybe<Scalars['uuid']['input']>;
   tally_session_id?: InputMaybe<Scalars['uuid']['input']>;
+};
+
+
+/** mutation root */
+export type Mutation_RootResend_Vote_NotificationsArgs = {
+  election_event_id: Scalars['uuid']['input'];
+  unsent: Array<UnsentVoteNotification>;
 };
 
 
@@ -9130,6 +9145,7 @@ export type Sequent_Backend_Cast_Vote = {
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_id?: Maybe<Scalars['uuid']['output']>;
   notification_next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  notification_requested_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_status?: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   tenant_id: Scalars['uuid']['output'];
@@ -9197,6 +9213,7 @@ export type Sequent_Backend_Cast_Vote_Bool_Exp = {
   last_updated_at?: InputMaybe<Timestamptz_Comparison_Exp>;
   notification_id?: InputMaybe<Uuid_Comparison_Exp>;
   notification_next_attempt_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  notification_requested_at?: InputMaybe<Timestamptz_Comparison_Exp>;
   notification_status?: InputMaybe<String_Comparison_Exp>;
   status?: InputMaybe<String_Comparison_Exp>;
   tenant_id?: InputMaybe<Uuid_Comparison_Exp>;
@@ -9245,6 +9262,7 @@ export type Sequent_Backend_Cast_Vote_Insert_Input = {
   last_updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_id?: InputMaybe<Scalars['uuid']['input']>;
   notification_next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  notification_requested_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_status?: InputMaybe<Scalars['String']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -9265,6 +9283,7 @@ export type Sequent_Backend_Cast_Vote_Max_Fields = {
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_id?: Maybe<Scalars['uuid']['output']>;
   notification_next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  notification_requested_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_status?: Maybe<Scalars['String']['output']>;
   status?: Maybe<Scalars['String']['output']>;
   tenant_id?: Maybe<Scalars['uuid']['output']>;
@@ -9285,6 +9304,7 @@ export type Sequent_Backend_Cast_Vote_Min_Fields = {
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_id?: Maybe<Scalars['uuid']['output']>;
   notification_next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  notification_requested_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_status?: Maybe<Scalars['String']['output']>;
   status?: Maybe<Scalars['String']['output']>;
   tenant_id?: Maybe<Scalars['uuid']['output']>;
@@ -9325,6 +9345,7 @@ export type Sequent_Backend_Cast_Vote_Order_By = {
   last_updated_at?: InputMaybe<Order_By>;
   notification_id?: InputMaybe<Order_By>;
   notification_next_attempt_at?: InputMaybe<Order_By>;
+  notification_requested_at?: InputMaybe<Order_By>;
   notification_status?: InputMaybe<Order_By>;
   status?: InputMaybe<Order_By>;
   tenant_id?: InputMaybe<Order_By>;
@@ -9375,6 +9396,8 @@ export enum Sequent_Backend_Cast_Vote_Select_Column {
   /** column name */
   NotificationNextAttemptAt = 'notification_next_attempt_at',
   /** column name */
+  NotificationRequestedAt = 'notification_requested_at',
+  /** column name */
   NotificationStatus = 'notification_status',
   /** column name */
   Status = 'status',
@@ -9400,6 +9423,7 @@ export type Sequent_Backend_Cast_Vote_Set_Input = {
   last_updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_id?: InputMaybe<Scalars['uuid']['input']>;
   notification_next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  notification_requested_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_status?: InputMaybe<Scalars['String']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -9430,6 +9454,7 @@ export type Sequent_Backend_Cast_Vote_Stream_Cursor_Value_Input = {
   last_updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_id?: InputMaybe<Scalars['uuid']['input']>;
   notification_next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  notification_requested_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_status?: InputMaybe<Scalars['String']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -9466,6 +9491,8 @@ export enum Sequent_Backend_Cast_Vote_Update_Column {
   NotificationId = 'notification_id',
   /** column name */
   NotificationNextAttemptAt = 'notification_next_attempt_at',
+  /** column name */
+  NotificationRequestedAt = 'notification_requested_at',
   /** column name */
   NotificationStatus = 'notification_status',
   /** column name */
@@ -23764,6 +23791,7 @@ export type Sequent_Backend_Tenant = {
   slug: Scalars['String']['output'];
   test?: Maybe<Scalars['Int']['output']>;
   updated_at: Scalars['timestamptz']['output'];
+  vote_notification_settings?: Maybe<Scalars['jsonb']['output']>;
   voting_channels?: Maybe<Scalars['jsonb']['output']>;
 };
 
@@ -23782,6 +23810,12 @@ export type Sequent_Backend_TenantLabelsArgs = {
 
 /** columns and relationships of "sequent_backend.tenant" */
 export type Sequent_Backend_TenantSettingsArgs = {
+  path?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+/** columns and relationships of "sequent_backend.tenant" */
+export type Sequent_Backend_TenantVote_Notification_SettingsArgs = {
   path?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -23826,6 +23860,7 @@ export type Sequent_Backend_Tenant_Append_Input = {
   annotations?: InputMaybe<Scalars['jsonb']['input']>;
   labels?: InputMaybe<Scalars['jsonb']['input']>;
   settings?: InputMaybe<Scalars['jsonb']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['jsonb']['input']>;
   voting_channels?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
@@ -23849,6 +23884,7 @@ export type Sequent_Backend_Tenant_Bool_Exp = {
   slug?: InputMaybe<String_Comparison_Exp>;
   test?: InputMaybe<Int_Comparison_Exp>;
   updated_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  vote_notification_settings?: InputMaybe<Jsonb_Comparison_Exp>;
   voting_channels?: InputMaybe<Jsonb_Comparison_Exp>;
 };
 
@@ -23865,6 +23901,7 @@ export type Sequent_Backend_Tenant_Delete_At_Path_Input = {
   annotations?: InputMaybe<Array<Scalars['String']['input']>>;
   labels?: InputMaybe<Array<Scalars['String']['input']>>;
   settings?: InputMaybe<Array<Scalars['String']['input']>>;
+  vote_notification_settings?: InputMaybe<Array<Scalars['String']['input']>>;
   voting_channels?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
@@ -23873,6 +23910,7 @@ export type Sequent_Backend_Tenant_Delete_Elem_Input = {
   annotations?: InputMaybe<Scalars['Int']['input']>;
   labels?: InputMaybe<Scalars['Int']['input']>;
   settings?: InputMaybe<Scalars['Int']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['Int']['input']>;
   voting_channels?: InputMaybe<Scalars['Int']['input']>;
 };
 
@@ -23881,6 +23919,7 @@ export type Sequent_Backend_Tenant_Delete_Key_Input = {
   annotations?: InputMaybe<Scalars['String']['input']>;
   labels?: InputMaybe<Scalars['String']['input']>;
   settings?: InputMaybe<Scalars['String']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['String']['input']>;
   voting_channels?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -23900,6 +23939,7 @@ export type Sequent_Backend_Tenant_Insert_Input = {
   slug?: InputMaybe<Scalars['String']['input']>;
   test?: InputMaybe<Scalars['Int']['input']>;
   updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['jsonb']['input']>;
   voting_channels?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
@@ -23957,6 +23997,7 @@ export type Sequent_Backend_Tenant_Order_By = {
   slug?: InputMaybe<Order_By>;
   test?: InputMaybe<Order_By>;
   updated_at?: InputMaybe<Order_By>;
+  vote_notification_settings?: InputMaybe<Order_By>;
   voting_channels?: InputMaybe<Order_By>;
 };
 
@@ -23970,6 +24011,7 @@ export type Sequent_Backend_Tenant_Prepend_Input = {
   annotations?: InputMaybe<Scalars['jsonb']['input']>;
   labels?: InputMaybe<Scalars['jsonb']['input']>;
   settings?: InputMaybe<Scalars['jsonb']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['jsonb']['input']>;
   voting_channels?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
@@ -23994,6 +24036,8 @@ export enum Sequent_Backend_Tenant_Select_Column {
   /** column name */
   UpdatedAt = 'updated_at',
   /** column name */
+  VoteNotificationSettings = 'vote_notification_settings',
+  /** column name */
   VotingChannels = 'voting_channels'
 }
 
@@ -24008,6 +24052,7 @@ export type Sequent_Backend_Tenant_Set_Input = {
   slug?: InputMaybe<Scalars['String']['input']>;
   test?: InputMaybe<Scalars['Int']['input']>;
   updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['jsonb']['input']>;
   voting_channels?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
@@ -24048,6 +24093,7 @@ export type Sequent_Backend_Tenant_Stream_Cursor_Value_Input = {
   slug?: InputMaybe<Scalars['String']['input']>;
   test?: InputMaybe<Scalars['Int']['input']>;
   updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  vote_notification_settings?: InputMaybe<Scalars['jsonb']['input']>;
   voting_channels?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
@@ -24077,6 +24123,8 @@ export enum Sequent_Backend_Tenant_Update_Column {
   Test = 'test',
   /** column name */
   UpdatedAt = 'updated_at',
+  /** column name */
+  VoteNotificationSettings = 'vote_notification_settings',
   /** column name */
   VotingChannels = 'voting_channels'
 }

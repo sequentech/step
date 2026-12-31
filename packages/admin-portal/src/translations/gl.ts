@@ -257,6 +257,7 @@ const galegoTranslation: TranslationType = {
                 DELETE_TENANT: "Eliminar organización",
                 PUBLISH_BALLOT: "Publicar papeleta",
                 VOTER_INFORMATION_LETTER: "Carta de información para o votante",
+                RESEND_VOTE_NOTIFICATIONS: "Reenviar notificacións de votos",
                 EXPORT_ELECTION_EVENT: "Exportar evento electoral",
                 CREATE_ELECTION_EVENT: "Crear Evento Electoral",
                 IMPORT_ELECTION_EVENT: "Importar evento electoral",
@@ -347,7 +348,7 @@ const galegoTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "O endpoint, o emisor e a audiencia son obrigatorios.",
                     invalidRetryWindow:
-                        "A xanela de reintentos debe ser un número enteiro de segundos.",
+                        "A xanela de reintentos debe ser un número enteiro de segundos, {{seconds}} como mínimo.",
                 },
                 policy: {
                     label: "Política do inquilino",
@@ -423,11 +424,22 @@ const galegoTranslation: TranslationType = {
                     failed: "Fallidas",
                     expired: "Caducadas",
                     notDue: "Non corresponde",
+                    off: "Notificacións desactivadas",
                     oldestPending: "Voto pendente máis antigo",
                     none: "Ningún",
                     refresh: "Actualizar",
                     loadError: "Non se puido cargar o estado: {{error}}",
                     eventsLoadError: "Non se puideron cargar os eventos electorais: {{error}}",
+                },
+                resend: {
+                    button: "Reenviar",
+                    title: "Reenviar notificacións",
+                    help: "Prográmanse as notificacións duns 6.000 votantes para cada minuto. O que se envía depende da política de notificacións de votos que teña agora o evento electoral. Cada unha reinténtase durante unha xanela de reintentos completa. As que xa se intentaran conservan o seu ID, para que o receptor saiba que son as mesmas.",
+                    failed: "O receptor rexeitounas, ou o votante non tiña nome de usuario.",
+                    expired:
+                        "Non se entregaron, ou non se confirmou o voto, dentro da xanela de reintentos.",
+                    off: "Votos emitidos mentres as notificacións estaban desactivadas, ou coa notificación pendente cando se desactivaron.",
+                    error: "Non se puideron reenviar as notificacións: {{error}}",
                 },
                 reconciliation: {
                     download: "Descargar a conciliación",

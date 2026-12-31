@@ -50,7 +50,8 @@ Notifications are off until two policies turn them on:
 A vote is notified of only when both are on when it is cast. A vote cast
 while either is disabled is not notified of, unless the voter votes again
 once both are on. Turning a policy off stops the notifications that were
-still being retried.
+still being retried. Those of both kinds can be [sent
+later](#sending-notifications-again).
 
 ### Receiver
 
@@ -59,12 +60,14 @@ still being retried.
 | Endpoint | The HTTPS address notifications are sent to. |
 | Issuer | The name of the platform the receiver expects in the notification. |
 | Audience | The name of the receiver it expects in the notification. |
-| Retry window | For how many seconds a notification that could not be delivered is sent again, counted from the vote. |
+| Retry window | For how many seconds a notification that could not be delivered is sent again, counted from the vote. At least 300, five minutes. |
 | `401` codes to retry | The error codes of the receiver's `401` answers that are worth sending again. Leave it empty to send every `401` again. When an empty list was stored outside the portal, no `401` is sent again, and the text below the field says so. |
 | Trusted certificates | The receiver's certificate in PEM, when it is self-signed or issued by a private authority. |
 
 The settings are checked when they are saved, and settings a notification
-could not be sent with are refused with the reason.
+could not be sent with are refused with the reason. An endpoint that is not
+allowed, or a short retry window, never stops you from turning notifications
+off.
 
 ### Signing keys
 
@@ -94,15 +97,34 @@ new key signs from then on, and the old one stays in the list unused.
 A key shown without a fingerprint could not be read, and signs nothing. Save
 the settings first: this corrects stored settings that could not be read, or
 says what is wrong with them. If the fingerprint is still missing, the private
-key is not in the platform, as when the tenant's configuration was imported
-from another environment. Import it again with the same ID. If the ID is
-refused because it exists, import a new key.
+key is not in the platform, as when its database was restored in another
+environment. Import it again with the same ID. If the ID is refused because it
+exists, import a new key.
 
 ### Status and reconciliation
 
 Choose an election event to see how many of its notifications are pending,
-delivered, failed and expired, and when the oldest pending vote was cast.
+delivered, failed and expired, how many votes were not notified of because
+notifications were off, and when the oldest pending vote was cast.
 **Download reconciliation** downloads a signed document listing every
 notification the votes of the election event give, delivered or not, for the
 receiver to compare with the ones it received. The list of election events
 also needs the `election-event-read` permission.
+
+### Sending notifications again
+
+Notifications that were not sent can be sent later, for example once the
+receiver has corrected what made it refuse them. Choose the election event
+under **Delivery status**, select **Send again** and choose which:
+
+| Option | Votes |
+|---|---|
+| Failed | The receiver refused their notification, or the voter had no username. |
+| Expired | Their notification was not delivered within the retry window, or the vote was not confirmed within it. |
+| Notifications off | They were cast while notifications were off, or their notification was pending when they were turned off. |
+
+Both policies must be on. A task then starts and schedules the notifications,
+those of about 6,000 voters for each minute. Its log says when the last ones
+are due. Following the task needs the `tasks-read` or the `admin-user`
+permission. Each notification is retried for a whole retry window. The
+receiver can get a notification it already had: it has the same ID.

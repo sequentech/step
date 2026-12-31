@@ -7,6 +7,7 @@ import {EVoteNotificationFormError, IVoteNotificationForm} from "./types"
 import {
     EMPTY_VOTE_NOTIFICATION_FORM,
     MAX_KID_LENGTH,
+    MIN_RETRY_WINDOW_SECS,
     addKey,
     formFromSettings,
     isValidKid,
@@ -165,16 +166,22 @@ describe("settingsFromForm", () => {
         })
     })
 
-    it.each(["-1", "1.5", "1e3", "abc", "10 s"])("refuses the retry window %p", (retryWindow) => {
-        expect(settingsFromForm({...FORM, retryWindowSecs: retryWindow})).toEqual({
-            error: EVoteNotificationFormError.INVALID_RETRY_WINDOW,
-        })
-    })
+    it.each(["-1", "1.5", "1e3", "abc", "10 s", "0", String(MIN_RETRY_WINDOW_SECS - 1)])(
+        "refuses the retry window %p",
+        (retryWindow) => {
+            expect(settingsFromForm({...FORM, retryWindowSecs: retryWindow})).toEqual({
+                error: EVoteNotificationFormError.INVALID_RETRY_WINDOW,
+            })
+        }
+    )
 
-    it("accepts a zero retry window", () => {
-        expect(settingsFromForm({...FORM, retryWindowSecs: "0"}).settings?.retry_window_secs).toBe(
-            0
-        )
+    it.each([
+        [ETenantVoteNotificationPolicy.ENABLED, MIN_RETRY_WINDOW_SECS],
+        // A shorter one stored earlier does not stop turning them off.
+        [ETenantVoteNotificationPolicy.DISABLED, 0],
+    ])("accepts with the policy %p a retry window of %p seconds", (policy, seconds) => {
+        const {settings} = settingsFromForm({...FORM, policy, retryWindowSecs: String(seconds)})
+        expect(settings?.retry_window_secs).toBe(seconds)
     })
 })
 

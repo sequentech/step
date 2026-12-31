@@ -281,6 +281,7 @@ const englishTranslation = {
                 EXPORT_CERTIFICATE_AUTHORITIES: "Export Certificate Authorities",
                 PUBLISH_RESULTS_WEBSITE: "Publish Results Website",
                 VOTER_INFORMATION_LETTER: "Voter Information Letter",
+                RESEND_VOTE_NOTIFICATIONS: "Resend Vote Notifications",
             },
             documentAccess: {
                 title: "Document access",
@@ -342,7 +343,8 @@ const englishTranslation = {
                 saveError: "The vote notification settings could not be saved: {{error}}",
                 errors: {
                     missingReceiver: "Endpoint, issuer and audience are required.",
-                    invalidRetryWindow: "The retry window must be a whole number of seconds.",
+                    invalidRetryWindow:
+                        "The retry window must be a whole number of seconds, {{seconds}} or more.",
                 },
                 policy: {
                     label: "Tenant policy",
@@ -417,11 +419,21 @@ const englishTranslation = {
                     failed: "Failed",
                     expired: "Expired",
                     notDue: "Not due",
+                    off: "Notifications off",
                     oldestPending: "Oldest pending vote",
                     none: "None",
                     refresh: "Refresh",
                     loadError: "The status could not be loaded: {{error}}",
                     eventsLoadError: "The election events could not be loaded: {{error}}",
+                },
+                resend: {
+                    button: "Send again",
+                    title: "Send notifications again",
+                    help: "The notifications of about 6,000 voters are scheduled for each minute. What is sent depends on the election event's current vote notification policy. Each one is retried for a whole retry window. One that was tried before keeps its ID, so the receiver can tell that it is the same one.",
+                    failed: "Refused by the receiver, or the voter had no username.",
+                    expired: "Not delivered, or the vote not confirmed, within the retry window.",
+                    off: "Votes cast while notifications were off, or whose notification was pending when they were turned off.",
+                    error: "The notifications could not be sent again: {{error}}",
                 },
                 reconciliation: {
                     download: "Download reconciliation",

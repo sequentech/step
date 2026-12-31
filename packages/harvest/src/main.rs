@@ -190,6 +190,7 @@ async fn rocket() -> _ {
                 routes::vote_notifications::vote_notification_settings,
                 routes::vote_notifications::save_vote_notification_settings,
                 routes::vote_notifications::vote_notification_status,
+                routes::vote_notifications::resend_vote_notifications,
                 routes::import_certificate_authority::import_certificate_authority,
                 routes::delete_certificate_authority::delete_certificate_authority_route,
                 routes::export_certificate_authority::export_certificate_authority_route,
