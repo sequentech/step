@@ -73,11 +73,11 @@ The views have the same columns and values as the tables that they replace, exce
 ## How the file is written
 
 1. Velvet's `generate_db` pipe writes the results in plain tables, and Windmill adds the documents.
-2. Before the upload, Windmill rewrites the file in the compact layout, in
+2. Before the upload, Windmill rewrites a copy of the file in the compact layout, in
    `packages/windmill/src/services/compact_results.rs`.
-3. It compares every row of the views with the original one. If any is different, or if the step
-   fails, the file keeps the plain tables and Windmill logs
-   `The results database could not be compacted`.
+3. It compares every row of the views with the original one, and then replaces the file with the
+   copy. If any row is different, or if the step fails, the file stays as it was, with the plain
+   tables, and Windmill logs `The results database could not be compacted`.
 
 The file that the results website downloads for the whole election event is made from this one, with
 only the columns that can be public, and it's rewritten in the same way.

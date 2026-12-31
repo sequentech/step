@@ -15,6 +15,7 @@ use rusqlite::{Connection, Transaction};
 use sequent_core::types::results::EXTENDED_METRICS;
 use std::fs;
 use std::path::Path;
+use tempfile::NamedTempFile;
 use tracing::{info, instrument, warn};
 use velvet::pipes::do_tally::ExtendedMetricsContest;
 
@@ -95,7 +96,7 @@ const COMMON_COLUMNS: [(&str, &str); 3] = [
 const TIMESTAMPS: [&str; 2] = ["created_at", "last_updated_at"];
 
 /// Rewrites a results database in the compact layout. Every reader accepts both layouts, so
-/// a failure is only logged, and the database keeps its results as they were.
+/// a failure is only logged, and the database stays as it was.
 #[instrument(skip_all)]
 pub fn compact_results_database(database_path: &Path) {
     match rewrite(database_path) {
@@ -121,10 +122,28 @@ pub fn results_table_names(connection: &Connection) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Returns the size of the database before and after.
+/// Rewrites a copy, and replaces the database with it only when nothing has failed. Returns
+/// the size of the database before and after.
 fn rewrite(database_path: &Path) -> Result<(u64, u64)> {
-    let original_bytes = fs::metadata(database_path)?.len();
-    let mut connection = Connection::open(database_path)?;
+    let folder = database_path
+        .parent()
+        .context("The results database has no folder")?;
+    let copy = NamedTempFile::new_in(folder).context("Failed to create the copy")?;
+    let original_bytes =
+        fs::copy(database_path, copy.path()).context("Failed to copy the results database")?;
+
+    rewrite_copy(copy.path())?;
+
+    let compact_bytes = fs::metadata(copy.path())?.len();
+    copy.persist(database_path)
+        .context("Failed to replace the results database")?;
+    Ok((original_bytes, compact_bytes))
+}
+
+fn rewrite_copy(copy_path: &Path) -> Result<()> {
+    let mut connection = Connection::open(copy_path)?;
+    // If anything fails, the copy is discarded, so it needs no journal and no flushes to the disk.
+    connection.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF")?;
     connection.create_collation("lowercase", |left, right| {
         left.to_lowercase().cmp(&right.to_lowercase())
     })?;
@@ -148,7 +167,7 @@ fn rewrite(database_path: &Path) -> Result<(u64, u64)> {
     connection
         .execute_batch("VACUUM")
         .context("Failed to give back the free space")?;
-    Ok((original_bytes, fs::metadata(database_path)?.len()))
+    Ok(())
 }
 
 /// Writes the stored table and the view of an original table.
@@ -694,7 +713,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_failure_keeps_the_original_tables() -> Result<()> {
+    async fn a_failure_keeps_the_original_file() -> Result<()> {
         for unexpected in [
             "DROP TABLE results_election_area",
             "INSERT INTO results_event (id, tenant_id, election_event_id) VALUES ('0', '1', '2')",
@@ -703,15 +722,20 @@ pub(crate) mod tests {
             ) SELECT 'repeated', tenant_id, election_event_id, election_id, contest_id, area_id,
                 results_event_id FROM results_area_contest LIMIT 1",
             "UPDATE results_area_contest_candidate SET area_id = 'unknown' WHERE cast_votes = 0",
+            // Only the last step fails, because it can't sort by a collation that it doesn't have.
+            "CREATE TABLE other (id TEXT COLLATE unknown PRIMARY KEY);
+            INSERT INTO other VALUES ('1'), ('2')",
         ] {
             let database = tally_database().await?;
-            Connection::open(database.path())?.execute_batch(unexpected)?;
-            let original = rows_by_table(database.path())?;
+            let connection = Connection::open(database.path())?;
+            connection.create_collation("unknown", |left, right| left.cmp(right))?;
+            connection.execute_batch(unexpected)?;
+            drop(connection);
+            let original = fs::read(database.path())?;
 
             compact_results_database(database.path());
 
-            assert!(!is_compact(database.path())?, "{unexpected}");
-            assert_eq!(rows_by_table(database.path())?, original, "{unexpected}");
+            assert!(fs::read(database.path())? == original, "{unexpected}");
         }
         Ok(())
     }
