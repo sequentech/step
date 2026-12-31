@@ -1135,6 +1135,44 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_set_between_renders_changes_only_that_variable() {
+        use super::{CompiledTemplates, TemplateVariables};
+
+        let templates = CompiledTemplates::new(
+            [("copy", "{{title}} {{copy}}{{note}}")],
+            &Map::new(),
+        )
+        .unwrap();
+        let mut variables = Map::new();
+        variables.insert("title".to_string(), json!("Results"));
+        variables.insert("copy".to_string(), json!(1));
+        let mut variables = TemplateVariables::new(variables);
+        let render = |variables: &TemplateVariables| {
+            templates.render_variables("copy", variables).unwrap()
+        };
+
+        assert_eq!(render(&variables), "Results 1");
+        variables.insert("copy", json!(2));
+        variables.insert("note", json!("!"));
+        assert_eq!(render(&variables), "Results 2!");
+        assert_eq!(variables.get("copy"), Some(&json!(2)));
+        assert_eq!(variables.get("title"), Some(&json!("Results")));
+        assert_eq!(variables.get("other"), None);
+    }
+
+    #[test]
+    fn a_template_that_cannot_be_compiled_or_found_is_an_error() {
+        use super::CompiledTemplates;
+
+        assert!(CompiledTemplates::new([("broken", "{{#if}}")], &Map::new())
+            .is_err());
+        let templates =
+            CompiledTemplates::new([("page", "text")], &Map::new()).unwrap();
+        assert_eq!(templates.render("page", &Map::new()).unwrap(), "text");
+        assert!(templates.render("another", &Map::new()).is_err());
+    }
+
+    #[test]
     fn url_encode_keeps_dynamic_data_in_one_query_value() {
         let mut variables = Map::new();
         variables

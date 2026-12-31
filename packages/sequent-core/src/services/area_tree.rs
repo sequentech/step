@@ -527,8 +527,17 @@ mod tests {
                 .collect();
             assert_eq!(path, expected_path);
         }
+        assert!(!index.is_empty());
         assert!(index.subtree("missing").is_none());
         assert!(index.path_to_area("missing").is_none());
+    }
+
+    #[test]
+    fn an_election_without_areas_has_an_empty_index() {
+        let index = AreaTreeIndex::from_areas(vec![]).unwrap();
+        assert!(index.is_empty());
+        assert_eq!(index.len(), 0);
+        assert!(index.subtree("any").is_none());
     }
 
     #[test]

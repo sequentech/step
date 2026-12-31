@@ -8,3 +8,6 @@ pub mod tally;
 
 mod do_tally;
 pub use do_tally::*;
+
+#[cfg(test)]
+mod lookup_tests;

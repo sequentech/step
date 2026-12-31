@@ -1184,8 +1184,7 @@ impl AreaResultsSum {
         }
     }
 
-    /// Aggregating the sum from an empty result gives the sum again (its
-    /// candidates in another order, which is not significant), and then
+    /// Aggregating the sum from an empty result gives the sum again, and then
     /// adding the area that overflowed fails as it did here.
     fn into_tally_results(self) -> Vec<ContestResult> {
         if self.areas == 0 {
@@ -1588,6 +1587,10 @@ impl HasId for Candidate {
 }
 
 #[cfg(test)]
+#[path = "aggregate_tests.rs"]
+mod aggregate_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use sequent_core::{
@@ -1876,14 +1879,8 @@ mod tests {
         ))
     }
 
-    /// The comparable form of a result: its candidates sorted by id, since
-    /// aggregating lists them in hash map order.
-    fn comparable(result: &ContestResult) -> serde_json::Value {
-        let mut result = result.clone();
-        result
-            .candidate_result
-            .sort_by(|left, right| left.candidate.id.cmp(&right.candidate.id));
-        serde_json::to_value(result).unwrap()
+    fn json_of(result: &ContestResult) -> String {
+        serde_json::to_string(result).unwrap()
     }
 
     fn area_result(index: u64, channels: Option<u64>) -> ContestResult {
@@ -1978,12 +1975,9 @@ mod tests {
                 (Ok((expected_counts, expected_sum)), Ok((counts, sum))) => {
                     assert_eq!(counts, expected_counts, "{name}");
                     match (expected_sum, sum) {
-                        (Ok(expected_sum), Ok(sum)) if results.is_empty() => {
-                            assert_eq!(comparable(&sum), comparable(&expected_sum), "{name}")
-                        }
                         (Ok(expected_sum), Ok(sum)) => {
-                            assert_ne!(expected_sum.total_votes, 0, "{name}");
-                            assert_eq!(comparable(&sum), comparable(&expected_sum), "{name}")
+                            assert_eq!(expected_sum.total_votes == 0, results.is_empty(), "{name}");
+                            assert_eq!(json_of(&sum), json_of(&expected_sum), "{name}")
                         }
                         (expected_sum, sum) => {
                             assert_eq!(sum.map(|_| ()), expected_sum.map(|_| ()), "{name}")

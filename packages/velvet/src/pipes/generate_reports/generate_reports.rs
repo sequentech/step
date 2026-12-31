@@ -3123,3 +3123,15 @@ mod registry_covered_area_tests {
         assert_eq!(sum(&ids, &areas_map), 50);
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod synthetic_tally_tests;
+
+#[cfg(test)]
+#[path = "results_reader_tests.rs"]
+mod results_reader_tests;
+
+#[cfg(test)]
+#[path = "memory_tests.rs"]
+mod memory_tests;

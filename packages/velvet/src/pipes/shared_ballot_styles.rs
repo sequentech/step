@@ -658,6 +658,9 @@ mod tests {
         assert_eq!(shared.shared_count(), 7);
         assert_eq!(shared.contest_count(), 6);
         assert_eq!(shared.to_ballot_styles(), styles);
+        for (read, style) in shared.iter().zip(&styles) {
+            assert_eq!(read.area_presentation(), style.area_presentation.as_ref());
+        }
         assert_eq!(
             parse(&serde_json::to_vec(&shared).unwrap()).to_ballot_styles(),
             styles
@@ -769,6 +772,17 @@ mod tests {
         );
     }
 
+    /// A log line names how many parts are kept, never the parts.
+    #[test]
+    fn a_log_line_has_only_counts() {
+        let shared = SharedBallotStyles::from(realistic_ballot_styles(30, 8, 2));
+        assert_eq!(shared.len(), 30);
+        assert_eq!(
+            format!("{shared:?}"),
+            "SharedBallotStyles { styles: 30, shared: 1, contests: 8 }"
+        );
+    }
+
     #[test]
     fn empty_lists_read_and_write() {
         let empty = parse(b"[]");
@@ -791,6 +805,11 @@ mod tests {
         assert!(serde_json::from_value::<SharedBallotStyles>(bad_contest).is_err());
         value["styles"][1]["shared"] = 1.into();
         assert!(serde_json::from_value::<SharedBallotStyles>(value).is_err());
+        let error = serde_json::from_str::<SharedBallotStyles>("\"styles\"").unwrap_err();
+        assert!(
+            error.to_string().contains("a list of ballot styles or"),
+            "{error}"
+        );
     }
 
     /// Every field of a ballot style is either an own field or a shared one,
