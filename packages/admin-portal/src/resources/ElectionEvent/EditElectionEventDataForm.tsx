@@ -160,7 +160,7 @@ import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
 import {ballotBoxSealPolicyLock, ESealPolicyLock} from "@/services/ElectionStatus"
 import {effectiveSealRecordPolicy, isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
-import {policyOptions} from "@/services/policyOptions"
+import {policyOptions, policyOrDefault} from "@/services/policyOptions"
 import {timeZoneContextOf} from "@/components/timezones/useTimeZoneContext"
 import {
     CONFIGURE_RESULTS_WEBSITE_POLICY,
@@ -2332,8 +2332,8 @@ export const EditElectionEventDataForm: React.FC<{
                             emptyText={undefined}
                             validate={required()}
                         />
-                        {/* An event without these keys shows the values the tally uses, and
-                            the save doesn't add them unless one is chosen. */}
+                        {/* The defaults are the values the tally uses for an event without
+                            these keys. */}
                         <SelectInput
                             source={"presentation.tally_pdf_policy"}
                             choices={policyOptions(
@@ -2344,9 +2344,7 @@ export const EditElectionEventDataForm: React.FC<{
                             label={String(
                                 t("electionEventScreen.field.tallyPdfPolicy.policyLabel")
                             )}
-                            format={(value: unknown) =>
-                                value ?? EElectionEventTallyPdfPolicy.ENABLED
-                            }
+                            format={policyOrDefault(EElectionEventTallyPdfPolicy.ENABLED)}
                             emptyText={undefined}
                         />
                         <SelectInput
@@ -2359,9 +2357,7 @@ export const EditElectionEventDataForm: React.FC<{
                             label={String(
                                 t("electionEventScreen.field.tallyReportsPolicy.policyLabel")
                             )}
-                            format={(value: unknown) =>
-                                value ?? EElectionEventTallyReportsPolicy.ALL
-                            }
+                            format={policyOrDefault(EElectionEventTallyReportsPolicy.ALL)}
                             emptyText={undefined}
                         />
                         <SelectInput
