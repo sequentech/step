@@ -5,7 +5,7 @@
 import React, {useEffect, useContext, useMemo, useCallback, useState} from "react"
 import {Outlet, ScrollRestoration, useLocation, useParams} from "react-router-dom"
 import {styled} from "@mui/material/styles"
-import {Footer, Header, PageBanner} from "@sequentech/ui-essentials"
+import {Footer, Header, PageBanner, PresentationStyles} from "@sequentech/ui-essentials"
 import {
     ELanguageDetectionPolicy,
     EVotingPortalCountdownPolicy,
@@ -62,10 +62,6 @@ const StyledApp = styled(Stack)`
     .skip-link:focus {
         top: 0;
     }
-`
-
-const StyledAppWrapper = styled(Stack)<{customCss: string}>`
-    ${({customCss}) => customCss}
 `
 
 const StyledMain = styled(`main`)`
@@ -178,13 +174,13 @@ const App = () => {
     const electionEvent = useAppSelector(selectElectionEventById(eventId))
     const presentation =
         ballotStyle?.ballot_eml.election_event_presentation ?? electionEvent?.presentation
+    const cssScope = useMemo(
+        () => ({baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}),
+        [globalSettings.PUBLIC_BUCKET_URL]
+    )
     const customCss = useMemo(
-        () =>
-            sanitizePresentationCss(presentation?.css ?? "", {
-                baseUrl: document.baseURI,
-                publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL,
-            }),
-        [presentation?.css, globalSettings.PUBLIC_BUCKET_URL]
+        () => sanitizePresentationCss(presentation?.css ?? "", cssScope),
+        [presentation?.css, cssScope]
     )
 
     useElectionClassName()
@@ -301,7 +297,11 @@ const App = () => {
     }, [isAuthenticated, globalSettings.DISABLE_AUTH, navigate, tenantId, setupTenantEvent])
 
     return (
-        <StyledAppWrapper className="voting-portal-wrapper" customCss={customCss}>
+        <PresentationStyles
+            className="voting-portal-wrapper"
+            customCss={customCss}
+            cssScope={cssScope}
+        >
             <StyledApp className="voting-portal app-root">
                 <ScrollRestoration />
                 <nav className="skip-navigation" aria-label={t("a11y.skipToContent")}>
@@ -325,7 +325,7 @@ const App = () => {
                 </ApolloWrapper>
                 <Footer />
             </StyledApp>
-        </StyledAppWrapper>
+        </PresentationStyles>
     )
 }
 

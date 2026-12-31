@@ -28,6 +28,9 @@ jest.mock(
             Footer: () => null,
             Header: () => null,
             NotFoundScreen: () => null,
+            PresentationStyles: jest.requireActual(
+                "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+            ).default,
             PageBanner: ({children}: React.PropsWithChildren) =>
                 createElement("main", null, children),
         }
@@ -80,6 +83,7 @@ const presentation = (css: string) => ({election_event_presentation: {css}})
 const unsafeCss = (source: string) => `
     background-image: url(https://${source}.example/image.png);
     .candidate::after { content: "${source}"; }
+    .header { width: fil "x;background-image:url(https://${source}.example/image.png);y" a-b; }
 `
 
 const renderApp = () =>
@@ -89,12 +93,10 @@ const renderApp = () =>
         </MemoryRouter>
     ).container.firstElementChild as Element
 
-// Emotion adds rules through the CSSOM here, so <style> elements have no text to read.
-const appliedCss = () =>
-    Array.from(document.styleSheets)
-        .flatMap((sheet) => Array.from(sheet.cssRules))
-        .map((rule) => rule.cssText)
-        .join("\n")
+const insertRule = jest.spyOn(CSSStyleSheet.prototype, "insertRule")
+
+// The text that Emotion hands to the browser. jsdom leaves out what it cannot parse.
+const appliedCss = () => insertRule.mock.calls.map(([rule]) => rule).join("\n")
 
 const expectOnlySafeCss = (keptColor: string, source: string) => {
     const applied = appliedCss()
@@ -104,6 +106,7 @@ const expectOnlySafeCss = (keptColor: string, source: string) => {
 }
 
 beforeEach(() => {
+    insertRule.mockClear()
     mockBallotStyle = undefined
     mockImportedBallot = undefined
 })
