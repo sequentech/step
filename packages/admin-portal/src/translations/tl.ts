@@ -3915,6 +3915,11 @@ const tagalogTranslation: TranslationType = {
             ceremonyTitle: "Halalan para sa Pagbibilang",
             initializationTitle: "Halalan para sa Ulat ng Inisyal na Pagsisimula",
             ceremonySubTitle: "Piliin ang halalan para sa pagbibilang",
+            inProgress: {
+                warning:
+                    "May tally session na ginawa noong {{date}} na kasalukuyang isinasagawa pa. Buksan ito bago gumawa ng bago.",
+                open: "Buksan ang tally session",
+            },
             tallyTitle: "Progreso ng Pagbibilang ng Halalan",
             logsTitle: "Mga Logs",
             resultsTitle: "Mga Resulta at Pakikilahok",
