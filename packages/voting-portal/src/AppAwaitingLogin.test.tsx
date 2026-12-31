@@ -26,6 +26,9 @@ jest.mock("@sequentech/ui-core", () => ({
 jest.mock(
     "@sequentech/ui-essentials",
     () => ({
+        PresentationStyles: jest.requireActual(
+            "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+        ).default,
         Footer: () => <footer>Default footer</footer>,
         Header: () => <header>Default header</header>,
         PageBanner: ({children}: React.PropsWithChildren) => <main>{children}</main>,

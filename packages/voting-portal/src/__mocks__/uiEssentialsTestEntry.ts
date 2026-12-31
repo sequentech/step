@@ -7,6 +7,7 @@
 // the slate chooser render are re-exported from their sources instead of the
 // whole barrel. Mapped in jest.config.cjs.
 export {theme} from "../../../ui-essentials/src/services/routerTheme"
+export {default as PresentationStyles} from "../../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
 export {default as Dialog} from "../../../ui-essentials/src/components/Dialog/Dialog"
 export {default as Icon} from "../../../ui-essentials/src/components/Icon/Icon"
 export {default as VisuallyHidden} from "../../../ui-essentials/src/components/VisuallyHidden/VisuallyHidden"

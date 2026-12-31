@@ -34,6 +34,9 @@ jest.mock(
             .default,
         PageLimit: jest.requireActual("../../ui-essentials/src/components/PageLimit/PageLimit")
             .default,
+        PresentationStyles: jest.requireActual(
+            "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+        ).default,
         routerlessTheme: jest.requireActual("../../ui-essentials/src/services/theme").default,
     }),
     {virtual: true}

@@ -4,7 +4,13 @@
 import React, {useContext, useEffect, useMemo, useState} from "react"
 import {Routes, Route, useNavigate, Navigate, useMatch} from "react-router-dom"
 import {styled} from "@mui/material/styles"
-import {Footer, Header, NotFoundScreen, PageBanner} from "@sequentech/ui-essentials"
+import {
+    Footer,
+    Header,
+    NotFoundScreen,
+    PageBanner,
+    PresentationStyles,
+} from "@sequentech/ui-essentials"
 import {
     applyConfigurationLanguagePolicy,
     ETranslationScope,
@@ -32,16 +38,6 @@ import {useAppSelector} from "./store/hooks"
 import {selectBallotStyleByElectionEventId} from "./store/ballotStyles/ballotStylesSlice"
 import SequentLogo from "@sequentech/ui-essentials/public/Sequent_logo.svg"
 import BlankLogoImg from "@sequentech/ui-essentials/public/blank_logo.svg"
-
-const StyledAppWrapper = styled(Stack, {
-    shouldForwardProp: (prop) => prop !== "customCss",
-})<{customCss: string}>`
-    &.${PLATFORM_BRANDING_HIDDEN_CLASS} .app-version {
-        display: none;
-    }
-
-    ${({customCss}) => customCss}
-`
 
 const StyledApp = styled(Stack)`
     min-height: 100vh;
@@ -131,23 +127,28 @@ const App = () => {
     const awaitingEvent = !globalSettings.DISABLE_AUTH && !presentation
     const showFooter = !awaitingEvent && !hidesPlatformBranding(presentation)
 
+    const cssScope = useMemo(
+        () => ({baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}),
+        [globalSettings.PUBLIC_BUCKET_URL]
+    )
     const customCss = useMemo(
         () =>
             sanitizePresentationCss(
                 confirmationBallot?.election_config?.election_event_presentation?.css ??
                     ballotStyle?.ballot_eml?.election_event_presentation?.css ??
                     "",
-                {baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}
+                cssScope
             ),
-        [confirmationBallot, ballotStyle, globalSettings.PUBLIC_BUCKET_URL]
+        [confirmationBallot, ballotStyle, cssScope]
     )
 
     return (
-        <StyledAppWrapper
+        <PresentationStyles
             className={
                 hidesPlatformBranding(presentation) ? PLATFORM_BRANDING_HIDDEN_CLASS : undefined
             }
             customCss={customCss}
+            cssScope={cssScope}
         >
             <StyledApp className="ballot-verifier app-root">
                 {globalSettings.DISABLE_AUTH ? (
@@ -218,7 +219,7 @@ const App = () => {
                 </PageBanner>
                 {showFooter && <Footer />}
             </StyledApp>
-        </StyledAppWrapper>
+        </PresentationStyles>
     )
 }
 
