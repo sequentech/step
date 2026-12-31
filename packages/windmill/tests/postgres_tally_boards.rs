@@ -23,9 +23,13 @@ mod schema;
 #[path = "support/statement_proxy.rs"]
 mod statement_proxy;
 
+use async_trait::async_trait;
 use board_service::BoardService;
+use chrono::Utc;
 use deadpool_postgres::{Pool, Transaction};
 use electoral_log::adapters::ballot_box::{AcceptOutcome, BallotStatus};
+use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::signer::SharedSigner;
 use event_database::{run, EventDatabase, Vote};
 use protocol_board::{
     encode_manager_key, generate_manager, parse_manager_key, BallotCiphertext, BoardManager,
@@ -33,23 +37,28 @@ use protocol_board::{
     TrusteeSecrets,
 };
 use sequent_core::ballot::{
-    BallotBoxSealPolicy, BatchAnonymityPolicy, ContestEncryptionPolicy, DelegatedVotingPolicy,
-    WeightedVotingPolicy,
+    BallotBoxSealPolicy, BallotBoxSealRecordPolicy, BatchAnonymityPolicy, ContestEncryptionPolicy,
+    DelegatedVotingPolicy, ElectionStatus, VotingStatus, VotingStatusChannel, WeightedVotingPolicy,
+    TYPES_VERSION,
 };
 use sequent_core::services::keycloak::get_event_realm;
-use sequent_core::types::hasura::core::{ProtocolBoard, TallySessionContest};
+use sequent_core::types::hasura::core::{ElectionEvent, ProtocolBoard, TallySessionContest};
 use sequent_core::types::keycloak::{
     AREA_ID_ATTR_NAME, AUTHORIZED_ELECTION_IDS_NAME, VOTE_WEIGHT_ATTR_NAME,
 };
 use serde_json::{json, Value};
 use statement_proxy::Statements;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
+use std::time::Duration;
 use tokio::sync::{Mutex, MutexGuard, OnceCell};
 use uuid::Uuid;
 use voting_crypto::ballot::encrypt_payload;
 use voting_crypto::signing::SigningKey;
 use voting_crypto::{Context as _, RistrettoCtx};
+use windmill::postgres::ballot_box_seal::{
+    insert_pending, list_for_elections, BallotBoxSeal, ClosedBy, NewPendingSeal,
+};
 use windmill::postgres::protocol_board::{
     get_dkg_board_by_keys_ceremony, get_other_sessions_with_tally_boards,
     get_tally_boards_by_batches, get_tally_boards_by_session, insert_tally_boards, NewTallyBoard,
@@ -59,12 +68,16 @@ use windmill::postgres::tally_session_contest::{
     get_tally_session_contests, insert_tally_session_contest,
     update_tally_session_contests_annotations,
 };
+use windmill::postgres::trusted_write;
+use windmill::services::ballot_box_seal::publish::{publish_box, PublishOutcome};
+use windmill::services::ballot_box_seal::seal::{computed_ballot_id, seal_box, SealOutcome};
+use windmill::services::ballot_box_seal::{Census, ProductionSealEnvironment, SealEnvironment};
 use windmill::services::celery_app::set_worker_threads;
 use windmill::services::ceremonies::tally_boards::{
     extract_tally_boards, ExtractedContestArea, SignedContestArea, TallyBoardSigner,
 };
 use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
-use windmill::services::electoral_log_board::create_protocol_manager_keys;
+use windmill::services::electoral_log_board::{create_protocol_manager_keys, get_event_store};
 use windmill::services::protocol_board::{
     load_tally_boards, read_and_publish_tally_boards, save_manager_key, RecordedTallyBoard,
 };
@@ -193,6 +206,57 @@ fn growing_areas<const N: usize>(contest: Uuid) -> [AreaBatches; N] {
 /// `N` areas without ballots.
 fn empty_areas<const N: usize>() -> [AreaBatches; N] {
     std::array::from_fn(|_| vec![(0, vec![])])
+}
+
+/// What seals the ballot boxes: the services' own signing key and log, with a
+/// census of the test's own and nowhere to upload the records.
+struct Sealing {
+    /// The eligible voters of each area, by its id.
+    census: HashMap<String, Census>,
+}
+
+#[async_trait]
+impl SealEnvironment for Sealing {
+    async fn event_store(&self, election_event_id: &str) -> anyhow::Result<PostgresStore> {
+        get_event_store(election_event_id).await
+    }
+
+    async fn request_sequencer(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn sequencer_wait(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    async fn signing_key(
+        &self,
+        transaction: &Transaction<'_>,
+        tenant_id: &str,
+        election_event_id: &str,
+        board: &str,
+    ) -> anyhow::Result<SharedSigner> {
+        ProductionSealEnvironment
+            .signing_key(transaction, tenant_id, election_event_id, board)
+            .await
+    }
+
+    async fn census(&self, _: &ElectionEvent, area_id: &str, _: &str) -> anyhow::Result<Census> {
+        Ok(self.census[area_id].clone())
+    }
+
+    async fn upload_record(
+        &self,
+        _: &Transaction<'_>,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &[u8],
+        document_id: Uuid,
+        _: BallotBoxSealRecordPolicy,
+    ) -> anyhow::Result<Uuid> {
+        Ok(document_id)
+    }
 }
 
 /// An election of one contest over some areas, with its voters, its ballot
@@ -439,7 +503,7 @@ impl World {
         status: BallotStatus,
     ) {
         let content = json!({
-            "version": 1,
+            "version": TYPES_VERSION,
             "issue_date": "2026-01-01",
             "contests": [ballot.encode()],
             "config": "style",
@@ -454,7 +518,7 @@ impl World {
                     area: self.areas[area],
                     voter: &self.voter_id(voter),
                     content: &content,
-                    ballot_id: &Uuid::new_v4().to_string(),
+                    ballot_id: &computed_ballot_id(&content, event_database::FORMAT).unwrap(),
                     channel: "ONLINE",
                 },
                 status,
@@ -475,6 +539,84 @@ impl World {
 
     async fn sequence(&self) {
         self.database.sequence(&self.log_key).await;
+    }
+
+    /// Closes the voting, seals the ballot box of every area for its `eligible`
+    /// voters and publishes the seals. Returns the hash of each area's seal.
+    async fn seal(&self, eligible: &[&[&str]]) -> Vec<String> {
+        let mut client = self.fixture.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let mut status = ElectionStatus::default();
+        status.set_status_by_channel(VotingStatusChannel::ONLINE, VotingStatus::CLOSED);
+        trusted_write(&tx).await.unwrap();
+        tx.execute(
+            "UPDATE sequent_backend.election SET status = $1, voting_channels = $2 WHERE id = $3",
+            &[
+                &serde_json::to_value(&status).unwrap(),
+                &json!({"online": true}),
+                &self.election,
+            ],
+        )
+        .await
+        .unwrap();
+        let now = Utc::now();
+        let boxes: Vec<NewPendingSeal> = self
+            .areas
+            .iter()
+            .map(|area| NewPendingSeal {
+                tenant_id: self.tenant,
+                election_event_id: self.event,
+                election_id: self.election,
+                area_id: *area,
+                closed_at: now,
+                grace_deadline: now,
+                close_request_id: None,
+                closed_by: ClosedBy::Scheduled,
+            })
+            .collect();
+        insert_pending(&tx, &boxes).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let environment = Sealing {
+            census: self
+                .areas
+                .iter()
+                .zip(eligible)
+                .map(|(area, voters)| {
+                    let census = voters.iter().map(|voter| (self.voter_id(voter), 1));
+                    (area.to_string(), census.collect())
+                })
+                .collect(),
+        };
+        for seal in self.seals().await {
+            assert_eq!(
+                seal_box(&mut client, &environment, &seal.id).await.unwrap(),
+                SealOutcome::Sealed
+            );
+            assert_eq!(
+                publish_box(&mut client, &environment, &seal.id)
+                    .await
+                    .unwrap(),
+                PublishOutcome::Published
+            );
+        }
+        let seals = self.seals().await;
+        self.areas
+            .iter()
+            .map(|area| {
+                let seal = seals.iter().find(|seal| seal.area_id == *area).unwrap();
+                seal.seal_hash.clone().unwrap()
+            })
+            .collect()
+    }
+
+    /// The seals of the election's ballot boxes.
+    async fn seals(&self) -> Vec<BallotBoxSeal> {
+        let mut client = self.fixture.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        list_for_elections(&tx, &self.tenant, &self.event, &[self.election])
+            .await
+            .unwrap()
     }
 
     /// A tally session of every area of the election, one contest area each,
@@ -886,6 +1028,71 @@ fn an_unresolved_vote_stops_the_extraction() {
                     w.election, w.areas[1]
                 )
             );
+        }
+        w.finish().await;
+    });
+}
+
+/// What an event does with its ballot boxes unless it says otherwise. The seal
+/// says who is eligible: the census of the moment isn't asked.
+#[test]
+fn a_sealed_ballot_box_is_extracted_from_its_seal() {
+    run(async {
+        let w = World::with_seal_policy(3, BallotBoxSealPolicy::SEAL_AT_CLOSE).await;
+        let ballots = ciphertexts(w.contest, 4);
+        w.vote(
+            1,
+            &[
+                ("ada", &ballots[0]),
+                ("ben", &ballots[1]),
+                ("stranger", &ballots[2]),
+            ],
+        )
+        .await;
+        w.vote(2, &[("eva", &ballots[3])]).await;
+        let seals = w
+            .seal(&[&["zoe"], &["ada", "ben", "cai", "dan"], &["eva"]])
+            .await;
+        let session = w.session(1, json!({})).await;
+        let encoded = |ballots: &[BallotCiphertext]| -> BTreeSet<String> {
+            ballots.iter().map(BallotCiphertext::encode).collect()
+        };
+        // For each area, its batch and ballots, and its counts: eligible
+        // voters, ballots cast, and those cast by nobody in the census.
+        let expected = [
+            (1, encoded(&[]), [1, 0, 0]),
+            (21, encoded(&ballots[..2]), [4, 3, 1]),
+            (41, encoded(&ballots[3..]), [1, 1, 0]),
+        ];
+
+        for threads in [1, 3] {
+            set_worker_threads(threads);
+            let areas = w
+                .extract(
+                    &session,
+                    WeightedVotingPolicy::default(),
+                    BatchAnonymityPolicy::WARN,
+                )
+                .await
+                .unwrap();
+            assert_eq!(areas.len(), expected.len());
+            for (area, ((batch, ballots, counts), seal)) in
+                areas.iter().zip(expected.iter().zip(&seals))
+            {
+                let [(extracted_batch, extracted)] = area.batches.as_slice() else {
+                    panic!("one batch per area");
+                };
+                assert_eq!(extracted_batch, batch);
+                assert_eq!(encoded(extracted), *ballots);
+                assert_eq!(extracted.len(), ballots.len());
+                let annotations = area.contest.annotations.as_ref().unwrap();
+                assert_eq!(annotations["ballot_box_seal_hash"], json!(seal));
+                assert_eq!(
+                    ["elegible_voters", "casted_ballots", "ballots_without_voter"]
+                        .map(|count| annotations[count].clone()),
+                    counts.map(|count| json!(count))
+                );
+            }
         }
         w.finish().await;
     });
@@ -1403,7 +1610,7 @@ fn a_board_without_its_message_gets_it() {
         for board in &boards {
             assert_eq!(
                 w.fixture.boards.messages(board.name.as_str()),
-                [board.manager_message.clone()]
+                std::slice::from_ref(&board.manager_message)
             );
         }
 
@@ -1562,7 +1769,7 @@ fn the_tally_records_its_boards_before_it_publishes_them() {
         for row in &rows {
             assert_eq!(
                 w.fixture.boards.messages(&row.name),
-                [row.manager_message.clone()]
+                std::slice::from_ref(&row.manager_message)
             );
         }
 
