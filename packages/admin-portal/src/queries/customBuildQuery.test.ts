@@ -103,3 +103,49 @@ describe("customBuildQuery: latest tally session execution per session", () => {
         expect(ret.variables).not.toHaveProperty("order_by")
     })
 })
+
+describe("customBuildQuery: elections by authorization key", () => {
+    const ELECTIONS = "sequent_backend_election_by_external_id"
+    const ELECTION_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+    const getMany = (ids: unknown[]) =>
+        customBuildQuery({})("GET_MANY", ELECTIONS, {
+            ids,
+            meta: {filter: {election_event_id: "event-1"}},
+        })
+
+    it("looks keys up as external IDs, and the UUID ones as election IDs too", () => {
+        const ret = getMany(["election-a", ELECTION_ID])
+
+        expect(ret.variables).toEqual({
+            external_ids: ["election-a", ELECTION_ID],
+            ids: [ELECTION_ID],
+            election_event_id: "event-1",
+        })
+    })
+
+    it("drops null and empty keys", () => {
+        const ret = getMany([null, "", "election-a"])
+
+        expect(ret.variables.external_ids).toEqual(["election-a"])
+        expect(ret.variables.ids).toEqual([])
+    })
+
+    it("keys each election by its external ID, or by its ID when it has none", () => {
+        const ret = getMany(["election-a", ELECTION_ID])
+
+        const parsed = ret.parseResponse({
+            data: {
+                sequent_backend_election: [
+                    {id: "a-id", external_id: "election-a", presentation: {}},
+                    {id: ELECTION_ID, external_id: null, presentation: {}},
+                ],
+            },
+        })
+
+        expect(parsed.data.map((row: any) => [row.id, row.election_id])).toEqual([
+            ["election-a", "a-id"],
+            [ELECTION_ID, ELECTION_ID],
+        ])
+    })
+})
