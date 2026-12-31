@@ -14,6 +14,10 @@ use crate::pipes::generate_reports::ElectionResults;
 use sequent_core::ballot::ElectionPresentation;
 use sequent_core::types::hasura::core::TallySessionConfiguration;
 use serde_json::json;
+use std::io::Write;
+use std::panic::AssertUnwindSafe;
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// The reports without the chunks: every report of an election read, then
 /// computed and sorted at once.
@@ -504,6 +508,115 @@ fn a_report_that_cannot_be_read_leaves_no_partial_results() {
 
     let database = rusqlite::Connection::open(output.path().join(DATABASE_FILENAME)).unwrap();
     assert_eq!(database_contents(&database), Vec::<String>::new());
+}
+
+/// How long the test below waits for what the pool's threads do.
+const POOL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A file whose contents are held back: a thread that reads it waits for them.
+struct HeldFile {
+    path: PathBuf,
+    contents: Vec<u8>,
+}
+
+impl HeldFile {
+    fn new(path: PathBuf) -> Self {
+        let contents = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let mkfifo = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(mkfifo.unwrap().success());
+        HeldFile { path, contents }
+    }
+
+    /// Waits until a thread reads the file. The contents go to it when the
+    /// returned function is called.
+    fn wait_for_reader(self) -> impl FnOnce() {
+        let (reader, readers) = mpsc::channel();
+        std::thread::spawn(move || {
+            // Opening the pipe waits for its reader.
+            let pipe = fs::OpenOptions::new().write(true).open(&self.path);
+            let _ = reader.send((pipe.unwrap(), self.contents));
+        });
+        let (mut pipe, contents) = readers.recv_timeout(POOL_TIMEOUT).expect("a reader");
+        move || pipe.write_all(&contents).unwrap()
+    }
+}
+
+/// While a tally's thread waits for its reports to be read, the pool gives it
+/// other jobs. One can be the same step of another tally, which starts and
+/// stops a runtime of its own.
+#[test]
+fn a_thread_waiting_for_its_reports_can_write_the_results_of_another_tally() {
+    use crate::pipes::generate_db::{
+        populate_results_tables, PipeConfigGenerateDatabase, DATABASE_FILENAME,
+    };
+
+    // The election has two reports, one for each thread.
+    let new_tally = || {
+        let shape = Shape {
+            contests: 1,
+            areas: 1,
+            areas_per_contest: 1,
+            extras: false,
+        };
+        synthetic_tally(shape, json!({}))
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let start = |tally: SyntheticTally| {
+        let (sender, written) = mpsc::channel();
+        pool.spawn(move || {
+            // The whole of it, with the folder its files are in.
+            let tally = tally;
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let output = tempfile::tempdir().unwrap();
+                let config = PipeConfigGenerateDatabase {
+                    tenant_id: "tenant".to_string(),
+                    election_event_id: "event".to_string(),
+                    database_filename: DATABASE_FILENAME.to_string(),
+                    ..Default::default()
+                };
+                let elections = tally.pipe.election_results().unwrap();
+                populate_results_tables(
+                    &output.path().join("input"),
+                    output.path(),
+                    &elections,
+                    &config,
+                )
+                .unwrap();
+            }));
+            let _ = sender.send(result.is_ok());
+        });
+        written
+    };
+
+    let first = new_tally();
+    let election = &first.pipe.pipe_inputs.election_list[0];
+    let contest = &election.contest_list[0];
+    let result_file = |area: Option<&Uuid>| {
+        let output = &first.pipe.pipe_inputs.cli.output_dir;
+        PipeInputs::build_path(
+            &output.join(PipeNameOutputDir::DoTally.as_ref()),
+            &election.id,
+            Some(&contest.id),
+            area,
+        )
+        .join(OUTPUT_CONTEST_RESULT_FILE)
+    };
+    let contest_result = HeldFile::new(result_file(None));
+    let area_result = HeldFile::new(result_file(Some(&contest.area_list[0].id)));
+
+    let first_written = start(first);
+    let send_contest_result = contest_result.wait_for_reader();
+    let send_area_result = area_result.wait_for_reader();
+    let second_written = start(new_tally());
+    // The first tally's thread now has only the other thread to wait for.
+    send_contest_result();
+    assert_eq!(second_written.recv_timeout(POOL_TIMEOUT), Ok(true));
+    send_area_result();
+    assert_eq!(first_written.recv_timeout(POOL_TIMEOUT), Ok(true));
 }
 
 /// Counts the allocations of the threads that opt in, so that a test can

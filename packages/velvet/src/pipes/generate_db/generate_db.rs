@@ -722,7 +722,8 @@ pub async fn save_results(
 }
 
 /// Writes the rows [`save_results`] writes for the elections' reports, in
-/// the same tables and order, holding one chunk of reports at a time.
+/// the same tables and order, holding one chunk of reports at a time. Needs a
+/// multi-thread runtime.
 #[instrument(skip_all)]
 pub async fn save_results_in_chunks(
     sqlite_transaction: &SqliteTransaction<'_>,
@@ -752,7 +753,11 @@ pub async fn save_results_in_chunks(
 
     for election in elections {
         let election_id = election.election().id.to_string();
-        for chunk in election.chunks() {
+        let mut chunks = election.chunks();
+        // A thread of the pipes' pool that waits for a chunk takes other jobs
+        // of the pool, even another tally's pipe, with a runtime of its own.
+        // That job can't run inside this runtime, so the read steps out of it.
+        while let Some(chunk) = tokio::task::block_in_place(|| chunks.next()) {
             let mut rows = ResultsReportRows::default();
             rows.add_reports(
                 &election_id,
