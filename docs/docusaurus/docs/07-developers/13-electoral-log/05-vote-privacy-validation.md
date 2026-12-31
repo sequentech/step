@@ -82,7 +82,7 @@ This is a local API and storage demonstration. Browser stories separately check 
 
 ## Sign-in capture configuration
 
-The custom Keycloak event listener uses the deployment's internal `HARVEST_DOMAIN` origin (a host and port, or an explicit HTTP/HTTPS origin) and the existing `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_ID` and `KEYCLOAK_CLIENT_SECRET` service-account configuration. Use HTTPS when the deployment network requires transport encryption. Redirects are never followed. The tenant service-account token scopes both requests to the tenant and event.
+The custom Keycloak event listener uses harvest's internal address (`HARVEST_INTERNAL_URL` or `HARVEST_DOMAIN`, see [Harvest endpoint and TLS policy](../06-keycloak/x509_client_cert_architecture.md#harvest-endpoint-and-tls-policy)) and the existing `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_ID` and `KEYCLOAK_CLIENT_SECRET` service-account configuration. Set `HARVEST_TLS_POLICY=REQUIRE_TLS` when the deployment network requires transport encryption. Redirects are never followed. The tenant service-account token scopes both requests to the tenant and event.
 
 Event realm templates and imports remove Keycloak's built-in `jboss-logging` listener, which otherwise writes raw request addresses and event details independently of the event's network policy. Beat schedules the same idempotent reconciliation for existing event realms at startup. The custom signed-log listener remains enabled; unrelated listeners and configured event/admin audit stores retain their settings. Check the reconciliation task completes when upgrading an existing deployment.
 

@@ -11,7 +11,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.core.HttpHeaders;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -20,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,6 +30,7 @@ import org.keycloak.events.EventType;
 import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 class SigninNetworkSenderTest {
   private static final String TENANT = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5";
@@ -81,7 +82,7 @@ class SigninNetworkSenderTest {
     event.setIpAddress("198.51.100.7");
     sender =
         new SigninNetworkSender(
-            URI.create("http://harvest:8000"), tokens, http, Duration.ofSeconds(2));
+            harvest("http://harvest:8000"), tokens, http, Duration.ofSeconds(2));
   }
 
   @Test
@@ -185,22 +186,30 @@ class SigninNetworkSenderTest {
     }
   }
 
+  private static HarvestEndpoint harvest(String url) {
+    return HarvestEndpoint.fromEnvironment(
+            Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, url)::get)
+        .orElseThrow();
+  }
+
   @Test
-  void missingConfigurationDisablesTransportAndUnsafeUrlFormsAreRejected() {
-    assertNull(SigninNetworkSender.harvestUri(null));
-    assertEquals(URI.create("http://harvest:8000"), SigninNetworkSender.harvestUri("harvest:8000"));
+  void missingConfigurationSendsNothing() throws Exception {
+    sender = new SigninNetworkSender(null, tokens, http, Duration.ofSeconds(2));
     assertEquals(
-        URI.create("https://harvest.internal"),
-        SigninNetworkSender.harvestUri("https://harvest.internal"));
-    for (String value :
-        List.of(
-            "file:///tmp/x",
-            "http://user:password@harvest",
-            "http://harvest?token=x",
-            "http://harvest#fragment",
-            "http://harvest/path")) {
-      assertThrows(IllegalArgumentException.class, () -> SigninNetworkSender.harvestUri(value));
-    }
+        SigninNetworkSender.Delivery.COMPLETE,
+        sender.deliver(SigninNetworkSender.snapshot(session, realm, event)));
+    verifyNoInteractions(tokens, http);
+  }
+
+  @Test
+  void usesHarvestsBaseUrlWithItsPathPrefix() throws Exception {
+    sender =
+        new SigninNetworkSender(
+            harvest("https://mesh.internal/harvest/"), tokens, http, Duration.ofSeconds(2));
+    sender.deliver(SigninNetworkSender.snapshot(session, realm, event));
+    assertEquals(2, requests.size());
+    assertEquals(
+        "https://mesh.internal/harvest/privacy/sign-in-network", requests.get(1).uri().toString());
   }
 
   @Test

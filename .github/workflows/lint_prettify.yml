@@ -134,5 +134,5 @@ jobs:
       - name: Run Spotless Check
         working-directory: packages/keycloak-extensions
         run: >-
-          mvn -B -pl aws-ses-email-sender-provider,conditional-authenticators,ivr-config-provider,dummy-email-sender-provider,voter-enrollment,action-token-login-bridge,message-otp-authenticator,scanovate-authenticator
+          mvn -B -pl harvest-endpoint,aws-ses-email-sender-provider,conditional-authenticators,ivr-config-provider,dummy-email-sender-provider,voter-enrollment,action-token-login-bridge,message-otp-authenticator,scanovate-authenticator
           com.diffplug.spotless:spotless-maven-plugin:check
