@@ -29,7 +29,7 @@ export const Tabs: React.FC<{
         label: string
         component: React.FC<any>
         props?: Record<string, any>
-        action?: (index: number) => void
+        action?: (index: number, isActive: boolean) => void
     }[]
 }> = ({elements}) => {
     const baseUrl = new URL(window.location.href)
@@ -64,11 +64,17 @@ export const Tabs: React.FC<{
                     aria-label="disabled tabs example"
                 >
                     {elements.map(
-                        (tab: {label: string; action?: (index: number) => void}, index: number) => (
+                        (
+                            tab: {
+                                label: string
+                                action?: (index: number, isActive: boolean) => void
+                            },
+                            index: number
+                        ) => (
                             <MuiTab
                                 key={tab.label}
                                 label={tab.label}
-                                onClick={() => tab?.action?.(index) ?? null}
+                                onClick={() => tab?.action?.(index, index === selectedTab) ?? null}
                             />
                         )
                     )}
