@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use sequent_core::{
-    ballot::ConsolidatedReportPolicy,
+    ballot::{
+        deserialize_lenient_tally_reports_policy, ConsolidatedReportPolicy, TallyReportsPolicy,
+    },
     types::{
         ceremonies::TallyType,
         date_time::{DateFormat, TimeZone},
@@ -33,6 +35,17 @@ pub struct PipeConfigGenerateReports {
     /// both use the default.
     #[serde(default, deserialize_with = "deserialize_lenient_number_format_policy")]
     pub number_format_policy: Option<NumberFormatPolicy>,
+    /// Which reports to render. Configs written before it existed lack it,
+    /// and configs written by a newer version may name one this version
+    /// doesn't know: both render every report.
+    #[serde(default, deserialize_with = "deserialize_lenient_tally_reports_policy")]
+    pub tally_reports_policy: Option<TallyReportsPolicy>,
+}
+
+impl PipeConfigGenerateReports {
+    pub fn get_tally_reports_policy(&self) -> TallyReportsPolicy {
+        self.tally_reports_policy.clone().unwrap_or_default()
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, EnumString)]
@@ -68,6 +81,45 @@ mod tests {
         .unwrap();
 
         assert_eq!(config.number_format_policy, None);
+        assert_eq!(config.tally_reports_policy, None);
+        assert_eq!(config.get_tally_reports_policy(), TallyReportsPolicy::ALL);
+    }
+
+    #[test]
+    fn a_config_with_a_reports_policy_this_version_does_not_know_renders_every_report() {
+        for policy in [json!("a-newer-policy"), json!(7), Value::Null] {
+            let config: PipeConfigGenerateReports = serde_json::from_value(json!({
+                "enable_pdfs": false,
+                "report_content_template": null,
+                "pdf_options": null,
+                "execution_annotations": {},
+                "system_template": "",
+                "extra_data": {},
+                "tally_type": "ELECTORAL_RESULTS",
+                "tally_session_configuration": null,
+                "tally_reports_policy": policy
+            }))
+            .unwrap();
+
+            assert_eq!(config.get_tally_reports_policy(), TallyReportsPolicy::ALL);
+        }
+    }
+
+    #[test]
+    fn the_tally_reports_policy_is_written_by_its_code() {
+        let config = serde_json::to_value(PipeConfigGenerateReports {
+            tally_reports_policy: Some(TallyReportsPolicy::NO_AREA_REPORTS),
+            ..Default::default()
+        })
+        .unwrap();
+
+        assert_eq!(config["tally_reports_policy"], json!("no-area-reports"));
+        assert_eq!(
+            serde_json::from_value::<PipeConfigGenerateReports>(config)
+                .unwrap()
+                .get_tally_reports_policy(),
+            TallyReportsPolicy::NO_AREA_REPORTS
+        );
     }
 
     #[test]

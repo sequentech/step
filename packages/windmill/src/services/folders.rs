@@ -37,6 +37,27 @@ pub fn copy_to_temp_dir(base_tally_path: &PathBuf) -> Result<TempDir> {
     Ok(temp_dir)
 }
 
+/// Removes a file when dropped, on success and error paths alike. For files
+/// that no `TempPath` owns, such as the encrypted copy written next to a
+/// temporary archive.
+#[derive(Debug)]
+pub struct RemoveFileOnDrop(Option<PathBuf>);
+
+impl RemoveFileOnDrop {
+    /// Owns `path` unless it is `keep`, the file another guard already owns.
+    pub fn unless_same(path: &str, keep: &str) -> Self {
+        RemoveFileOnDrop((path != keep).then(|| PathBuf::from(path)))
+    }
+}
+
+impl Drop for RemoveFileOnDrop {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 #[instrument(skip_all)]
 pub fn list_files(dir: &Path) -> Result<()> {
     for entry in fs::read_dir(dir)? {
@@ -55,6 +76,37 @@ pub fn list_files(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_file_on_drop_removes_the_file_even_on_an_error_path() {
+        let dir = tempdir().unwrap();
+        let original = dir.path().join("tally.tar");
+        let encrypted = dir.path().join("tally.tar.enc");
+        fs::write(&original, b"tar").unwrap();
+        fs::write(&encrypted, b"enc").unwrap();
+
+        let failing_step = || -> Result<()> {
+            let _guard = RemoveFileOnDrop::unless_same(
+                &encrypted.to_string_lossy(),
+                &original.to_string_lossy(),
+            );
+            anyhow::bail!("upload failed")
+        };
+        assert!(failing_step().is_err());
+
+        assert!(!encrypted.exists());
+        assert!(original.exists());
+    }
+
+    #[test]
+    fn remove_file_on_drop_leaves_a_file_another_guard_owns() {
+        let dir = tempdir().unwrap();
+        let original = dir.path().join("tally.tar");
+        fs::write(&original, b"tar").unwrap();
+        let path = original.to_string_lossy().to_string();
+        drop(RemoveFileOnDrop::unless_same(&path, &path));
+        assert!(original.exists());
+    }
     use std::{fs, path::Path};
     use tempfile::tempdir;
 

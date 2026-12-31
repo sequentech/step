@@ -366,6 +366,28 @@ Do not run workers of an earlier version alongside, and do not route the
 `process_electoral_log_events_batch` task to another queue: a worker that runs
 it acknowledges the batch even when writing it fails.
 
+## Memory allocator
+
+On Linux with glibc the worker binary (`main`) uses jemalloc as its global
+allocator, through the default `jemalloc` cargo feature. After a large task (a
+tally, an import), jemalloc gradually returns the freed memory to the operating
+system; with the glibc allocator the worker's resident memory stays at the peak
+of its largest task. How soon it is returned depends on what the worker does
+next, because by default jemalloc only does this while the worker allocates and
+frees memory. At start the worker logs `Memory allocator: jemalloc` (or
+`system`).
+
+- No flag or environment variable is needed: `cargo run`, `cargo build` and the
+  release images use it.
+- macOS, musl and Windows builds keep the system allocator.
+- To build a Linux worker with the system allocator, use
+  `cargo build --no-default-features --features fips_full`.
+- jemalloc runs with its default settings. It reads run-time options from
+  `_RJEM_MALLOC_CONF` (not `MALLOC_CONF`). For example, with
+  `_RJEM_MALLOC_CONF=background_thread:true` jemalloc's own threads return the
+  memory, also while the worker is idle.
+- `beat`, `harvest` and the other binaries keep the system allocator.
+
 ## Tally
 
 ### Discarded/Auditable Ballots

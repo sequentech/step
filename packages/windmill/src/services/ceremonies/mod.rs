@@ -12,6 +12,7 @@ pub mod result_documents;
 pub mod result_readiness;
 pub mod results;
 pub mod serialize_logs;
+pub mod tally_ballot_styles;
 pub mod tally_ceremony;
 pub mod tally_progress;
 pub mod tally_resolution;

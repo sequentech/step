@@ -73,6 +73,31 @@ impl<T: BorshDeserialize> StrandDeserialize for T {
     }
 }
 
+/// Vectors with fewer elements than this are (de)serialized on the calling
+/// thread instead of in parallel.
+///
+/// Handing work to rayon from a thread outside its pool blocks the caller
+/// until a pool thread is free, which can take as long as the longest job
+/// queued there. Below this size the sequential work takes a few
+/// milliseconds at most, so it is not worth that wait. The bytes are the same
+/// either way.
+pub const PARALLEL_SERIALIZATION_THRESHOLD: usize = 1024;
+
+/// Applies `f` to every item, in parallel only when there are at least
+/// [`PARALLEL_SERIALIZATION_THRESHOLD`] items. Results keep the input order.
+fn map_items<'a, T, R, F>(items: &'a [T], f: F) -> std::io::Result<Vec<R>>
+where
+    T: Sync + 'a,
+    R: Send,
+    F: Fn(&'a T) -> std::io::Result<R> + Sync + Send,
+{
+    if items.len() < PARALLEL_SERIALIZATION_THRESHOLD {
+        items.iter().map(f).collect()
+    } else {
+        items.par().map(f).collect()
+    }
+}
+
 #[derive(Clone, Debug)]
 /// Parallel serialization vector
 pub struct StrandVector<T: BorshSerialize + BorshDeserialize>(pub Vec<T>);
@@ -85,11 +110,7 @@ impl<T: BorshSerialize + BorshDeserialize + Send + Sync> BorshSerialize
         &self,
         writer: &mut W,
     ) -> std::io::Result<()> {
-        let vector = &self.0;
-
-        let vecs: Result<Vec<Vec<u8>>, std::io::Error> =
-            vector.par().map(|t| borsh::to_vec(t)).collect();
-        let inside = vecs?;
+        let inside = map_items(self.0.as_slice(), |t| borsh::to_vec(t))?;
 
         inside.serialize(writer)
     }
@@ -112,10 +133,9 @@ impl<T: BorshSerialize + BorshDeserialize + Send + Sync> BorshDeserialize
     ) -> Result<Self, std::io::Error> {
         let vectors = <Vec<Vec<u8>>>::deserialize_reader(reader)?;
 
-        let results: std::io::Result<Vec<T>> =
-            vectors.par().map(|v| T::try_from_slice(&v)).collect();
+        let results = map_items(vectors.as_slice(), |v| T::try_from_slice(v))?;
 
-        Ok(StrandVector(results?))
+        Ok(StrandVector(results))
     }
 }
 
@@ -129,11 +149,7 @@ impl<T: Send + Sync + BorshSerialize> BorshSerialize for StrandRectangle<T> {
         &self,
         writer: &mut W,
     ) -> std::io::Result<()> {
-        let vector = self.rows();
-
-        let vecs: Result<Vec<Vec<u8>>, std::io::Error> =
-            vector.par().map(|t| borsh::to_vec(t)).collect();
-        let inside = vecs?;
+        let inside = map_items(self.rows().as_slice(), |t| borsh::to_vec(t))?;
 
         inside.serialize(writer)
     }
@@ -147,12 +163,10 @@ impl<T: Send + Sync + BorshDeserialize> BorshDeserialize
         reader: &mut R,
     ) -> Result<Self, std::io::Error> {
         let vectors = <Vec<Vec<u8>>>::deserialize_reader(reader)?;
-        let results: std::io::Result<Vec<Vec<T>>> = vectors
-            .par()
-            .map(|v| Vec::<T>::try_from_slice(&v))
-            .collect();
+        let results =
+            map_items(vectors.as_slice(), |v| Vec::<T>::try_from_slice(v))?;
 
-        StrandRectangle::new(results?).map_err(|_| {
+        StrandRectangle::new(results).map_err(|_| {
             Error::new(ErrorKind::Other, "Parsed bytes were not rectangular")
         })
     }
@@ -263,5 +277,185 @@ pub(crate) mod tests {
         let verified =
             zkp.cp_verify(&public1, &public2, None, &g2, &back, &vec![]);
         assert!(verified);
+    }
+
+    /// The sequential and parallel paths write the same format: a borsh
+    /// `Vec<Vec<u8>>` holding each element's borsh bytes.
+    #[cfg(not(feature = "wasm"))]
+    #[test]
+    fn strand_vector_bytes_are_the_same_on_both_sides_of_the_threshold() {
+        use super::{StrandVector, PARALLEL_SERIALIZATION_THRESHOLD};
+        use crate::backend::ristretto::RistrettoCtx;
+        use crate::shuffler_product::StrandRectangle;
+
+        let ctx = RistrettoCtx;
+        let max = PARALLEL_SERIALIZATION_THRESHOLD + 1;
+        let all = util::random_ciphertexts(max, &ctx);
+        for len in [
+            0,
+            1,
+            2,
+            PARALLEL_SERIALIZATION_THRESHOLD - 1,
+            PARALLEL_SERIALIZATION_THRESHOLD,
+            max,
+        ] {
+            let ciphertexts = all[..len].to_vec();
+            let elements: Vec<Vec<u8>> = ciphertexts
+                .iter()
+                .map(|c| c.strand_serialize().unwrap())
+                .collect();
+            let expected = elements.strand_serialize().unwrap();
+
+            let bytes = StrandVector(ciphertexts.clone())
+                .strand_serialize()
+                .unwrap();
+            assert_eq!(bytes, expected, "StrandVector of {len} elements");
+            let back =
+                StrandVector::<Ciphertext<RistrettoCtx>>::strand_deserialize(
+                    &bytes,
+                )
+                .unwrap();
+            assert!(back.0 == ciphertexts, "StrandVector of {len} elements");
+
+            // A rectangle has at least one row.
+            if len == 0 {
+                continue;
+            }
+            let rows: Vec<Vec<Ciphertext<RistrettoCtx>>> =
+                ciphertexts.iter().map(|c| vec![c.clone()]).collect();
+            let row_bytes: Vec<Vec<u8>> = rows
+                .iter()
+                .map(|row| row.strand_serialize().unwrap())
+                .collect();
+            let expected = row_bytes.strand_serialize().unwrap();
+            let bytes = StrandRectangle::new_unchecked(rows.clone())
+                .strand_serialize()
+                .unwrap();
+            assert_eq!(bytes, expected, "StrandRectangle of {len} rows");
+            let back =
+                StrandRectangle::<Ciphertext<RistrettoCtx>>::strand_deserialize(
+                    &bytes,
+                )
+                .unwrap();
+            assert!(*back.rows() == rows, "StrandRectangle of {len} rows");
+        }
+    }
+
+    /// Serialization of strand vectors must not depend on the global rayon
+    /// pool having a free thread. A caller outside rayon (for example a
+    /// tokio blocking thread) that hands a small vector to a busy global pool
+    /// blocks until a pool thread is free, which may be never.
+    #[cfg(feature = "rayon")]
+    mod busy_global_pool {
+        use super::super::{StrandDeserialize, StrandSerialize, StrandVector};
+        use crate::backend::ristretto::RistrettoCtx;
+        use crate::elgamal::Ciphertext;
+        use crate::util;
+        use std::sync::mpsc;
+        use std::sync::{Arc, Barrier, Condvar, Mutex};
+        use std::time::Duration;
+
+        const TIMEOUT: Duration = Duration::from_secs(10);
+
+        /// Each test occupies the whole global pool, so they run one at a time.
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+        /// Keeps every thread of the global rayon pool busy until dropped.
+        struct GlobalPoolBlocker {
+            released: Arc<(Mutex<bool>, Condvar)>,
+        }
+
+        impl GlobalPoolBlocker {
+            fn occupy() -> Self {
+                let threads = rayon::current_num_threads();
+                let started = Arc::new(Barrier::new(threads + 1));
+                let released = Arc::new((Mutex::new(false), Condvar::new()));
+                for _ in 0..threads {
+                    let started = Arc::clone(&started);
+                    let released = Arc::clone(&released);
+                    rayon::spawn(move || {
+                        started.wait();
+                        let (lock, condvar) = &*released;
+                        let mut done = lock.lock().unwrap();
+                        while !*done {
+                            done = condvar.wait(done).unwrap();
+                        }
+                    });
+                }
+                // Returns once every pool thread runs one of the jobs above.
+                started.wait();
+                GlobalPoolBlocker { released }
+            }
+        }
+
+        impl Drop for GlobalPoolBlocker {
+            fn drop(&mut self) {
+                let (lock, condvar) = &*self.released;
+                *lock.lock().unwrap() = true;
+                condvar.notify_all();
+            }
+        }
+
+        /// Runs `f` on a new, non-rayon thread and waits at most `TIMEOUT`.
+        fn run_with_timeout<T: Send + 'static>(
+            f: impl FnOnce() -> T + Send + 'static,
+        ) -> Option<T> {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(f());
+            });
+            receiver.recv_timeout(TIMEOUT).ok()
+        }
+
+        #[test]
+        fn small_vector_serializes_while_global_pool_is_busy() {
+            let ctx = RistrettoCtx;
+            let ciphertexts = util::random_ciphertexts(2, &ctx);
+            let expected: Vec<Vec<u8>> = ciphertexts
+                .iter()
+                .map(|c| c.strand_serialize().unwrap())
+                .collect();
+            let expected = expected.strand_serialize().unwrap();
+
+            let _serial =
+                ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let blocker = GlobalPoolBlocker::occupy();
+            let vector = StrandVector(ciphertexts);
+            let bytes =
+                run_with_timeout(move || vector.strand_serialize().unwrap());
+            drop(blocker);
+
+            let bytes = bytes.expect(
+                "serializing a 2-element StrandVector blocked on the busy \
+                 global rayon pool",
+            );
+            assert_eq!(bytes, expected);
+        }
+
+        #[test]
+        fn small_vector_deserializes_while_global_pool_is_busy() {
+            let ctx = RistrettoCtx;
+            let ciphertexts = util::random_ciphertexts(2, &ctx);
+            let bytes = StrandVector(ciphertexts.clone())
+                .strand_serialize()
+                .unwrap();
+
+            let _serial =
+                ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let blocker = GlobalPoolBlocker::occupy();
+            let back = run_with_timeout(move || {
+                StrandVector::<Ciphertext<RistrettoCtx>>::strand_deserialize(
+                    &bytes,
+                )
+                .unwrap()
+            });
+            drop(blocker);
+
+            let back = back.expect(
+                "deserializing a 2-element StrandVector blocked on the busy \
+                 global rayon pool",
+            );
+            assert!(back.0 == ciphertexts);
+        }
     }
 }

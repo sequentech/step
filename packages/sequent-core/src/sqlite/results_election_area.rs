@@ -9,6 +9,20 @@ use rusqlite::{params, Transaction};
 use serde_json::to_string;
 use tracing::instrument;
 
+/// One results_election_area row to insert.
+pub struct ResultsElectionAreaSqliteRow<'a> {
+    pub tenant_id: &'a str,
+    pub results_event_id: &'a str,
+    pub election_event_id: &'a str,
+    pub election_id: &'a str,
+    pub area_id: &'a str,
+    pub area_name: &'a str,
+    /// None stores SQL NULL: the tally rendered no report for the area.
+    pub documents: Option<&'a ResultDocuments>,
+    pub blank_ballots: Option<i64>,
+    pub blank_ballots_percent: Option<NotNan<f64>>,
+}
+
 #[instrument(err, skip_all)]
 pub async fn create_results_election_area_sqlite(
     sqlite_transaction: &Transaction<'_>,
@@ -21,6 +35,29 @@ pub async fn create_results_election_area_sqlite(
     documents: &ResultDocuments,
     blank_ballots: Option<i64>,
     blank_ballots_percent: Option<NotNan<f64>>,
+) -> Result<()> {
+    create_results_election_areas_sqlite(
+        sqlite_transaction,
+        &[ResultsElectionAreaSqliteRow {
+            tenant_id,
+            results_event_id,
+            election_event_id,
+            election_id,
+            area_id,
+            area_name,
+            documents: Some(documents),
+            blank_ballots,
+            blank_ballots_percent,
+        }],
+    )
+}
+
+/// Inserts results_election_area rows, creating or migrating the table
+/// once for all of them.
+#[instrument(err, skip_all)]
+pub fn create_results_election_areas_sqlite(
+    sqlite_transaction: &Transaction<'_>,
+    rows: &[ResultsElectionAreaSqliteRow<'_>],
 ) -> Result<()> {
     sqlite_transaction.execute_batch(
         "
@@ -66,20 +103,24 @@ pub async fn create_results_election_area_sqlite(
         );",
     )?;
 
-    let docs_json = to_string(documents)
-        .map_err(|e| anyhow!("Failed to serialize documents to JSON: {}", e))?;
+    for row in rows {
+        let docs_json =
+            row.documents.map(to_string).transpose().map_err(|e| {
+                anyhow!("Failed to serialize documents to JSON: {}", e)
+            })?;
 
-    insert.execute(params![
-        tenant_id,
-        election_event_id,
-        election_id,
-        area_id,
-        results_event_id,
-        area_name,
-        docs_json,
-        blank_ballots,
-        opt_f64(&blank_ballots_percent),
-    ])?;
+        insert.execute(params![
+            row.tenant_id,
+            row.election_event_id,
+            row.election_id,
+            row.area_id,
+            row.results_event_id,
+            row.area_name,
+            docs_json,
+            row.blank_ballots,
+            opt_f64(&row.blank_ballots_percent),
+        ])?;
+    }
 
     Ok(())
 }
@@ -143,5 +184,42 @@ mod tests {
             )
             .unwrap();
         assert_eq!(blank_ballots, Some(2));
+    }
+
+    #[test]
+    fn an_area_without_documents_stores_null_and_one_with_documents_json() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        let transaction = connection.transaction().unwrap();
+        let empty = ResultDocuments::default();
+        let row = |area_id, documents| ResultsElectionAreaSqliteRow {
+            tenant_id: "tenant-1",
+            results_event_id: "results-1",
+            election_event_id: "event-1",
+            election_id: "election-1",
+            area_id,
+            area_name: "Area",
+            documents,
+            blank_ballots: None,
+            blank_ballots_percent: None,
+        };
+        create_results_election_areas_sqlite(
+            &transaction,
+            &[row("not-rendered", None), row("rendered", Some(&empty))],
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+
+        let documents = |area_id: &str| -> Option<String> {
+            connection
+                .query_row(
+                    "SELECT documents FROM results_election_area WHERE area_id = ?1",
+                    [area_id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(documents("not-rendered"), None);
+        // The same text as before documents could be absent.
+        assert_eq!(documents("rendered"), Some(to_string(&empty).unwrap()));
     }
 }

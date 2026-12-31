@@ -338,6 +338,24 @@ impl Message {
 
     // FIXME add check for timestamp not older than some threshold
     pub fn verify<C: Ctx>(&self, configuration: &Configuration<C>) -> Result<VerifiedMessage> {
+        let config_hash = strand::hash::hash(&configuration.strand_serialize()?)?;
+        let trustee = self.verify_signer(configuration, &config_hash)?;
+        Ok(VerifiedMessage::new(
+            trustee,
+            self.statement.clone(),
+            self.artifact.clone(),
+        ))
+    }
+
+    /// The checks of `verify`, returning only the signer's position, for a
+    /// caller that has hashed the configuration once (`config_hash` is
+    /// `strand::hash::hash` of its serialization) and does not need a copy of
+    /// the statement and artifact.
+    pub fn verify_signer<C: Ctx>(
+        &self,
+        configuration: &Configuration<C>,
+        config_hash: &[u8],
+    ) -> Result<usize> {
         let (kind, st_cfg_h, _, mix_no, _) = self.statement.get_data();
 
         if mix_no > configuration.trustees.len() {
@@ -367,7 +385,6 @@ impl Message {
         let trustee = index;
 
         // The message must belong to the same context as the configuration
-        let config_hash = strand::hash::hash(&configuration.strand_serialize()?)?;
         if config_hash != st_cfg_h {
             return Err(anyhow!(
                 "Received message with mismatched configuration hash"
@@ -398,11 +415,7 @@ impl Message {
                 return Err(anyhow!("Artifact does not match its signed hash"));
             }
         }
-        Ok(VerifiedMessage::new(
-            trustee,
-            self.statement.clone(),
-            self.artifact.clone(),
-        ))
+        Ok(trustee)
     }
 
     /// Clone this message.

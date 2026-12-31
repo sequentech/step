@@ -5,6 +5,7 @@
 pub mod error;
 pub mod pipe_inputs;
 pub mod pipe_name;
+pub mod shared_ballot_styles;
 
 // Pipes
 pub mod ballot_images;

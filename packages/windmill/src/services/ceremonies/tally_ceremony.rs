@@ -5,9 +5,7 @@ use super::tally_validation::{validate_tally_elections, TallyValidationError};
 use crate::postgres::area::get_event_areas;
 use crate::postgres::area_contest::export_area_contests;
 use crate::postgres::ballot_publication::lock_publication_event;
-use crate::postgres::ballot_style::{
-    get_ballot_styles_by_elections, get_published_ballot_eml_page,
-};
+use crate::postgres::ballot_style::get_published_ballot_eml_page;
 use crate::postgres::contest::export_contests;
 use crate::postgres::election::{export_elections, get_election_by_id};
 use crate::postgres::election_event::get_election_event_by_id;
@@ -51,10 +49,10 @@ use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::ceremonies::*;
 use sequent_core::types::hasura::core::KeysCeremony;
 use sequent_core::types::hasura::core::{AreaContest, TallySessionConfiguration};
-use sequent_core::types::hasura::core::{
-    BallotStyle, Election, TallySession, TallySessionContest, TallySessionExecution,
-};
 use sequent_core::types::hasura::core::{Contest, ElectionEvent};
+use sequent_core::types::hasura::core::{
+    Election, TallySession, TallySessionContest, TallySessionExecution,
+};
 use sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -69,17 +67,17 @@ pub async fn find_last_tally_session_execution_and_all_related_data(
     tenant_id: String,
     election_event_id: String,
     tally_session_id: String,
-    election_ids: Vec<String>,
 ) -> Result<
     Option<(
         TallySessionExecution,
         TallySession,
         Vec<TallySessionContest>,
-        Vec<BallotStyle>,
     )>,
 > {
-    // get all data for the execution: the last tally session execution,
-    // the list of tally_session_contest, and the ballot styles
+    // get all data for the execution: the last tally session execution and
+    // the list of tally_session_contest. The ballot styles are read by the
+    // tally execution, only when it needs them: in a large event they are
+    // gigabytes.
 
     let tally_session_execution = get_last_tally_session_execution(
         hasura_transaction,
@@ -112,20 +110,10 @@ pub async fn find_last_tally_session_execution_and_all_related_data(
     )
     .await?;
 
-    let ballot_style = get_ballot_styles_by_elections(
-        hasura_transaction,
-        &tenant_id,
-        &election_event_id,
-        &election_ids,
-        None,
-    )
-    .await?;
-
     Ok(Some((
         tally_session_execution,
         tally_session,
         tally_session_contest,
-        ballot_style,
     )))
 }
 
@@ -439,6 +427,8 @@ pub async fn create_tally_ceremony(
     let decoded_ballots_inclusion_policy = election_event.get_decoded_ballots_inclusion_policy();
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
+    let tally_pdf_policy = election_event.get_tally_pdf_policy();
+    let tally_reports_policy = election_event.get_tally_reports_policy();
     let published_ballot_styles =
         get_published_style_summaries(transaction, &tenant_id, &election_event_id, &election_ids)
             .await?;
@@ -564,6 +554,10 @@ pub async fn create_tally_ceremony(
         == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING)
         .then_some(VOTE_WEIGHT_BATCHES);
     final_configuration.weighted_voting_policy = Some(weighted_voting_policy);
+    final_configuration.tally_partial_results_policy =
+        Some(election_event.get_tally_partial_results_policy());
+    final_configuration.tally_pdf_policy = Some(tally_pdf_policy);
+    final_configuration.tally_reports_policy = Some(tally_reports_policy);
     let contests: Vec<Contest> = all_contests
         .into_iter()
         .filter(|contest| election_ids.contains(&contest.election_id))
@@ -831,13 +825,12 @@ pub async fn update_tally_ceremony(
         )?;
     }
 
-    let Some((tally_session_execution, _, _, _)) =
+    let Some((tally_session_execution, _, _)) =
         find_last_tally_session_execution_and_all_related_data(
             hasura_transaction,
             tenant_id.clone(),
             election_event_id.clone(),
             tally_session.id.clone(),
-            tally_session.election_ids.clone().unwrap_or_default(),
         )
         .await?
     else {
@@ -939,13 +932,12 @@ pub async fn set_private_key(
         .clone()
         .ok_or(anyhow!("trustee name not found"))?;
 
-    let Some((tally_session_execution, tally_session, _, _)) =
+    let Some((tally_session_execution, tally_session, _)) =
         find_last_tally_session_execution_and_all_related_data(
             transaction,
             tenant_id.to_string(),
             election_event_id.to_string(),
             tally_session_id.to_string(),
-            tally_session.election_ids.clone().unwrap_or_default(),
         )
         .await?
     else {

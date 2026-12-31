@@ -344,6 +344,82 @@ impl<T> TreeNode<T> {
     }
 }
 
+/// A read-only, flat index of an area tree for repeated lookups.
+///
+/// Areas are kept in the depth-first pre-order that
+/// [`TreeNode::get_all_children`] lists them in, so the subtree of an area is
+/// a contiguous slice and a lookup is one hash map access instead of a walk
+/// over (and a clone of) the tree. When an area id appears more than once,
+/// lookups find its first occurrence in that order, as
+/// [`TreeNode::find_area`] does.
+#[derive(Debug, Clone, Default)]
+pub struct AreaTreeIndex {
+    areas: Vec<TreeNodeArea>,
+    parents: Vec<Option<usize>>,
+    subtree_ends: Vec<usize>,
+    positions: HashMap<String, usize>,
+}
+
+impl AreaTreeIndex {
+    /// Builds the tree with [`TreeNode::from_areas`], so the same areas are
+    /// accepted or rejected, and indexes it.
+    pub fn from_areas(areas: Vec<TreeNodeArea>) -> Result<AreaTreeIndex> {
+        let tree = TreeNode::<()>::from_areas(areas)?;
+        Ok(AreaTreeIndex::from_tree(&tree))
+    }
+
+    pub fn from_tree<T>(tree: &TreeNode<T>) -> AreaTreeIndex {
+        let mut index = AreaTreeIndex::default();
+        index.add_subtree(tree, None);
+        index
+    }
+
+    fn add_subtree<T>(&mut self, node: &TreeNode<T>, parent: Option<usize>) {
+        let position = node.area.as_ref().map(|area| {
+            let position = self.areas.len();
+            self.areas.push(area.clone());
+            self.parents.push(parent);
+            self.subtree_ends.push(position + 1);
+            self.positions.entry(area.id.clone()).or_insert(position);
+            position
+        });
+        for child in &node.children {
+            self.add_subtree(child, position.or(parent));
+        }
+        if let Some(position) = position {
+            self.subtree_ends[position] = self.areas.len();
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.areas.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.areas.is_empty()
+    }
+
+    /// The area and all its descendants, in the order
+    /// `find_area(area_id)?.get_all_children()` returns them.
+    pub fn subtree(&self, area_id: &str) -> Option<&[TreeNodeArea]> {
+        let position = *self.positions.get(area_id)?;
+        Some(&self.areas[position..self.subtree_ends[position]])
+    }
+
+    /// The areas from a root down to the area, both included, as
+    /// [`TreeNode::find_path_to_area`] returns them.
+    pub fn path_to_area(&self, area_id: &str) -> Option<Vec<&TreeNodeArea>> {
+        let mut path = vec![];
+        let mut current = Some(*self.positions.get(area_id)?);
+        while let Some(position) = current {
+            path.push(&self.areas[position]);
+            current = self.parents[position];
+        }
+        path.reverse();
+        Some(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::services::area_tree::*;
@@ -439,5 +515,68 @@ mod tests {
         node_areas.push(area("cycle_b", Some("cycle_a")));
         node_areas.push(area("cycle_child", Some("cycle_a")));
         assert!(TreeNode::<()>::from_areas(node_areas).is_err());
+    }
+
+    /// Every lookup of the index equals the tree walk it replaces.
+    fn assert_index_matches_tree(node_areas: Vec<TreeNodeArea>) {
+        let tree = TreeNode::<()>::from_areas(node_areas.clone()).unwrap();
+        let index = AreaTreeIndex::from_areas(node_areas.clone()).unwrap();
+        assert_eq!(index.len(), tree.get_all_children().len());
+        for area in &node_areas {
+            let expected = tree.find_area(&area.id).unwrap().get_all_children();
+            assert_eq!(index.subtree(&area.id).unwrap(), expected.as_slice());
+
+            let expected_path = tree.find_path_to_area(&area.id).unwrap();
+            let path: Vec<TreeNodeArea> = index
+                .path_to_area(&area.id)
+                .unwrap()
+                .into_iter()
+                .cloned()
+                .collect();
+            assert_eq!(path, expected_path);
+        }
+        assert!(index.subtree("missing").is_none());
+        assert!(index.path_to_area("missing").is_none());
+    }
+
+    #[test]
+    fn area_tree_index_matches_the_tree_walks() {
+        assert_index_matches_tree(get_fixture1());
+
+        // four levels, listed out of order so that the order of children
+        // comes from the list, not from the ids
+        let mut node_areas = vec![];
+        for root in 0..3 {
+            node_areas.push(area(&format!("r{root}"), None));
+            for district in 0..3 {
+                let district_id = format!("r{root}d{district}");
+                node_areas.push(area(&district_id, Some(&format!("r{root}"))));
+                for section in 0..2 {
+                    let section_id = format!("{district_id}s{section}");
+                    node_areas.push(area(&section_id, Some(&district_id)));
+                    for leaf in 0..4 {
+                        node_areas.push(area(
+                            &format!("{section_id}l{leaf}"),
+                            Some(&section_id),
+                        ));
+                    }
+                }
+            }
+        }
+        node_areas.reverse();
+        node_areas.rotate_left(17);
+        assert_index_matches_tree(node_areas);
+    }
+
+    #[test]
+    fn area_tree_index_rejects_what_the_tree_rejects() {
+        let mut node_areas = get_fixture1();
+        node_areas.push(area("cycle_a", Some("cycle_b")));
+        node_areas.push(area("cycle_b", Some("cycle_a")));
+        assert!(AreaTreeIndex::from_areas(node_areas).is_err());
+
+        let mut node_areas = get_fixture1();
+        node_areas.push(area("orphan", Some("missing")));
+        assert!(AreaTreeIndex::from_areas(node_areas).is_err());
     }
 }

@@ -139,7 +139,7 @@ pub async fn set_public_key_impl(
 
     let messages =
         protocol_manager::get_board_public_key_messages(&board_name, &manager_pk).await?;
-    let mut new_logs = generate_logs(&messages, next_timestamp, &vec![0])?;
+    let mut new_logs = generate_logs(&messages, next_timestamp, &[0].into())?;
     let mut logs = current_status.logs.clone();
     logs.append(&mut new_logs);
 

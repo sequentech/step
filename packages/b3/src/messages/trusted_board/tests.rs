@@ -260,3 +260,138 @@ fn results_artifact_must_be_posted_by_the_first_selected_trustee() {
     verify_board::<RistrettoCtx>(&messages, &cfg.protocol_manager).unwrap();
     assert!(!is_agreed(&result, &messages, &cfg));
 }
+
+/// A board with enough signed rows that a parallel check really splits the
+/// work, and the manager that configured it.
+fn large_board(rows: usize) -> (Configuration<RistrettoCtx>, Manager, Vec<Message>) {
+    let (manager, trustees, cfg, mut messages) = fixture();
+    let mut selected = [NULL_TRUSTEE; MAX_TRUSTEES];
+    selected[0] = 1;
+    selected[1] = 2;
+    for batch in 0..rows {
+        messages.push(
+            Message::ballots_msg(
+                &cfg,
+                batch,
+                &Ballots::new(vec![]),
+                selected,
+                PublicKeyHash([4; 64]),
+                &manager,
+            )
+            .unwrap(),
+        );
+        messages.push(
+            Message::plaintexts_signed_msg(
+                &cfg,
+                batch,
+                PlaintextsHash([1; 64]),
+                DecryptionFactorsHashes([[5; 64]; MAX_TRUSTEES]),
+                CiphertextsHash([6; 64]),
+                PublicKeyHash([4; 64]),
+                &trustees[batch % trustees.len()],
+            )
+            .unwrap(),
+        );
+    }
+    (cfg, manager, messages)
+}
+
+fn pool(threads: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn parallel_verification_accepts_what_sequential_verification_accepts() {
+    let (cfg, _, messages) = large_board(64);
+    let sequential = verify_board::<RistrettoCtx>(&messages, &cfg.protocol_manager).unwrap();
+    let parallel =
+        verify_board_in_pool::<RistrettoCtx>(&messages, &cfg.protocol_manager, &pool(4)).unwrap();
+    assert_eq!(
+        sequential.strand_serialize().unwrap(),
+        parallel.strand_serialize().unwrap()
+    );
+}
+
+#[test]
+fn parallel_verification_rejects_a_single_altered_row() {
+    let (cfg, _, mut messages) = large_board(64);
+    // A row altered after it was signed, as a row changed in the database
+    // after an earlier run checked it would be.
+    let altered = messages.len() / 2;
+    messages[altered].artifact = Some(vec![1]);
+    assert!(verify_board::<RistrettoCtx>(&messages, &cfg.protocol_manager).is_err());
+    assert!(
+        verify_board_in_pool::<RistrettoCtx>(&messages, &cfg.protocol_manager, &pool(4)).is_err()
+    );
+}
+
+#[test]
+fn parallel_verification_rejects_foreign_and_manager_signed_trustee_statements() {
+    let (cfg, manager, messages) = large_board(64);
+    let outsider = Manager::new(StrandSignatureSk::gen().unwrap());
+    let statement = |signer: &Manager| {
+        Message::plaintexts_signed_msg(
+            &cfg,
+            0,
+            PlaintextsHash([1; 64]),
+            DecryptionFactorsHashes([[5; 64]; MAX_TRUSTEES]),
+            CiphertextsHash([6; 64]),
+            PublicKeyHash([4; 64]),
+            signer,
+        )
+        .unwrap()
+    };
+    // A trustee statement from a key outside the configuration, and one
+    // carrying a valid signature by the manager, which may not make it.
+    for signer in [&outsider, &manager] {
+        let mut board: Vec<Message> = messages.iter().map(|m| m.try_clone().unwrap()).collect();
+        board.insert(board.len() / 2, statement(signer));
+        assert!(verify_board::<RistrettoCtx>(&board, &cfg.protocol_manager).is_err());
+        assert!(
+            verify_board_in_pool::<RistrettoCtx>(&board, &cfg.protocol_manager, &pool(4)).is_err()
+        );
+    }
+}
+
+#[test]
+fn parallel_verification_reports_the_first_invalid_row() {
+    let (cfg, _, mut messages) = large_board(64);
+    // Two different faults: the error must always be the earlier row's, as
+    // the sequential check reports it, whichever thread finds a fault first.
+    let first = 7;
+    let second = messages.len() - 3;
+    messages[first].artifact = Some(vec![1]);
+    messages[second].sender.pk = cfg.protocol_manager.clone();
+    let expected = verify_board::<RistrettoCtx>(&messages, &cfg.protocol_manager)
+        .err()
+        .unwrap()
+        .to_string();
+    for _ in 0..20 {
+        let error =
+            verify_board_in_pool::<RistrettoCtx>(&messages, &cfg.protocol_manager, &pool(8))
+                .err()
+                .unwrap()
+                .to_string();
+        assert_eq!(error, expected);
+    }
+}
+
+#[test]
+fn parallel_verification_checks_the_configuration_first() {
+    let (cfg, _, messages) = large_board(4);
+    let foreign = StrandSignaturePk::from_sk(&StrandSignatureSk::gen().unwrap()).unwrap();
+    let error = verify_board_in_pool::<RistrettoCtx>(&messages, &foreign, &pool(2))
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.to_string(),
+        "Board configuration does not match the trusted manager"
+    );
+    assert!(matches!(
+        verify_board_in_pool::<RistrettoCtx>(&[], &cfg.protocol_manager, &pool(2)),
+        Err(error) if error.to_string() == "Board configuration is missing"
+    ));
+}

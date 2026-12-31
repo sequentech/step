@@ -237,7 +237,7 @@ mod tests {
         // Call the function under test.
         save_results(
             &tx,
-            mock_results,
+            &mock_results,
             tenant_id,
             election_event_id,
             &results_event_id,

@@ -11,18 +11,21 @@ use crate::services::celery_app::get_worker_threads;
 use crate::services::ceremonies::auditable_ballots::{
     remove_auditable_upload, save_auditable_ballots, write_ballot,
 };
+use crate::services::cpu_bound::spawn_cpu_bound;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
 use crate::services::election::get_election_event_elections;
 use crate::services::join::merge_join_csv;
 use crate::services::join::MultiplicitySource;
 use crate::services::protocol_manager::*;
 use crate::services::public_keys::deserialize_public_key;
+use crate::services::reusable_clients::ReusableClients;
 use crate::services::users::{
     list_keycloak_enabled_users_by_area_id_and_authorized_elections, VoterMultiplicityColumn,
 };
 use crate::services::weight_batches::{reconcile_batch, weight_batch_offsets, BatchReconciliation};
 use anyhow::{anyhow, Context, Result};
-use b3::messages::artifact::Ballots;
+use b3::client::pgsql::PgsqlB3Client;
+use b3::messages::artifact::{Ballots, Configuration};
 use b3::messages::message::Message;
 use b3::messages::newtypes::BatchNumber;
 use b3::messages::newtypes::TrusteeSet;
@@ -35,6 +38,7 @@ use base64::{
 use chrono::{DateTime, Utc};
 use csv::WriterBuilder;
 use deadpool_postgres::Transaction;
+use futures::StreamExt;
 use sequent_core::ballot::{
     ContestEncryptionPolicy, DelegatedVotingPolicy, ElectionPresentation, HashableBallot,
     WeightedVotingPolicy,
@@ -48,8 +52,9 @@ use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::{TallySessionContest, TallySessionContestAnnotations};
 use sequent_core::types::keycloak::MIN_WEIGHT_BATCH_ANONYMITY;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use strand::backend::ristretto::RistrettoCtx;
 use strand::elgamal::Ciphertext;
 use strand::serialization::StrandDeserialize;
@@ -70,6 +75,8 @@ pub async fn insert_ballots_messages(
     election_event_id: &str,
     board_name: &str,
     trustee_names: Vec<String>,
+    board_messages: Arc<Vec<Message>>,
+    configuration: &Configuration<RistrettoCtx>,
     tally_session_contests: Vec<TallySessionContest>,
     contest_encryption_policy: ContestEncryptionPolicy,
     delegated_voting_policy: DelegatedVotingPolicy,
@@ -120,12 +127,24 @@ pub async fn insert_ballots_messages(
         )
         .await?,
     );
-    let mut board_client = get_b3_pgsql_client().await?;
-    let board_messages =
-        Arc::new(get_board_messages::<RistrettoCtx>(board_name, &mut board_client).await?);
-    let manager_pk = strand::signature::StrandSignaturePk::from_sk(&protocol_manager.signing_key)?;
-    let configuration = get_configuration(&board_messages, &manager_pk)?;
-    let public_key_hash = get_public_key_hash::<RistrettoCtx>(&board_messages, &configuration)?;
+    // The board as the caller read and verified it in this same run, under the
+    // tally lock: only this dump posts Ballots messages, so no batch can have
+    // appeared since. Reading and verifying it again here took as long as the
+    // first time, minutes on a large board.
+    let configuration = configuration.clone();
+    let (public_key_hash, posted_ballots) = {
+        let board_messages = Arc::clone(&board_messages);
+        let configuration = configuration.clone();
+        spawn_cpu_bound(move || -> Result<_> {
+            let public_key_hash =
+                get_public_key_hash::<RistrettoCtx>(&board_messages, &configuration)?;
+            Ok((public_key_hash, posted_ballots_by_batch(&board_messages)))
+        })
+        .await??
+    };
+    let posted_ballots_batches: Arc<HashSet<BatchNumber>> =
+        Arc::new(posted_ballots.keys().copied().collect());
+    let posted_ballots = Arc::new(posted_ballots);
     let selected_trustees: TrusteeSet =
         generate_trustee_set(&configuration, deserialized_trustee_pks.clone());
 
@@ -136,14 +155,16 @@ pub async fn insert_ballots_messages(
             .filter_map(|election| election.external_id.map(|x| (election.id.clone(), x)))
             .collect();
 
-    // Collect all futures for parallel execution
-    let mut tally_session_contests_updated = Vec::with_capacity(tally_session_contests.len());
+    // Board connections shared by the contest areas, at most one per area in
+    // flight, instead of a new connection per area.
+    let board_clients: Arc<ReusableClients<PgsqlB3Client>> = Arc::new(ReusableClients::default());
 
-    for tally_session_contest_batch in tally_session_contests.chunks(get_worker_threads()) {
-        let mut tasks = Vec::with_capacity(get_worker_threads());
-        let tally_session_contest_batch = tally_session_contest_batch.to_vec();
-
-        for tally_session_contest in tally_session_contest_batch {
+    // Up to get_worker_threads() contest areas run at once, as before, but
+    // the next one starts as soon as one finishes rather than once the whole
+    // group has finished. Results keep the order of `tally_session_contests`.
+    let tasks = tally_session_contests
+        .into_iter()
+        .map(|tally_session_contest| {
             // Clone necessary variables for each task. Arc::clone increments the ref count.
             let tenant_id_clone = tenant_id.to_string();
             let election_event_id_clone = election_event_id.to_string();
@@ -156,6 +177,9 @@ pub async fn insert_ballots_messages(
             let contest_encryption_policy_clone = contest_encryption_policy.clone();
             let realm_clone = realm.clone();
             let board_messages_clone = Arc::clone(&board_messages); // board_messages also needs to be cloned if it's not Sync + Send
+            let posted_ballots_clone = Arc::clone(&posted_ballots);
+            let posted_ballots_batches_clone = Arc::clone(&posted_ballots_batches);
+            let board_clients_clone = Arc::clone(&board_clients);
             let multiplicity_column = if delegated_voting_policy == DelegatedVotingPolicy::ENABLED {
                 VoterMultiplicityColumn::DelegateCount
             } else if is_voter_weighted {
@@ -164,7 +188,7 @@ pub async fn insert_ballots_messages(
                 VoterMultiplicityColumn::None
             };
 
-            let task = tokio::task::spawn_blocking(move || {
+            tokio::task::spawn_blocking(move || {
                 tokio::runtime::Handle::current().block_on(async move {
                     event!(
                 Level::INFO,
@@ -325,15 +349,8 @@ pub async fn insert_ballots_messages(
                     // created now.
                     let base_batch = tally_session_contest.session_id as BatchNumber;
                     let scanned_offsets = if is_voter_weighted { weight_batches } else { 1 };
-                    let posted_mask: u64 = (0..scanned_offsets)
-                        .filter(|bit| {
-                            let batch = base_batch + *bit as BatchNumber;
-                            board_messages_clone.iter().any(|message| {
-                                message.statement.get_batch_number() == batch
-                                    && StatementType::Ballots == message.statement.get_kind()
-                            })
-                        })
-                        .fold(0u64, |acc, bit| acc | (1u64 << bit));
+                    let posted_mask: u64 =
+                        posted_batches_mask(&posted_ballots_clone, base_batch, scanned_offsets);
 
                     // Which of this area's batches will exist. A weight sets
                     // the bits of the batches its voter's ciphertext goes into,
@@ -449,13 +466,9 @@ pub async fn insert_ballots_messages(
                             if posted_mask & (1u64 << bit) == 0 {
                                 continue;
                             }
-                            let posted = board_messages_clone
-                                .iter()
-                                .find(|message| {
-                                    message.statement.get_batch_number()
-                                        == base_batch + bit as BatchNumber
-                                        && StatementType::Ballots == message.statement.get_kind()
-                                })
+                            let posted = posted_ballots_clone
+                                .get(&(base_batch + bit as BatchNumber))
+                                .map(|index| &board_messages_clone[*index])
                                 .and_then(|message| message.artifact.clone())
                                 .and_then(|artifact| {
                                     Ballots::<RistrettoCtx>::strand_deserialize(&artifact).ok()
@@ -503,7 +516,7 @@ pub async fn insert_ballots_messages(
                             );
                         }
 
-                        let mut board = get_b3_pgsql_client().await?;
+                        let mut board = board_clients_clone.take(get_b3_pgsql_client).await?;
                         for (bit, ciphertexts) in batches.into_iter().enumerate() {
                             // Post exactly the batches the mask names, so the
                             // tally waits for exactly what was posted. Every
@@ -558,7 +571,7 @@ pub async fn insert_ballots_messages(
                                 &protocol_manager_arc_clone, // Use the Arc clone here
                                 &mut board,
                                 &board_name_clone,
-                                &board_messages_clone, // Use the cloned board_messages
+                                &posted_ballots_batches_clone,
                                 &configuration_clone,
                                 public_key_hash_clone.clone(),
                                 selected_trustees_clone.clone(),
@@ -567,6 +580,7 @@ pub async fn insert_ballots_messages(
                             )
                             .await?;
                         }
+                        board_clients_clone.give_back(board);
                     }
 
                     // Finish validation and board posting before uploading the
@@ -627,20 +641,75 @@ pub async fn insert_ballots_messages(
                     }
                     Ok(updated_tally_session_contest)
                 })
-            });
-            tasks.push(task);
+            })
+        });
+
+    run_in_order_bounded(tasks, get_worker_threads()).await
+}
+
+/// Awaits the spawned `tasks`, at most `limit` at once, starting the next as
+/// soon as any of them finishes, whatever its position. Returns their results
+/// in the order of `tasks`. After an error no more tasks are started, the ones
+/// running are awaited, and the first error in the order of `tasks` is
+/// returned. A task is only started (spawned) when the iterator yields it.
+pub async fn run_in_order_bounded<T, I>(tasks: I, limit: usize) -> Result<Vec<T>>
+where
+    I: IntoIterator<Item = JoinHandle<Result<T>>>,
+{
+    let mut tasks = tasks.into_iter().enumerate();
+    let failed = AtomicBool::new(false);
+    // `take_while` would take, and so start, one more task before it stops.
+    let until_failure = std::iter::from_fn(|| {
+        if failed.load(Ordering::Relaxed) {
+            return None;
         }
-        // Await all tasks and collect results
-        let mut tally_session_contest_to_add: Vec<TallySessionContest> =
-            futures::future::try_join_all(tasks)
-                .await?
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?;
+        tasks.next()
+    });
+    let mut results: Vec<(usize, Result<T>)> = futures::stream::iter(until_failure)
+        .map(|(index, task)| async move {
+            let result = task
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result);
+            (index, result)
+        })
+        .buffer_unordered(limit.max(1))
+        .inspect(|(_, result)| {
+            if result.is_err() {
+                failed.store(true, Ordering::Relaxed);
+            }
+        })
+        .collect()
+        .await;
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
 
-        tally_session_contests_updated.append(&mut tally_session_contest_to_add);
+/// The position on the board of the first Ballots message of each batch, so
+/// that each contest area finds its posted batches without scanning the whole
+/// board: there is a contest area per area, and messages several times that.
+pub fn posted_ballots_by_batch(board_messages: &[Message]) -> HashMap<BatchNumber, usize> {
+    let mut posted: HashMap<BatchNumber, usize> = HashMap::new();
+    for (index, message) in board_messages.iter().enumerate() {
+        if StatementType::Ballots == message.statement.get_kind() {
+            posted
+                .entry(message.statement.get_batch_number())
+                .or_insert(index);
+        }
     }
+    posted
+}
 
-    Ok(tally_session_contests_updated)
+/// Which of a contest area's batches, the `scanned_offsets` starting at
+/// `base_batch`, already have a Ballots message, as a bitmask over the offset.
+pub fn posted_batches_mask(
+    posted_ballots: &HashMap<BatchNumber, usize>,
+    base_batch: BatchNumber,
+    scanned_offsets: u32,
+) -> u64 {
+    (0..scanned_offsets)
+        .filter(|bit| posted_ballots.contains_key(&(base_batch + *bit as BatchNumber)))
+        .fold(0u64, |acc, bit| acc | (1u64 << bit))
 }
 
 #[instrument(skip_all, err)]
@@ -678,4 +747,220 @@ pub async fn get_elections_end_dates(
         .collect::<Result<HashMap<_, _>>>()
         .map_err(|err| anyhow!("Error parsing election dates {:?}", err))?;
     Ok(elections_dates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::weight_batches::test_messages::board_message;
+
+    mod bounded {
+        use super::super::run_in_order_bounded;
+        use anyhow::anyhow;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::time::Instant;
+
+        struct Run {
+            result: anyhow::Result<Vec<usize>>,
+            elapsed: Duration,
+            started: usize,
+            most_running: usize,
+            still_running: usize,
+        }
+
+        /// Runs one task per entry of `millis`, each taking that long. The
+        /// tasks in `failing` then return an error. The tests pause the
+        /// clock, so the order in which tasks finish is always the same.
+        async fn run(millis: &[u64], limit: usize, failing: &[usize]) -> Run {
+            let started = AtomicUsize::new(0);
+            let running = Arc::new(AtomicUsize::new(0));
+            let most_running = Arc::new(AtomicUsize::new(0));
+            let tasks = millis.iter().enumerate().map(|(index, millis)| {
+                started.fetch_add(1, Ordering::SeqCst);
+                let duration = Duration::from_millis(*millis);
+                let fails = failing.contains(&index);
+                let (running, most_running) = (running.clone(), most_running.clone());
+                tokio::spawn(async move {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most_running.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(duration).await;
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    if fails {
+                        return Err(anyhow!("task {index} failed"));
+                    }
+                    Ok(index)
+                })
+            });
+            let clock = Instant::now();
+            let result = run_in_order_bounded(tasks, limit).await;
+            Run {
+                result,
+                elapsed: clock.elapsed(),
+                started: started.load(Ordering::SeqCst),
+                most_running: most_running.load(Ordering::SeqCst),
+                still_running: running.load(Ordering::SeqCst),
+            }
+        }
+
+        fn uneven_millis(count: u64) -> Vec<u64> {
+            (0..count).map(|index| 1 + (count - index) % 4).collect()
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn results_keep_the_input_order() {
+            let run = run(&uneven_millis(50), 4, &[]).await;
+            assert_eq!(run.result.unwrap(), (0..50).collect::<Vec<_>>());
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn no_more_than_the_limit_run_at_once() {
+            let run = run(&uneven_millis(50), 3, &[]).await;
+            assert!(run.result.is_ok());
+            assert_eq!(run.most_running, 3);
+        }
+
+        /// The short tasks run one after another beside the long one, instead
+        /// of waiting for it.
+        #[tokio::test(start_paused = true)]
+        async fn a_long_task_does_not_hold_back_the_next_ones() {
+            let run = run(&[1_000, 100, 100, 100, 100], 2, &[]).await;
+            assert_eq!(run.result.unwrap(), vec![0, 1, 2, 3, 4]);
+            assert!(
+                run.elapsed < Duration::from_millis(1_050),
+                "{:?}",
+                run.elapsed
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn no_task_starts_after_an_error() {
+            let run = run(&[100, 10, 100, 100, 1, 1, 1, 1], 4, &[1]).await;
+            assert_eq!(run.result.unwrap_err().to_string(), "task 1 failed");
+            assert_eq!(run.started, 4);
+        }
+
+        /// Task 2 fails first, but the error is the one of task 0. No task is
+        /// left running, so none can post to the board afterwards.
+        #[tokio::test(start_paused = true)]
+        async fn the_error_is_the_first_in_input_order() {
+            let run = run(&[50, 100, 10, 200, 1], 4, &[0, 2]).await;
+            assert_eq!(run.result.unwrap_err().to_string(), "task 0 failed");
+            assert_eq!(run.still_running, 0);
+        }
+
+        #[tokio::test]
+        async fn no_tasks_give_no_results() {
+            let run = run(&[], 4, &[]).await;
+            assert!(run.result.unwrap().is_empty());
+            assert_eq!(run.started, 0);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_zero_limit_runs_one_at_a_time() {
+            let run = run(&uneven_millis(5), 0, &[]).await;
+            assert_eq!(run.result.unwrap(), (0..5).collect::<Vec<_>>());
+            assert_eq!(run.most_running, 1);
+        }
+    }
+
+    /// The board scans `posted_ballots_by_batch` and `posted_batches_mask`
+    /// replaced.
+    fn mask_by_scanning(messages: &[Message], base_batch: BatchNumber, offsets: u32) -> u64 {
+        (0..offsets)
+            .filter(|bit| {
+                let batch = base_batch + *bit as BatchNumber;
+                messages.iter().any(|message| {
+                    message.statement.get_batch_number() == batch
+                        && StatementType::Ballots == message.statement.get_kind()
+                })
+            })
+            .fold(0u64, |acc, bit| acc | (1u64 << bit))
+    }
+
+    fn first_by_scanning(messages: &[Message], batch: BatchNumber) -> Option<usize> {
+        messages.iter().position(|message| {
+            message.statement.get_batch_number() == batch
+                && StatementType::Ballots == message.statement.get_kind()
+        })
+    }
+
+    #[test]
+    fn the_posted_batches_index_matches_the_board_scan() {
+        // batch 5 posted twice with different artifacts, batch 6 only has
+        // non-Ballots messages, batch 8 has nothing
+        let messages = vec![
+            board_message(StatementType::Mix, 6, 1, None),
+            board_message(StatementType::Ballots, 4, 1, Some(vec![4])),
+            board_message(StatementType::Ballots, 5, 1, Some(vec![5, 1])),
+            board_message(StatementType::Plaintexts, 6, 1, None),
+            board_message(StatementType::Ballots, 5, 2, Some(vec![5, 2])),
+            board_message(StatementType::DecryptionFactors, 7, 1, None),
+            board_message(StatementType::Ballots, 7, 1, None),
+            board_message(StatementType::Ballots, 9, 1, Some(vec![9])),
+        ];
+        let posted = posted_ballots_by_batch(&messages);
+        for batch in 0..12 {
+            assert_eq!(
+                posted.get(&batch).copied(),
+                first_by_scanning(&messages, batch),
+                "batch {batch}"
+            );
+        }
+        for base in 0..10 {
+            for offsets in [1, 3, 17, 32] {
+                assert_eq!(
+                    posted_batches_mask(&posted, base, offsets),
+                    mask_by_scanning(&messages, base, offsets),
+                    "base {base}, offsets {offsets}"
+                );
+            }
+        }
+        assert_eq!(messages[posted[&5]].artifact, Some(vec![5, 1]));
+    }
+
+    /// Every contest area used to scan the whole board, once per batch
+    /// offset, and once more for each batch it posted: quadratic in the
+    /// number of areas, as the board grows with them.
+    #[test]
+    fn finding_posted_batches_scales_linearly_in_the_areas() {
+        let areas = 50_000usize;
+        // about what a finished tally leaves per area: its ballots, mixes,
+        // decryption factors and plaintexts
+        let kinds = [
+            StatementType::Ballots,
+            StatementType::Mix,
+            StatementType::Mix,
+            StatementType::Mix,
+            StatementType::DecryptionFactors,
+            StatementType::DecryptionFactors,
+            StatementType::DecryptionFactors,
+            StatementType::Plaintexts,
+            StatementType::Plaintexts,
+        ];
+        let messages: Vec<Message> = (0..areas)
+            .flat_map(|area| {
+                kinds
+                    .iter()
+                    .map(move |kind| board_message(kind.clone(), 100 + area * 2, 1, None))
+            })
+            .collect();
+
+        let start = std::time::Instant::now();
+        let posted = posted_ballots_by_batch(&messages);
+        let posted_areas = (0..areas)
+            .filter(|area| posted_batches_mask(&posted, 100 + area * 2, 1) == 1)
+            .count();
+        let elapsed = start.elapsed();
+        eprintln!(
+            "posted batches of {areas} areas over {} messages found in {elapsed:?}",
+            messages.len()
+        );
+        assert_eq!(posted_areas, areas);
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "took {elapsed:?}"
+        );
+    }
 }

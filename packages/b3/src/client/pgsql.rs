@@ -26,6 +26,8 @@ const INDEX_TABLE: &'static str = "INDEX";
 const PG_DEFAULT_ENTRIES_TX_LIMIT: usize = 50;
 const PG_DEFAULT_OFFSET: usize = 0;
 const PG_DEFAULT_LIMIT: usize = 2500;
+/// Rows per query when a board is read a page at a time.
+pub const MESSAGES_PAGE_SIZE: usize = PG_DEFAULT_LIMIT;
 
 ///////////////////////////////////////////////////////////////////////////
 // PostgreSql client
@@ -341,6 +343,11 @@ impl PgsqlB3Client {
         Ok(ret)
     }
 
+    /// Whether the connection has closed, so the client is no longer usable.
+    pub fn is_closed(&self) -> bool {
+        self.client.is_closed()
+    }
+
     pub async fn create_index_ine(&mut self) -> Result<()> {
         create_index_ine(self.client.borrow_mut()).await
     }
@@ -351,6 +358,18 @@ impl PgsqlB3Client {
 
     pub async fn get_messages(&self, board_name: &str, last_id: i64) -> Result<Vec<B3MessageRow>> {
         get_messages(&self.client, board_name, last_id).await
+    }
+
+    /// The board's next `limit` messages after `last_id`, in id order: one
+    /// page of `get_messages`, for a caller that processes a page before
+    /// reading the next.
+    pub async fn get_messages_page(
+        &self,
+        board_name: &str,
+        last_id: i64,
+        limit: usize,
+    ) -> Result<Vec<B3MessageRow>> {
+        get(&self.client, board_name, last_id, Some(limit), Some(0)).await
     }
 
     pub async fn get_with_kind(
@@ -406,6 +425,14 @@ impl PgsqlB3Client {
 
     pub async fn get_message_count(&self, board_name: &str) -> Result<i64> {
         get_message_count(&self.client, board_name).await
+    }
+
+    /// The id of the newest message on the board, `None` while it is empty.
+    /// Reads the primary key index only, so it costs the same on any board
+    /// size: a poller can tell whether anything was posted since the id it
+    /// last processed without downloading the board.
+    pub async fn get_max_message_id(&self, board_name: &str) -> Result<Option<i64>> {
+        get_max_message_id(&self.client, board_name).await
     }
 
     pub async fn insert_configuration<C: Ctx>(
@@ -522,31 +549,21 @@ async fn get_messages(
 ) -> Result<Vec<B3MessageRow>> {
     let now = Instant::now();
 
-    let mut offset: usize = 0;
-    let mut start = get(
-        client,
-        board_name,
-        last_id,
-        Some(PG_DEFAULT_LIMIT),
-        Some(offset),
-    )
-    .await?;
-    // let mut messages = last_batch.clone();
-    let mut last_batch_len = start.len();
-    // while PG_DEFAULT_LIMIT == last_batch.len() {
-    while PG_DEFAULT_LIMIT == last_batch_len {
-        offset += last_batch_len;
-        let next = get(
-            client,
-            board_name,
-            last_id,
-            Some(PG_DEFAULT_LIMIT),
-            Some(offset),
-        )
-        .await?;
-        last_batch_len = next.len();
-        // messages.extend(last_batch.clone());
+    // Keyset paging: each page starts after the last id of the one before.
+    // Paging by OFFSET made the database read and skip every earlier row
+    // for each page, quadratic in the size of the board.
+    let mut start: Vec<B3MessageRow> = Vec::new();
+    let mut cursor = last_id;
+    loop {
+        let next = get(client, board_name, cursor, Some(PG_DEFAULT_LIMIT), Some(0)).await?;
+        let page_len = next.len();
+        if let Some(last) = next.last() {
+            cursor = last.id;
+        }
         start.extend(next);
+        if page_len < PG_DEFAULT_LIMIT {
+            break;
+        }
     }
 
     tracing::trace!(
@@ -571,6 +588,22 @@ async fn get_message_count(client: &Client, board: &str) -> Result<i64> {
     let count: i64 = sql_query_response[0].get(0);
 
     Ok(count)
+}
+
+#[instrument(err, skip(client))]
+async fn get_max_message_id(client: &Client, board: &str) -> Result<Option<i64>> {
+    let sql = format!(
+        r#"
+    SELECT max(id)
+    FROM {}
+    "#,
+        board
+    );
+
+    let row = client.query_one(&sql, &[]).await?;
+    let max_id: Option<i64> = row.get(0);
+
+    Ok(max_id)
 }
 
 /// Get one messages matching id.
@@ -992,6 +1025,8 @@ async fn insert(client: &mut Client, board_name: &str, messages: &[B3MessageRow]
     transaction.commit().await?;
 
     // We do not care if any of these operations fail, they are statistics
+    // The count is added to, as counting the table takes longer the larger the
+    // board is, and every insert waits for it.
     if let Some(last) = messages.last() {
         let Ok(transaction) = client.transaction().await else {
             return Ok(());
@@ -1002,16 +1037,24 @@ async fn insert(client: &mut Client, board_name: &str, messages: &[B3MessageRow]
            UPDATE {}
            SET
            last_message_kind = $1,
-           message_count = (SELECT COUNT(*) FROM {}),
+           message_count = COALESCE(message_count, 0) + $4,
            batch_count = batch_count + $2,
            last_updated = localtimestamp
            WHERE board_name = $3
         "#,
-            INDEX_TABLE, board_name,
+            INDEX_TABLE,
         );
 
         let Ok(_) = transaction
-            .execute(&message_sql, &[&last.statement_kind, &batches, &board_name])
+            .execute(
+                &message_sql,
+                &[
+                    &last.statement_kind,
+                    &batches,
+                    &board_name,
+                    &(messages.len() as i32),
+                ],
+            )
             .await
         else {
             return Ok(());
@@ -1096,16 +1139,16 @@ cfg_if::cfg_if! { if #[cfg(feature = "sqlcopy")] {
             UPDATE {}
             SET
             last_message_kind = $1,
-            message_count = (SELECT COUNT(*) FROM {}),
+            message_count = COALESCE(message_count, 0) + $4,
             batch_count = batch_count + $2,
             last_updated = localtimestamp
             WHERE board_name = $3
             "#,
-                INDEX_TABLE, board_name,
+                INDEX_TABLE,
             );
 
             let Ok(_) = transaction
-                .execute(&message_sql, &[&last.statement_kind, &batches, &board_name])
+                .execute(&message_sql, &[&last.statement_kind, &batches, &board_name, &(messages.len() as i32)])
                 .await
             else {
                 return Ok(());
@@ -1232,5 +1275,125 @@ pub(crate) mod tests {
         assert_eq!(msg.statement_kind, board_message.statement_kind);
         assert_eq!(msg.message, board_message.message);
         assert_eq!(msg.version, board_message.version);
+    }
+
+    /// Each insert adds its own messages to the board's statistics. Counting
+    /// the board again would make posting quadratic in its size.
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    pub async fn test_inserts_add_to_the_message_count() {
+        let mut client = set_up().await;
+        client.create_board_ine(TEST_BOARD).await.unwrap();
+        let ballots = |batch: i32| B3MessageRow {
+            id: 0,
+            created: crate::timestamp(),
+            sender_pk: "".to_string(),
+            statement_timestamp: crate::timestamp(),
+            statement_kind: StatementType::Ballots.to_string(),
+            batch,
+            mix_number: 0,
+            message: vec![],
+            version: "".to_string(),
+        };
+
+        client
+            .insert_messages(TEST_BOARD, &vec![ballots(1), ballots(2)])
+            .await
+            .unwrap();
+        client
+            .insert_messages(TEST_BOARD, &vec![ballots(3)])
+            .await
+            .unwrap();
+        let board = client.get_board(TEST_BOARD).await.unwrap().unwrap();
+        assert_eq!((board.message_count, board.batch_count), (3, 3));
+
+        client
+            .client
+            .execute(
+                &format!("UPDATE {INDEX_TABLE} SET message_count = 100"),
+                &[],
+            )
+            .await
+            .unwrap();
+        client
+            .insert_messages(TEST_BOARD, &vec![ballots(4), ballots(5)])
+            .await
+            .unwrap();
+        let board = client.get_board(TEST_BOARD).await.unwrap().unwrap();
+        assert_eq!((board.message_count, board.batch_count), (102, 5));
+    }
+
+    /// More messages than fit in a page, read back whole and in order, also
+    /// from a starting id that is not a page boundary.
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    pub async fn test_get_messages_pages_by_id() {
+        let mut client = set_up().await;
+        client.create_board_ine(TEST_BOARD).await.unwrap();
+        let count = 2 * PG_DEFAULT_LIMIT + 7;
+        // (sender_pk, statement_kind, batch, mix_number) is unique, so each
+        // row has its own batch
+        let messages: Vec<B3MessageRow> = (0..count)
+            .map(|batch| B3MessageRow {
+                id: 1,
+                created: crate::timestamp(),
+                sender_pk: "".to_string(),
+                statement_timestamp: crate::timestamp(),
+                statement_kind: "".to_string(),
+                batch: batch as i32,
+                mix_number: 0,
+                message: vec![],
+                version: "".to_string(),
+            })
+            .collect();
+        client.insert_messages(TEST_BOARD, &messages).await.unwrap();
+
+        let all = client.get_messages(TEST_BOARD, -1).await.unwrap();
+        assert_eq!(all.len(), count);
+        assert!(all.windows(2).all(|pair| pair[0].id < pair[1].id));
+        let batches: Vec<i32> = all.iter().map(|row| row.batch).collect();
+        assert_eq!(batches, (0..count as i32).collect::<Vec<_>>());
+
+        let from = all[PG_DEFAULT_LIMIT - 3].id;
+        let rest = client.get_messages(TEST_BOARD, from).await.unwrap();
+        assert_eq!(rest.len(), count - (PG_DEFAULT_LIMIT - 2));
+        assert_eq!(rest.first().unwrap().id, all[PG_DEFAULT_LIMIT - 2].id);
+        assert_eq!(rest.last().unwrap().id, all.last().unwrap().id);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    pub async fn test_max_message_id() {
+        let mut client = set_up().await;
+        client.create_board_ine(TEST_BOARD).await.unwrap();
+        assert_eq!(client.get_max_message_id(TEST_BOARD).await.unwrap(), None);
+        let board_message = B3MessageRow {
+            id: 1,
+            created: crate::timestamp(),
+            sender_pk: "".to_string(),
+            statement_timestamp: crate::timestamp(),
+            statement_kind: "".to_string(),
+            batch: 0,
+            mix_number: 0,
+            message: vec![],
+            version: "".to_string(),
+        };
+        // The board allows one message per sender, kind, batch and mix number.
+        let second_message = B3MessageRow {
+            batch: 1,
+            ..board_message.clone()
+        };
+        let messages = vec![board_message, second_message];
+        client.insert_messages(TEST_BOARD, &messages).await.unwrap();
+
+        let ret = client.get_messages(TEST_BOARD, -1).await.unwrap();
+        let newest = ret.last().unwrap().id;
+        assert_eq!(
+            client.get_max_message_id(TEST_BOARD).await.unwrap(),
+            Some(newest)
+        );
     }
 }

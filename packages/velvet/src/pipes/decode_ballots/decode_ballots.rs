@@ -4,7 +4,8 @@
 
 use crate::pipes::error::{Error, Result};
 use crate::pipes::pipe_inputs::{
-    batch_file_name, list_batch_files, remove_batch_files, PipeInputs, BALLOTS_FILE,
+    batch_file_name, list_batch_files, remove_batch_files, write_json, JsonLayout, PipeInputs,
+    BALLOTS_FILE,
 };
 use crate::pipes::Pipe;
 use num_bigint::BigUint;
@@ -17,7 +18,8 @@ use std::io::BufRead;
 use std::path::Path;
 
 use std::str::FromStr;
-use tracing::{instrument, warn};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing::{info, instrument, trace, warn};
 
 use rayon::prelude::*;
 
@@ -96,6 +98,7 @@ impl Pipe for DecodeBallots {
             })
             .collect();
 
+        let areas_without_ballots = AtomicUsize::new(0);
         tasks.par_iter().try_for_each(
             |(election_input, contest_input, area_input)| -> Result<()> {
                 let area_ballots_dir = PipeInputs::build_path(
@@ -122,7 +125,8 @@ impl Pipe for DecodeBallots {
                 // written under its batch's name for do_tally to count.
                 let ballot_files = list_batch_files(&area_ballots_dir, BALLOTS_FILE)?;
                 if ballot_files.is_empty() {
-                    warn!(
+                    areas_without_ballots.fetch_add(1, Ordering::Relaxed);
+                    trace!(
                         "[{}] File not found: {} -- Not processed",
                         PipeName::DecodeBallots.as_ref(),
                         area_ballots_dir.join(BALLOTS_FILE).display()
@@ -143,11 +147,21 @@ impl Pipe for DecodeBallots {
                     let file = File::create(&output_path)
                         .map_err(|e| Error::FileAccess(output_path.clone(), e))?;
 
-                    serde_json::to_writer(file, &decoded_ballots)?;
+                    write_json(file, &decoded_ballots, JsonLayout::Compact)?;
                 }
                 Ok(())
             },
         )?;
+
+        let areas_without_ballots = areas_without_ballots.into_inner();
+        if areas_without_ballots > 0 {
+            info!(
+                "[{}] {} of {} area-contests have no ballots file -- Not processed",
+                PipeName::DecodeBallots.as_ref(),
+                areas_without_ballots,
+                tasks.len()
+            );
+        }
 
         Ok(())
     }

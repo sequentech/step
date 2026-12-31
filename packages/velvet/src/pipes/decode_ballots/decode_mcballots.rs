@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::pipes::do_tally::counting_algorithm::utils::AreaBallotStyles;
 use crate::pipes::error::{Error, Result};
 use crate::pipes::pipe_inputs::{
-    batch_file_name, list_batch_files, remove_batch_files, InputElectionConfig, PipeInputs,
-    BALLOTS_FILE,
+    batch_file_name, list_batch_files, remove_batch_files, write_json, InputElectionConfig,
+    JsonLayout, PipeInputs, BALLOTS_FILE,
 };
 use crate::pipes::Pipe;
 use num_bigint::BigUint;
@@ -24,7 +25,7 @@ use std::io::BufRead;
 use std::path::Path;
 
 use std::str::FromStr;
-use tracing::{instrument, warn};
+use tracing::{info, instrument, trace, warn};
 
 use crate::pipes::pipe_name::{PipeName, PipeNameOutputDir};
 
@@ -142,7 +143,12 @@ impl Pipe for DecodeMCBallots {
     fn exec(&self) -> Result<()> {
         let mut serial_number_counter = 1;
         for election_input in &self.pipe_inputs.election_list {
-            let area_contest_map = election_input.get_area_contest_map();
+            // In area id order, so that serial numbers are the same on every run.
+            let mut area_contest_map: Vec<_> =
+                election_input.get_area_contest_map().into_iter().collect();
+            area_contest_map.sort_by_key(|(area_id, _)| *area_id);
+            let ballot_styles = AreaBallotStyles::new(&election_input.ballot_styles);
+            let mut areas_without_ballots = 0usize;
             // contest_id -> (area_id -> dvc)
             let contest_dvc_map: HashMap<String, HashMap<String, DecodedVoteChoice>> =
                 Self::get_contest_dvc_map(election_input);
@@ -151,7 +157,12 @@ impl Pipe for DecodeMCBallots {
                 HashMap::new();
 
             for (area_id, unsorted_contests) in area_contest_map {
-                let mut contests = unsorted_contests.contests.clone();
+                // One area's contests at a time: the codec takes owned ones.
+                let mut contests: Vec<Contest> = unsorted_contests
+                    .contests
+                    .iter()
+                    .map(|contest| Contest::clone(contest))
+                    .collect();
                 contests.sort_by_key(|c| c.id.clone());
                 let area_ballots_dir = PipeInputs::mcballots_path(
                     self.pipe_inputs.root_path_ballots.as_path(),
@@ -174,17 +185,15 @@ impl Pipe for DecodeMCBallots {
                 // Resolved election-wide at publication time, so every ballot style for
                 // this election carries the same value; look it up by area anyway in case
                 // that ever stops being true.
-                let area_ballot_style = election_input
-                    .ballot_styles
-                    .iter()
-                    .find(|ballot_style| ballot_style.area_id == area_id.to_string())
+                let area_ballot_style = ballot_styles
+                    .get(&area_id)
                     .ok_or(Error::AreaConfigNotFound(area_id))?;
 
                 // `None` means the style predates the encoding-mode field, so it can only
                 // have been produced by the legacy layout. `create_ballot_style` always
                 // writes `Some(..)`, so a new style never lands here.
                 let multi_contest_encoding_mode = area_ballot_style
-                    .multi_contest_encoding_mode
+                    .multi_contest_encoding_mode()
                     .unwrap_or_default();
 
                 let output_dir = PipeInputs::mcballots_path(
@@ -224,11 +233,12 @@ impl Pipe for DecodeMCBallots {
                 // written under its batch's name for do_tally to count.
                 let ballot_files = list_batch_files(&area_ballots_dir, BALLOTS_FILE)?;
                 if ballot_files.is_empty() {
-                    println!(
+                    trace!(
                         "[{}] File not found: {} -- Not processed",
                         PipeName::DecodeMCBallots.as_ref(),
                         area_ballots_dir.join(BALLOTS_FILE).display()
                     );
+                    areas_without_ballots += 1;
                     continue;
                 }
 
@@ -250,7 +260,7 @@ impl Pipe for DecodeMCBallots {
                     let file = File::create(&output_path)
                         .map_err(|e| Error::FileAccess(output_path, e))?;
 
-                    serde_json::to_writer(file, &decoded_ballots)?;
+                    write_json(file, &decoded_ballots, JsonLayout::Compact)?;
 
                     // accumulate per-contest ballots
 
@@ -271,6 +281,15 @@ impl Pipe for DecodeMCBallots {
                         }
                     }
                 }
+            }
+
+            if areas_without_ballots > 0 {
+                info!(
+                    "[{}] election {}: {} areas have no ballots file -- Not processed",
+                    PipeName::DecodeMCBallots.as_ref(),
+                    election_input.id,
+                    areas_without_ballots
+                );
             }
 
             // output ballots in the normal format to allow non adapted pipes to execute transparently
@@ -305,7 +324,7 @@ impl Pipe for DecodeMCBallots {
                 let file =
                     File::create(&output_path).map_err(|e| Error::FileAccess(output_path, e))?;
 
-                serde_json::to_writer(file, &dvcs)?;
+                write_json(file, &dvcs, JsonLayout::Compact)?;
             }
         }
 
