@@ -9,6 +9,7 @@ use sequent_core::types::hasura::core::TallySessionContest;
 use sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
 use serde::Serialize;
 use serde_json::value::Value;
+use std::collections::HashSet;
 use tokio_postgres::row::Row;
 use tracing::{event, instrument, warn, Level};
 use uuid::Uuid;
@@ -38,43 +39,62 @@ impl TryFrom<Row> for TallySessionContestWrapper {
     }
 }
 
+/// How many contests' annotations one statement replaces.
+const MAX_ANNOTATED_CONTESTS: usize = 1_000;
+
+/// Replaces the annotations of each of `contests` with the ones it has.
+#[instrument(skip_all, fields(contests = contests.len()), err)]
 pub async fn update_tally_session_contests_annotations(
     hasura_transaction: &Transaction<'_>,
     contests: &[TallySessionContest],
 ) -> Result<()> {
     let statement = hasura_transaction
         .prepare(
-            "UPDATE sequent_backend.tally_session_contest
+            "UPDATE sequent_backend.tally_session_contest AS contest
          SET
-             annotations = $1,
+             annotations = annotated.annotations,
              last_updated_at = NOW()
+         FROM
+             unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::jsonb[])
+             AS annotated (id, tenant_id, election_event_id, annotations)
          WHERE
-             id = $2 AND
-             tenant_id = $3 AND
-             election_event_id = $4;",
+             contest.id = annotated.id AND
+             contest.tenant_id = annotated.tenant_id AND
+             contest.election_event_id = annotated.election_event_id
+         RETURNING
+             contest.id;",
         )
         .await?;
 
-    for contest in contests {
-        let rows_affected = hasura_transaction
-            .execute(
+    for contests in contests.chunks(MAX_ANNOTATED_CONTESTS) {
+        let column = |id: fn(&TallySessionContest) -> &str| {
+            contests
+                .iter()
+                .map(|contest| parse_uuid_v4(id(contest)))
+                .collect::<Result<Vec<Uuid>>>()
+        };
+        let ids = column(|contest| &contest.id)?;
+        let annotations: Vec<&Option<Value>> = contests
+            .iter()
+            .map(|contest| &contest.annotations)
+            .collect();
+        let updated: HashSet<Uuid> = hasura_transaction
+            .query(
                 &statement,
                 &[
-                    &contest.annotations,
-                    &parse_uuid_v4(&contest.id)?,
-                    &parse_uuid_v4(&contest.tenant_id)?,
-                    &parse_uuid_v4(&contest.election_event_id)?,
+                    &ids,
+                    &column(|contest| &contest.tenant_id)?,
+                    &column(|contest| &contest.election_event_id)?,
+                    &annotations,
                 ],
             )
-            .await?;
+            .await?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<_, _>>()?;
 
-        // Check if any row was actually updated.
-        // If rows_affected is 0, it means no record matched the provided 'id'.
-        if rows_affected == 0 {
-            warn!(
-                "Warning: No row found to update for TallySessionContest with ID: {}. It might not exist.",
-                contest.id
-            );
+        for id in ids.iter().filter(|id| !updated.contains(id)) {
+            warn!("Warning: No row found to update for TallySessionContest with ID: {id}. It might not exist.");
         }
     }
 
@@ -255,74 +275,6 @@ pub async fn get_tally_session_contests(
         .collect::<Result<Vec<TallySessionContest>>>()?;
 
     Ok(values)
-}
-
-/// The rows every other tally session holds for the same election, area and
-/// contest as `tally_session_contest`, whatever state those sessions are in.
-#[instrument(skip_all, err)]
-pub async fn get_other_sessions_tally_session_contests(
-    hasura_transaction: &Transaction<'_>,
-    tally_session_contest: &TallySessionContest,
-) -> Result<Vec<TallySessionContest>> {
-    let contest_uuid = tally_session_contest
-        .contest_id
-        .as_deref()
-        .map(parse_uuid_v4)
-        .transpose()?;
-    let statement = hasura_transaction
-        .prepare(
-            r#"
-                SELECT
-                    id,
-                    tenant_id,
-                    election_event_id,
-                    election_id,
-                    area_id,
-                    contest_id,
-                    session_id,
-                    created_at,
-                    last_updated_at,
-                    labels,
-                    annotations,
-                    tally_session_id
-                FROM
-                    sequent_backend.tally_session_contest
-                WHERE
-                    tenant_id = $1 AND
-                    election_event_id = $2 AND
-                    election_id = $3 AND
-                    area_id = $4 AND
-                    contest_id IS NOT DISTINCT FROM $5 AND
-                    tally_session_id <> $6;
-            "#,
-        )
-        .await?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(
-            &statement,
-            &[
-                &parse_uuid_v4(&tally_session_contest.tenant_id)?,
-                &parse_uuid_v4(&tally_session_contest.election_event_id)?,
-                &parse_uuid_v4(&tally_session_contest.election_id)?,
-                &parse_uuid_v4(&tally_session_contest.area_id)?,
-                &contest_uuid,
-                &parse_uuid_v4(&tally_session_contest.tally_session_id)?,
-            ],
-        )
-        .await
-        .map_err(|err| {
-            anyhow!(
-                "Error getting other sessions' tally session contests: {}",
-                err
-            )
-        })?;
-
-    rows.into_iter()
-        .map(|row| -> Result<TallySessionContest> {
-            row.try_into()
-                .map(|res: TallySessionContestWrapper| -> TallySessionContest { res.0 })
-        })
-        .collect()
 }
 
 #[instrument(skip(hasura_transaction), err)]

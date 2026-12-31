@@ -1923,6 +1923,17 @@ const galegoTranslation: TranslationType = {
                         public: "Calquera persoa cos identificadores do evento pode descargala, sen iniciar sesión; mostra como contou cada papeleta.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Converter os informes do reconto a PDF",
+                    options: {enabled: "Converter", disabled: "Non converter"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes do reconto",
+                    options: {
+                        "all": "Todos os informes",
+                        "no-area-reports": "Sen informes por área",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Incluír papeletas descodificadas na base de datos de resultados",
                     options: {"included": "Incluír", "not-included": "Non incluír"},

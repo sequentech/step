@@ -19,6 +19,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{FromSql, ToSql};
 use uuid::Uuid;
 use windmill::domain::publication_files::{PublishedBallotStyle, FILES_ANNOTATION};
+use windmill::postgres::ballot_style::PublishedBallotStylePages;
 use windmill::postgres::{ballot_publication, ballot_style, publication_files};
 use windmill::services::ballot_styles::ballot_publication::prepare_ballot_publication;
 
@@ -2481,6 +2482,67 @@ async fn get_ballot_styles_by_elections_leaves_out_unpublished_and_deleted_publi
     .unwrap();
 
     assert_eq!(style_ids(&styles), strings(&[live_style]));
+    tx.rollback().await.unwrap();
+}
+
+/// A tally reads its styles page by page, and must see the rows, in the order,
+/// that a read of all of them gives.
+#[tokio::test]
+async fn published_ballot_style_pages_are_the_rows_read_at_once() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let (first, second) = (f.election(a).await, f.election(a).await);
+    let unrequested = f.election(a).await;
+    let live = f.publication(a, served(1)).await;
+    let draft = f.publication(a, PublicationRow::default()).await;
+    let mut wanted = vec![];
+    for _ in 0..7 {
+        let area = f.area(a).await;
+        wanted.push(f.style(a, live, second, area).await);
+        wanted.push(f.style(a, live, first, area).await);
+        f.style(a, live, unrequested, area).await;
+        f.style(a, draft, first, area).await;
+        f.deleted_style(a, live, second, area).await;
+    }
+    let (tenant, event) = (a.tenant_id(), a.event_id());
+    let elections = strings(&[first, second]);
+    let at_once = ballot_style::get_ballot_styles_by_elections(&tx, &tenant, &event, &elections)
+        .await
+        .unwrap();
+    assert_eq!(style_ids(&at_once), sorted(strings(&wanted)));
+
+    let every_row = i32::try_from(wanted.len()).unwrap();
+    for page_size in [1, 3, every_row, every_row + 1] {
+        let mut pages =
+            PublishedBallotStylePages::open(&tx, &tenant, &event, &elections, page_size)
+                .await
+                .unwrap();
+        let mut read = vec![];
+        while let Some(page) = pages.next_page(&tx).await.unwrap() {
+            assert!(!page.is_empty() && page.len() <= page_size as usize);
+            read.extend(page);
+        }
+        assert_eq!(read, at_once, "pages of {page_size}");
+        assert_eq!(pages.next_page(&tx).await.unwrap(), None);
+    }
+
+    let mut pages = PublishedBallotStylePages::open(&tx, &tenant, &event, &[], 3)
+        .await
+        .unwrap();
+    assert_eq!(pages.next_page(&tx).await.unwrap(), None);
+    for (tenant, event, election) in [
+        (BAD_UUID, event.as_str(), elections[0].as_str()),
+        (tenant.as_str(), BAD_UUID, elections[0].as_str()),
+        (tenant.as_str(), event.as_str(), BAD_UUID),
+    ] {
+        assert_invalid_uuid(
+            PublishedBallotStylePages::open(&tx, tenant, event, &[election.to_string()], 3)
+                .await
+                .map(|_| ()),
+        );
+    }
     tx.rollback().await.unwrap();
 }
 

@@ -2500,6 +2500,17 @@ const englishTranslation = {
                         public: "Anyone with the event's ids can download it, without signing in; it shows how each ballot counted.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convert tally reports to PDF",
+                    options: {enabled: "Convert", disabled: "Don't convert"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Tally reports",
+                    options: {
+                        "all": "All reports",
+                        "no-area-reports": "Without area reports",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Include decoded ballots to results database",
                     options: {

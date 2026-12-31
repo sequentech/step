@@ -26,7 +26,7 @@ use std::cmp;
 use std::collections::HashMap;
 use std::{fs, path::PathBuf};
 use strum_macros::{Display, EnumString};
-use tracing::instrument;
+use tracing::{debug, instrument, trace};
 
 pub struct Tally {
     pub id: CountingAlgType,
@@ -79,6 +79,8 @@ impl Tally {
         let mut res = vec![];
 
         for (f, weight) in files {
+            #[cfg(test)]
+            read_log::record(&f);
             let f = fs::File::open(&f).map_err(|e| PipesError::FileAccess(f, e))?;
             let votes: Vec<DecodedVoteContest> = parse_file(f)?;
             let votes_with_weight: Vec<(DecodedVoteContest, Weight)> =
@@ -300,7 +302,7 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
     let blank_votes = BlankVotes::new(0, content.total_blank_votes.unwrap_or(0));
     let count_blank = blank_votes.total();
 
-    let candidate_results = content
+    let mut candidate_results = content
         .candidate_results
         .values()
         .map(|candidate| -> Result<CandidateResult> {
@@ -319,6 +321,14 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             })
         })
         .collect::<Result<Vec<CandidateResult>>>()?;
+    // The sheet's candidates come in the order of a hash map. The contest's
+    // order is the same on every run.
+    candidate_results.sort_by_cached_key(|candidate_result| {
+        contest
+            .candidates
+            .iter()
+            .position(|candidate| candidate.id == candidate_result.candidate.id)
+    });
 
     // Every candidate count is added up again when the results aggregate.
     checked_count_sum(
@@ -431,12 +441,25 @@ pub fn create_tally(
         return Ok(Box::new(Acclaimed::new(contest)));
     }
 
+    // An aggregate of the areas' results reads no ballots.
+    let ballots_files = if matches!(
+        scope_operation,
+        ScopeOperation::Contest(TallyOperation::AggregateResults)
+    ) {
+        vec![]
+    } else {
+        ballots_files
+    };
+
+    // Most areas of a large event have no ballots, so a missing file is
+    // expected and logged at trace level only.
+    let total_files = ballots_files.len();
     let ballots_files: Vec<(PathBuf, Weight)> = ballots_files
-        .iter()
+        .into_iter()
         .filter(|(f, _weight)| {
             let exist = f.exists();
             if !exist {
-                println!(
+                trace!(
                     "[{}] File not found: {} -- Not processed",
                     PipeName::DoTally.as_ref(),
                     f.display()
@@ -444,8 +467,15 @@ pub fn create_tally(
             }
             exist
         })
-        .map(|(p, weight)| (PathBuf::from(p.as_path()), weight.clone()))
         .collect();
+    if ballots_files.len() < total_files {
+        debug!(
+            "[{}] {} of {} ballots files not found -- Not processed",
+            PipeName::DoTally.as_ref(),
+            total_files - ballots_files.len(),
+            total_files
+        );
+    }
 
     let tally = Tally::new(
         contest,
@@ -463,6 +493,33 @@ pub fn create_tally(
         _ => Err(Box::new(Error::TallyTypeNotImplemented(
             tally.id.to_string(),
         ))),
+    }
+}
+
+/// The ballots files tallies read, for tests to count.
+#[cfg(test)]
+pub(crate) mod read_log {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static READS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(crate) fn record(path: &Path) {
+        READS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(path.to_path_buf());
+    }
+
+    /// Every read of a file below `root`, in no particular order.
+    pub(crate) fn reads_under(root: &Path) -> Vec<PathBuf> {
+        READS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|path| path.starts_with(root))
+            .cloned()
+            .collect()
     }
 }
 
@@ -682,6 +739,46 @@ mod tests {
         let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
 
         assert_eq!(result.total_valid_votes, 3);
+    }
+
+    #[test]
+    fn process_tally_sheet_lists_candidates_in_the_order_of_the_contest() {
+        let ids: Vec<String> = (0..20)
+            .map(|number| format!("{}", number * 7 % 20))
+            .collect();
+        let contest = Contest {
+            id: "contest".to_string(),
+            candidates: ids
+                .iter()
+                .map(|id| Candidate {
+                    id: id.clone(),
+                    ..Candidate::default()
+                })
+                .collect(),
+            ..Contest::default()
+        };
+        let mut sheet = tally_sheet(20, 0);
+        sheet.content.as_mut().unwrap().candidate_results = ids
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    CandidateResults {
+                        candidate_id: id.clone(),
+                        total_votes: Some(1),
+                    },
+                )
+            })
+            .collect();
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        let listed: Vec<String> = result
+            .candidate_result
+            .into_iter()
+            .map(|candidate_result| candidate_result.candidate.id)
+            .collect();
+        assert_eq!(listed, ids);
     }
 
     #[test]

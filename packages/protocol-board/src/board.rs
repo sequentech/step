@@ -28,9 +28,10 @@
 //! key generation the tally builds on.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
+use cryptography::utils::serialization::Deserializable;
 use sequent_core::types::ceremonies::{
     KeysCeremonyFailureReason, TallyFailureReason,
 };
@@ -41,8 +42,8 @@ use wbraid::board::persistence::NoOpPersistence;
 use wbraid::board::transport::{MemoryBoard, MemoryTransport, Transport};
 use wbraid::board::BoardClient;
 use wbraid::messages::newtypes::ConfigurationHash;
-use wbraid::messages::wire::ProtocolMessage;
-use wbraid::native::http_transport::HttpTransport;
+use wbraid::messages::wire::{MessageType, ProtocolMessage};
+use wbraid::native::http_transport::{HttpClient, HttpTransport};
 
 use crate::configuration::SignedConfiguration;
 use crate::encoding::HashHex;
@@ -52,19 +53,49 @@ use crate::tally_view::{derive, TallyView};
 use crate::view::DkgView;
 use crate::Ctx;
 
-/// One board on the board service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardHandle {
+/// The board service. Its boards are reached through one HTTP client, so
+/// reading many of them loads the trusted certificates once and reuses
+/// connections. A connection belongs to the runtime that opened it: make a
+/// service for the run of a task, not for the life of the process.
+#[derive(Debug, Clone)]
+pub struct BoardService {
     base_url: String,
+    /// Built by the first request, in the worker that request runs in.
+    client: Arc<OnceLock<HttpClient>>,
+}
+
+impl BoardService {
+    pub fn new(base_url: &str) -> BoardService {
+        BoardService {
+            base_url: base_url.to_string(),
+            client: Arc::default(),
+        }
+    }
+
+    pub fn board(&self, board: BoardName) -> BoardHandle {
+        BoardHandle {
+            service: self.clone(),
+            board,
+        }
+    }
+
+    fn client(&self) -> &HttpClient {
+        self.client.get_or_init(HttpClient::new)
+    }
+}
+
+/// One board on the board service.
+#[derive(Debug, Clone)]
+pub struct BoardHandle {
+    service: BoardService,
     board: BoardName,
 }
 
 impl BoardHandle {
+    /// A board that shares no connections with others: for several boards,
+    /// open them all from one [`BoardService`].
     pub fn new(base_url: &str, board: BoardName) -> BoardHandle {
-        BoardHandle {
-            base_url: base_url.to_string(),
-            board,
-        }
+        BoardService::new(base_url).board(board)
     }
 
     /// Create the board and post the ceremony's stored `Configuration` message.
@@ -94,39 +125,45 @@ impl BoardHandle {
     }
 
     async fn publish(&self, message: ProtocolMessage<Ctx>) -> Result<()> {
-        let base_url = self.base_url.clone();
-        let board = self.board.clone();
+        let handle = self.clone();
 
         run_board_io(move || async move {
             // Board creation is untrusted namespacing: the board service
             // refuses a board that already exists, which could happen with a retry.
-            if let Err(err) =
-                HttpTransport::create_board(&base_url, board.as_str()).await
+            if let Err(err) = HttpTransport::create_board_with_client(
+                handle.service.client(),
+                &handle.service.base_url,
+                handle.board.as_str(),
+            )
+            .await
             {
-                warn!("could not create board {board}: {err:#}");
+                warn!("could not create board {}: {err:#}", handle.board);
             }
-            let transport = HttpTransport::new(&base_url, board.as_str());
-            Transport::<Ctx>::publish(&transport, &message).await
+            Transport::<Ctx>::publish(&handle.transport(), &message).await
         })
         .await
+    }
+
+    fn transport(&self) -> HttpTransport {
+        HttpTransport::with_client(
+            self.service.client().clone(),
+            &self.service.base_url,
+            self.board.as_str(),
+        )
     }
 
     /// Lossless canonical bytes for an election archive, using the supplied
     /// transport's staged-blob downloads and version enforcement.
     pub async fn export_messages(&self) -> Result<Vec<Vec<u8>>> {
-        let base_url = self.base_url.clone();
-        let board = self.board.clone();
-        run_board_io(move || async move {
-            HttpTransport::new(&base_url, board.as_str())
-                .fetch_raw()
-                .await
-        })
+        let handle = self.clone();
+        run_board_io(
+            move || async move { handle.transport().fetch_raw().await },
+        )
         .await
     }
 
     /// Restore canonical protocol bytes through wbraid's publication tooling.
     pub async fn import_message(&self, bytes: &[u8]) -> Result<()> {
-        use cryptography::utils::serialization::Deserializable;
         self.publish(ProtocolMessage::<Ctx>::deser(bytes)?).await
     }
 
@@ -137,21 +174,11 @@ impl BoardHandle {
         &self,
         expected_cfg: &HashHex,
     ) -> Result<DkgView> {
-        let base_url = self.base_url.clone();
-        let board = self.board.clone();
+        let handle = self.clone();
         let expected_cfg = expected_cfg.clone();
 
         run_board_io(move || async move {
-            let transport = HttpTransport::new(&base_url, board.as_str());
-            let configuration =
-                Transport::<Ctx>::fetch_configuration(&transport).await?;
-            let messages = Transport::<Ctx>::fetch(&transport).await?;
-
-            let fetched = MemoryBoard::<Ctx>::new();
-            fetched.push(configuration);
-            for message in messages {
-                fetched.push(message);
-            }
+            let fetched = handle.fetch_dkg_board().await?;
             Ok(read_dkg(fetched, &expected_cfg).await)
         })
         .await
@@ -176,23 +203,10 @@ impl BoardHandle {
         let expected = expected.clone();
 
         run_board_io(move || async move {
-            let parent_transport =
-                HttpTransport::new(&parent.base_url, parent.board.as_str());
-            let parent_configuration =
-                Transport::<Ctx>::fetch_configuration(&parent_transport)
-                    .await?;
-            let parent_messages =
-                Transport::<Ctx>::fetch(&parent_transport).await?;
-            let child_transport =
-                HttpTransport::new(&child.base_url, child.board.as_str());
+            let fetched_parent = parent.fetch_dkg_board().await?;
             let child_messages =
-                Transport::<Ctx>::fetch(&child_transport).await?;
+                Transport::<Ctx>::fetch(&child.transport()).await?;
 
-            let fetched_parent = MemoryBoard::<Ctx>::new();
-            fetched_parent.push(parent_configuration);
-            for message in parent_messages {
-                fetched_parent.push(message);
-            }
             let fetched_child = MemoryBoard::<Ctx>::new();
             for message in child_messages {
                 fetched_child.push(message);
@@ -206,6 +220,29 @@ impl BoardHandle {
             .await)
         })
         .await
+    }
+
+    /// The messages of a DKG board, each downloaded once. A board without a
+    /// `Configuration` has not been published yet, which is an outage: braid's
+    /// client over the messages in memory would make it a verdict.
+    async fn fetch_dkg_board(&self) -> Result<Arc<MemoryBoard<Ctx>>> {
+        let fetched = MemoryBoard::<Ctx>::new();
+        let mut has_configuration = false;
+        for bytes in self.transport().fetch_raw().await? {
+            let message =
+                ProtocolMessage::<Ctx>::deser(&bytes).map_err(|err| {
+                    anyhow!("failed to deserialize wire message: {err:?}")
+                })?;
+            has_configuration |=
+                message.message_type == MessageType::Configuration;
+            fetched.push(message);
+        }
+        ensure!(
+            has_configuration,
+            "board {} has no Configuration message",
+            self.board
+        );
+        Ok(fetched)
     }
 }
 

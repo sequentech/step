@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The results event, election and election area adapters and the tally
-//! session resolution adapter under `postgres::*` against the migrated schema,
-//! and the tally export and import round trip through their CSV files.
+//! The results event, election and election area adapters, the provenance of
+//! the files they list and the tally session resolution adapter under
+//! `postgres::*` against the migrated schema, and the tally export and import
+//! round trip through their CSV files.
 
 #[path = "support/schema.rs"]
 mod schema;
@@ -15,7 +16,7 @@ use sequent_core::types::ceremonies::{
     TallySessionResolutionData, TallySessionResolutionStatus, TallySessionResolutionType,
     TieBreakingMethod,
 };
-use sequent_core::types::hasura::core::TallySessionExecution;
+use sequent_core::types::hasura::core::{DocumentAnnotations, TallySessionExecution};
 use sequent_core::types::results::{
     ResultDocuments, ResultsElection, ResultsElectionArea, ResultsEvent,
 };
@@ -24,19 +25,25 @@ use std::collections::HashMap;
 use std::io::Write;
 use tempfile::{NamedTempFile, TempPath};
 use tokio_postgres::error::SqlState;
-use tokio_postgres::types::WasNull;
 use uuid::Uuid;
+use windmill::postgres::document::{
+    get_document, insert_document_with_annotations, insert_documents, NewDocument,
+};
+use windmill::postgres::results_area_contest::RESULTS_DOCUMENTS_BATCH_ROWS;
 use windmill::postgres::results_election::{
     get_election_results, get_event_results_election, get_results_election_by_results_event_id,
     insert_many_results_elections, insert_results_elections, update_results_election_documents,
 };
 use windmill::postgres::results_election_area::{
     get_event_results_election_area, insert_many_results_elections_areas,
-    insert_results_election_area_documents,
+    insert_results_election_areas_documents, ResultsElectionAreaDocuments,
 };
 use windmill::postgres::results_event::{
     get_results_event_by_event_id, get_results_event_by_id, insert_many_results_events,
     insert_results_event, update_results_event_documents,
+};
+use windmill::postgres::tally_provenance::{
+    record_results_documents_provenance, record_tally_results_provenance,
 };
 use windmill::postgres::tally_session_execution::get_event_tally_session_executions;
 use windmill::postgres::tally_session_resolution::{
@@ -618,7 +625,11 @@ async fn copied_results_events_keep_every_given_column() {
     let copied = insert_many_results_events(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_results_event_by_id(&transaction, TENANT, EVENT, NEW_RESULTS)
+        .await
+        .unwrap();
+    assert_eq!(stored, record);
     let row = transaction
         .query_one(
             "SELECT name, labels, documents, created_at FROM sequent_backend.results_event
@@ -642,7 +653,7 @@ async fn an_empty_results_event_batch_is_accepted_without_a_query() {
     let copied = insert_many_results_events(&transaction, vec![])
         .await
         .unwrap();
-    assert!(copied.is_empty());
+    assert_eq!(copied, 0);
     transaction.rollback().await.unwrap();
 }
 
@@ -657,7 +668,7 @@ async fn inserted_election_results_are_stored_under_the_given_results_event() {
         ..election_result(OTHER_ELECTION)
     };
 
-    let mut inserted = insert_results_elections(
+    let written = insert_results_elections(
         &transaction,
         TENANT,
         EVENT,
@@ -669,7 +680,11 @@ async fn inserted_election_results_are_stored_under_the_given_results_event() {
     )
     .await
     .unwrap();
+    assert_eq!(written, 2);
 
+    let mut inserted = get_event_results_election(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
     inserted.sort_by(|a, b| a.election_id.cmp(&b.election_id));
     let now: DateTime<Local> = now(&transaction).await;
     let expected: Vec<ResultsElection> = inserted
@@ -732,7 +747,7 @@ async fn an_election_result_without_a_voter_percentage_is_stored_but_cannot_be_r
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let error = insert_results_elections(
+    let inserted = insert_results_elections(
         &transaction,
         TENANT,
         EVENT,
@@ -743,9 +758,16 @@ async fn an_election_result_without_a_voter_percentage_is_stored_but_cannot_be_r
         }],
     )
     .await
-    .unwrap_err();
+    .unwrap();
+    assert_eq!(inserted, 1);
+
+    let error = get_event_results_election(&transaction, TENANT, EVENT)
+        .await
+        .unwrap_err();
     assert!(
-        error.chain().any(|cause| cause.is::<WasNull>()),
+        error
+            .to_string()
+            .starts_with("Error converting row to ResultsElection: error deserializing column"),
         "{error:?}"
     );
     assert_eq!(count(&transaction, "results_election").await, 1);
@@ -764,7 +786,7 @@ async fn empty_election_result_batches_are_accepted_without_a_query() {
     let copied = insert_many_results_elections(&transaction, vec![])
         .await
         .unwrap();
-    assert!(inserted.is_empty() && copied.is_empty());
+    assert_eq!((inserted, copied), (0, 0));
     transaction.rollback().await.unwrap();
 }
 
@@ -1150,7 +1172,11 @@ async fn copied_election_results_keep_every_given_column() {
     let copied = insert_many_results_elections(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_election(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored, [record]);
     let row = transaction
         .query_one(
             "SELECT total_voters, total_voters_percent::text, annotations, documents
@@ -1166,195 +1192,525 @@ async fn copied_election_results_keep_every_given_column() {
     transaction.rollback().await.unwrap();
 }
 
+/// AREA's row in RESULTS, with a report and its blank ballots.
+fn area_documents() -> ResultsElectionAreaDocuments {
+    ResultsElectionAreaDocuments {
+        tenant_id: uuid(TENANT),
+        results_event_id: uuid(RESULTS),
+        election_event_id: uuid(EVENT),
+        election_id: uuid(ELECTION),
+        area_id: uuid(AREA),
+        area_name: "North".to_string(),
+        documents: Some(documents()),
+        blank_ballots: Some(12),
+        blank_ballots_percent: Some(0.375),
+    }
+}
+
 #[tokio::test]
-async fn election_area_documents_are_stored_as_a_new_named_area_result() {
+async fn a_batch_of_area_rows_stores_each_area_with_or_without_a_report() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    insert_results_election_area_documents(
+    insert_results_election_areas_documents(
         &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        AREA,
-        "North",
-        &documents(),
-        Some(12),
-        Some(0.375),
+        &[
+            area_documents(),
+            ResultsElectionAreaDocuments {
+                election_id: uuid(OTHER_ELECTION),
+                area_id: uuid(OTHER_AREA),
+                area_name: "South".to_string(),
+                documents: None,
+                blank_ballots: None,
+                blank_ballots_percent: None,
+                ..area_documents()
+            },
+        ],
     )
     .await
     .unwrap();
-    let rows = transaction
+
+    let rows: Vec<Value> = transaction
         .query(
-            "SELECT tenant_id, election_event_id, results_event_id, election_id, area_id,
-                    name, documents, blank_ballots, blank_ballots_percent::text,
-                    created_at = now()
-             FROM sequent_backend.results_election_area",
+            "SELECT to_jsonb(r) - 'id' - 'created_at' - 'last_updated_at' ||
+                    jsonb_build_object(
+                        'blank_ballots_percent', blank_ballots_percent::text,
+                        'stored_at_now', created_at = now() AND last_updated_at = now())
+             FROM sequent_backend.results_election_area AS r ORDER BY area_id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let stored = |election: &str, area: &str, name: &str, results: Value| {
+        let mut row = json!({
+            "tenant_id": TENANT,
+            "election_event_id": EVENT,
+            "results_event_id": RESULTS,
+            "election_id": election,
+            "area_id": area,
+            "name": name,
+            "stored_at_now": true,
+        });
+        row.as_object_mut()
+            .unwrap()
+            .extend(results.as_object().unwrap().clone());
+        row
+    };
+    assert_eq!(
+        rows,
+        [
+            stored(
+                ELECTION,
+                AREA,
+                "North",
+                json!({
+                    "documents": documents_json(),
+                    "blank_ballots": 12,
+                    "blank_ballots_percent": "0.375",
+                }),
+            ),
+            stored(
+                OTHER_ELECTION,
+                OTHER_AREA,
+                "South",
+                json!({
+                    "documents": null,
+                    "blank_ballots": null,
+                    "blank_ballots_percent": null,
+                }),
+            ),
+        ]
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn area_percentages_are_stored_with_their_binary_expansion_and_not_a_number_as_null() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+
+    insert_results_election_areas_documents(
+        &transaction,
+        &[
+            ResultsElectionAreaDocuments {
+                blank_ballots_percent: Some(0.1),
+                ..area_documents()
+            },
+            ResultsElectionAreaDocuments {
+                area_id: uuid(OTHER_AREA),
+                blank_ballots_percent: Some(f64::NAN),
+                ..area_documents()
+            },
+        ],
+    )
+    .await
+    .unwrap();
+
+    let stored: Vec<Option<String>> = transaction
+        .query(
+            "SELECT blank_ballots_percent::text
+             FROM sequent_backend.results_election_area ORDER BY area_id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        stored,
+        [Some("0.1000000000000000055511151231".to_string()), None]
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn more_area_rows_than_a_batch_are_each_stored_once() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    let rows: Vec<ResultsElectionAreaDocuments> = (0..=RESULTS_DOCUMENTS_BATCH_ROWS)
+        .map(|index| ResultsElectionAreaDocuments {
+            area_name: format!("Area {index}"),
+            ..area_documents()
+        })
+        .collect();
+
+    insert_results_election_areas_documents(&transaction, &rows)
+        .await
+        .unwrap();
+
+    let stored = transaction
+        .query_one(
+            "SELECT count(*), count(DISTINCT name) FROM sequent_backend.results_election_area",
             &[],
         )
         .await
         .unwrap();
-    assert_eq!(rows.len(), 1);
-    let row = &rows[0];
-    for (column, id) in [TENANT, EVENT, RESULTS, ELECTION, AREA].iter().enumerate() {
-        assert_eq!(row.get::<_, Uuid>(column), uuid(id), "column {column}");
+    let expected = i64::try_from(rows.len()).unwrap();
+    assert_eq!(
+        (stored.get::<_, i64>(0), stored.get::<_, i64>(1)),
+        (expected, expected)
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_batch_with_an_area_outside_the_event_fails_with_the_database_cause() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+
+    let error = insert_results_election_areas_documents(
+        &transaction,
+        &[
+            area_documents(),
+            ResultsElectionAreaDocuments {
+                area_id: uuid("50000000-0000-4000-8000-000000000009"),
+                ..area_documents()
+            },
+        ],
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Error inserting the results_election_area rows"
+    );
+    assert_eq!(
+        db_state(&error),
+        Some(&SqlState::FOREIGN_KEY_VIOLATION),
+        "{error:?}"
+    );
+    transaction.rollback().await.unwrap();
+}
+
+const DOCUMENT_1: &str = "b0000000-0000-4000-8000-000000000001";
+const DOCUMENT_2: &str = "b0000000-0000-4000-8000-000000000002";
+const DOCUMENT_3: &str = "b0000000-0000-4000-8000-000000000003";
+
+fn new_document(id: &str, annotations: Option<DocumentAnnotations>) -> NewDocument {
+    NewDocument {
+        id: uuid(id),
+        tenant_id: uuid(TENANT),
+        election_event_id: Some(uuid(EVENT)),
+        name: format!("{id}.json"),
+        media_type: "application/json".to_string(),
+        size: 42,
+        annotations,
     }
-    assert_eq!(row.get::<_, String>(5), "North");
-    assert_eq!(row.get::<_, Value>(6), documents_json());
-    assert_eq!(row.get::<_, Option<i32>>(7), Some(12));
-    assert_eq!(row.get::<_, Option<String>>(8).as_deref(), Some("0.375"));
-    assert!(row.get::<_, bool>(9));
+}
+
+#[tokio::test]
+async fn a_batch_of_documents_is_stored_as_one_insert_per_document_does() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    let manifest = DocumentAnnotations {
+        report_manifest: Some(json!({"report_type": "ELECTORAL_RESULTS"})),
+        ..DocumentAnnotations::default()
+    };
+    let batch = [
+        new_document(DOCUMENT_1, Some(manifest)),
+        new_document(DOCUMENT_2, Some(DocumentAnnotations::default())),
+        NewDocument {
+            election_event_id: None,
+            ..new_document(DOCUMENT_3, None)
+        },
+    ];
+
+    insert_documents(&transaction, &batch).await.unwrap();
+    let mut batched = Vec::new();
+    for document in &batch {
+        batched.push(
+            get_document(
+                &transaction,
+                TENANT,
+                document.election_event_id.map(|id| id.to_string()),
+                &document.id.to_string(),
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+        );
+    }
+    let annotations: Vec<Option<Value>> = batched
+        .iter()
+        .map(|document| document.annotations.clone())
+        .collect();
+    assert_eq!(
+        annotations,
+        [
+            Some(json!({"report_manifest": {"report_type": "ELECTORAL_RESULTS"}})),
+            Some(json!({})),
+            None,
+        ]
+    );
+
+    transaction
+        .execute("DELETE FROM sequent_backend.document", &[])
+        .await
+        .unwrap();
+    let mut one_by_one = Vec::new();
+    for document in batch {
+        one_by_one.push(
+            insert_document_with_annotations(
+                &transaction,
+                TENANT,
+                document.election_event_id.map(|id| id.to_string()),
+                &document.name,
+                &document.media_type,
+                document.size,
+                false,
+                Some(document.id.to_string()),
+                document.annotations.as_ref(),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(batched, one_by_one);
     transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn a_blank_ballots_percentage_is_stored_with_its_binary_expansion() {
+async fn a_batch_with_a_document_already_stored_fails_with_the_database_cause() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    insert_results_election_area_documents(
+    let error = insert_documents(
         &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        AREA,
-        "North",
-        &documents(),
-        Some(1),
-        Some(0.1),
+        &[
+            new_document(DOCUMENT_1, None),
+            new_document(DOCUMENT_1, None),
+        ],
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.to_string(), "Error inserting the documents");
+    assert_eq!(
+        db_state(&error),
+        Some(&SqlState::UNIQUE_VIOLATION),
+        "{error:?}"
+    );
+    transaction.rollback().await.unwrap();
+}
+
+const DOCUMENT_4: &str = "b0000000-0000-4000-8000-000000000004";
+const DOCUMENT_5: &str = "b0000000-0000-4000-8000-000000000005";
+const DOCUMENT_6: &str = "b0000000-0000-4000-8000-000000000006";
+const DOCUMENT_7: &str = "b0000000-0000-4000-8000-000000000007";
+
+/// Adds a row that lists `documents` to one of the results tables, whose
+/// other columns are `columns`.
+async fn list_documents(
+    tx: &Transaction<'_>,
+    table: &str,
+    columns: &[(&str, &str)],
+    documents: Value,
+) {
+    let names: String = columns
+        .iter()
+        .map(|(column, _)| format!(", {column}"))
+        .collect();
+    let values: String = columns
+        .iter()
+        .map(|(_, id)| format!(", '{id}'::uuid"))
+        .collect();
+    tx.execute(
+        &format!(
+            "INSERT INTO sequent_backend.{table}
+                 (tenant_id, election_event_id, results_event_id, documents{names})
+             VALUES ('{TENANT}', '{EVENT}', '{RESULTS}', $1{values})"
+        ),
+        &[&documents],
     )
     .await
     .unwrap();
-    let stored: String = transaction
-        .query_one(
-            "SELECT blank_ballots_percent::text FROM sequent_backend.results_election_area",
-            &[],
-        )
-        .await
-        .unwrap()
-        .get(0);
-    assert_eq!(stored, "0.1000000000000000055511151231");
-    transaction.rollback().await.unwrap();
+}
+
+/// The files recorded for RESULTS: document, kind and Post, by document.
+async fn recorded_files(tx: &Transaction<'_>) -> Vec<(String, Option<String>, Option<String>)> {
+    tx.query(
+        "SELECT document_id::text, kind, election_id::text
+         FROM sequent_backend.tally_document_provenance
+         WHERE tenant_id = $1 AND election_event_id = $2 AND results_event_id = $3
+         ORDER BY document_id",
+        &[&uuid(TENANT), &uuid(EVENT), &uuid(RESULTS)],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| (row.get(0), row.get(1), row.get(2)))
+    .collect()
 }
 
 #[tokio::test]
-async fn a_blank_ballots_percentage_that_is_not_a_number_is_stored_as_null() {
+async fn every_stored_file_a_results_row_lists_is_recorded_once_with_its_post() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
-
-    insert_results_election_area_documents(
+    away(&transaction).await;
+    record_tally_results_provenance(
         &transaction,
         TENANT,
-        RESULTS,
         EVENT,
-        ELECTION,
-        AREA,
-        "North",
-        &documents(),
-        Some(0),
-        Some(f64::NAN),
+        RESULTS,
+        SESSION,
+        &[ELECTION.to_string(), OTHER_ELECTION.to_string()],
     )
     .await
     .unwrap();
-    let stored: Option<String> = transaction
-        .query_one(
-            "SELECT blank_ballots_percent::text FROM sequent_backend.results_election_area",
-            &[],
+    insert_documents(
+        &transaction,
+        &[
+            new_document(DOCUMENT_1, None),
+            new_document(DOCUMENT_2, None),
+            new_document(DOCUMENT_3, None),
+            new_document(DOCUMENT_4, None),
+            new_document(DOCUMENT_5, None),
+            NewDocument {
+                election_event_id: Some(uuid(OTHER_EVENT)),
+                ..new_document(DOCUMENT_6, None)
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    transaction
+        .execute(
+            "UPDATE sequent_backend.results_event SET documents = $1
+             WHERE id = $2 AND election_event_id = $3",
+            &[&json!({"tar_gz": DOCUMENT_1}), &uuid(RESULTS), &uuid(EVENT)],
         )
         .await
-        .unwrap()
-        .get(0);
-    assert_eq!(stored, None);
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn storing_election_area_documents_again_adds_another_area_result() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-
-    for _ in 0..2 {
-        insert_results_election_area_documents(
+        .unwrap();
+    list_documents(
+        &transaction,
+        "results_election",
+        &[("election_id", ELECTION)],
+        json!({"html": DOCUMENT_2, "json": null, "pdf": "not-a-document-id"}),
+    )
+    .await;
+    // One file that rows of both Posts list.
+    for election in [ELECTION, OTHER_ELECTION] {
+        list_documents(
             &transaction,
-            TENANT,
-            RESULTS,
-            EVENT,
-            ELECTION,
-            AREA,
-            "North",
-            &documents(),
-            None,
-            None,
+            "results_election_area",
+            &[("election_id", election), ("area_id", AREA)],
+            json!({"html": DOCUMENT_3}),
         )
+        .await;
+    }
+    list_documents(
+        &transaction,
+        "results_election_area",
+        &[("election_id", ELECTION), ("area_id", OTHER_AREA)],
+        Value::Null,
+    )
+    .await;
+    list_documents(
+        &transaction,
+        "results_contest",
+        &[("election_id", ELECTION), ("contest_id", CONTEST)],
+        json!({"json": DOCUMENT_4}),
+    )
+    .await;
+    // Another event's document and one with no row are listed but not stored
+    // for this event.
+    list_documents(
+        &transaction,
+        "results_area_contest",
+        &[
+            ("election_id", ELECTION),
+            ("contest_id", CONTEST),
+            ("area_id", AREA),
+        ],
+        json!({"json": DOCUMENT_5, "html": DOCUMENT_6, "pdf": DOCUMENT_7}),
+    )
+    .await;
+
+    let recorded =
+        record_results_documents_provenance(&transaction, TENANT, EVENT, RESULTS, SESSION)
+            .await
+            .unwrap();
+
+    assert_eq!(recorded, 5);
+    let file = |document: &str, kind: &str, post: Option<&str>| {
+        (
+            document.to_string(),
+            Some(kind.to_string()),
+            post.map(str::to_string),
+        )
+    };
+    let mut files = vec![
+        file(DOCUMENT_1, "tar_gz", None),
+        file(DOCUMENT_2, "html", Some(ELECTION)),
+        file(DOCUMENT_3, "html", None),
+        file(DOCUMENT_4, "json", Some(ELECTION)),
+        file(DOCUMENT_5, "json", Some(ELECTION)),
+    ];
+    assert_eq!(recorded_files(&transaction).await, files);
+
+    // A later run records only its new file.
+    insert_documents(&transaction, &[new_document(DOCUMENT_7, None)])
         .await
         .unwrap();
-    }
-    assert_eq!(count(&transaction, "results_election_area").await, 2);
+    let recorded =
+        record_results_documents_provenance(&transaction, TENANT, EVENT, RESULTS, SESSION)
+            .await
+            .unwrap();
+    assert_eq!(recorded, 1);
+    files.push(file(DOCUMENT_7, "pdf", Some(ELECTION)));
+    assert_eq!(recorded_files(&transaction).await, files);
     transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn election_area_documents_for_an_area_outside_the_event_fail_with_the_database_cause() {
+async fn files_of_results_not_recorded_for_the_tally_session_are_refused() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
-
-    let error = insert_results_election_area_documents(
+    record_tally_results_provenance(
         &transaction,
         TENANT,
-        RESULTS,
         EVENT,
-        ELECTION,
-        "50000000-0000-4000-8000-000000000009",
-        "North",
-        &documents(),
-        None,
-        None,
+        RESULTS,
+        SESSION,
+        &[ELECTION.to_string()],
     )
     .await
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.starts_with("Error inserting into results_election_area: "),
-        "{error}"
-    );
-    assert!(
-        error.contains("results_election_area_tenant_id_election_event_id_area_id_fkey"),
-        "{error}"
-    );
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn election_area_documents_need_a_v4_area_id() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-
-    let error = insert_results_election_area_documents(
+    .unwrap();
+    insert_documents(&transaction, &[new_document(DOCUMENT_1, None)])
+        .await
+        .unwrap();
+    list_documents(
         &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        "area-1",
-        "North",
-        &documents(),
-        None,
-        None,
+        "results_election",
+        &[("election_id", ELECTION)],
+        json!({"html": DOCUMENT_1}),
     )
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.starts_with("Error parsing area_id as UUID: invalid UUID 'area-1'"),
-        "{error}"
-    );
+    .await;
+
+    for (results, session) in [(RESULTS, OTHER_SESSION), (OTHER_RESULTS, SESSION)] {
+        let error =
+            record_results_documents_provenance(&transaction, TENANT, EVENT, results, session)
+                .await
+                .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("Results event {results} is not recorded for tally session {session}")
+        );
+    }
+    assert_eq!(recorded_files(&transaction).await, []);
     transaction.rollback().await.unwrap();
 }
 
@@ -1411,7 +1767,11 @@ async fn copied_election_area_results_keep_every_given_column() {
     let copied = insert_many_results_elections_areas(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_election_area(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored, [record]);
     let row = transaction
         .query_one(
             "SELECT name, blank_ballots_percent::text, documents
@@ -1455,7 +1815,7 @@ async fn an_empty_election_area_batch_is_accepted_without_a_query() {
     let copied = insert_many_results_elections_areas(&transaction, vec![])
         .await
         .unwrap();
-    assert!(copied.is_empty());
+    assert_eq!(copied, 0);
     transaction.rollback().await.unwrap();
 }
 

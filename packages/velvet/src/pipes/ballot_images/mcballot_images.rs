@@ -96,7 +96,7 @@ pub fn qr_encode_choices(contests: &Vec<ContestData>, title: &str) -> String {
 /// and is refused where it is drawn.
 fn contests_in_ballot_order<'a>(
     choices: &'a [DecodedVoteContest],
-    contest_map: &HashMap<String, Contest>,
+    contest_map: &HashMap<String, &Contest>,
 ) -> Vec<&'a DecodedVoteContest> {
     let key = |choice: &DecodedVoteContest| {
         let contest = contest_map.get(&choice.contest_id);
@@ -178,10 +178,10 @@ impl MCBallotImages {
     }
 
     #[instrument(skip_all, err)]
-    fn print_ballot_images(
+    fn print_ballot_images<'c>(
         &self,
         ballots: &[Bridge],
-        contests: &Vec<Contest>,
+        contests: impl IntoIterator<Item = &'c Contest>,
         election_input: &InputElectionConfig,
         pipe_config: &PipeConfigBallotImages,
         area_name: &str,
@@ -199,10 +199,10 @@ impl MCBallotImages {
     /// [`Self::print_ballot_images`] with the signer of the contests' sign
     /// data given, so a test can sign without the ECIES tool.
     #[instrument(skip_all, err)]
-    fn print_ballot_images_signed_by<S>(
+    fn print_ballot_images_signed_by<'c, S>(
         &self,
         ballots: &[Bridge],
-        contests: &Vec<Contest>,
+        contests: impl IntoIterator<Item = &'c Contest>,
         election_input: &InputElectionConfig,
         pipe_config: &PipeConfigBallotImages,
         area_name: &str,
@@ -226,9 +226,9 @@ impl MCBallotImages {
         }
         let mut locators = Vec::new();
 
-        let contest_map: HashMap<String, Contest> = contests
-            .iter()
-            .map(|c| (c.id.to_string(), c.clone()))
+        let contest_map: HashMap<String, &Contest> = contests
+            .into_iter()
+            .map(|contest| (contest.id.to_string(), contest))
             .collect();
         let execution_annotations: Option<HashMap<String, String>> =
             pipe_config.execution_annotations.clone();
@@ -315,7 +315,7 @@ impl MCBallotImages {
                 };
 
                 let cd: ContestData = ContestData {
-                    contest: contest.clone(),
+                    contest: Contest::clone(contest),
                     decoded_choices: choices,
                     undervotes,
                     overvotes,
@@ -615,7 +615,7 @@ impl Pipe for MCBallotImages {
                                 );
                                 let (bytes_pdf, bytes_html) = self.print_ballot_images(
                                     chunk,
-                                    &area_contests.contests,
+                                    area_contests.contests.iter().copied(),
                                     &election_input,
                                     &pipe_config,
                                     &area_contests.area_name,

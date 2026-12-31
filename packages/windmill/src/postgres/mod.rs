@@ -9,6 +9,7 @@ pub mod audit_log_outbox;
 pub mod ballot_box_seal;
 pub mod ballot_publication;
 pub mod ballot_style;
+pub mod batch_insert;
 pub mod candidate;
 pub mod certificate_authority;
 pub mod configuration_packages;

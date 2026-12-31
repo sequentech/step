@@ -427,7 +427,6 @@ impl TallySessions for InMemoryTallyCeremony {
         tenant_id: &str,
         election_event_id: &str,
         tally_session_id: &str,
-        _election_ids: Vec<String>,
     ) -> Result<Option<(TallySessionExecution, TallySession)>> {
         let state = self.state();
         state.check(TallyCall::LastExecutionAndSession)?;

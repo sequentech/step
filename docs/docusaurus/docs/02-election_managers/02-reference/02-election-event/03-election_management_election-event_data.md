@@ -149,6 +149,24 @@ Configure advanced system behaviors for this Election Event.
 - **Ballot Box Seal Policy**:
   - **Seal at close** (default): when voting closes, the ballot box of each area is sealed: a signed hash of its ballots goes to the bulletin board, no ballot can be added, changed or deleted, and voting cannot start again. It cannot be changed after voting has opened. See [Ballot box seal](./20-ballot-box-seal.md).
   - **Do not seal**: voting closes as before.
+- **Convert tally reports to PDF**: **Convert** (default) or **Don't convert**.
+  After each tally, every results report is also converted to PDF and the tally
+  archive is exported with them. The tally writes one report per area and
+  contest, so in an event with many areas this conversion can take longer than
+  the tally itself. With **Don't convert** the reports stay in HTML: the
+  results, the results database and the exported archive are otherwise the same,
+  and the archive simply has no PDFs. Each tally uses the value set when it was
+  created.
+- **Tally reports**: **All reports** (default) or **Without area reports**.
+  Each tally renders one report per contest and one per election, and also one
+  per area and contest, one per area and, when the election generates it, a
+  consolidated report of all areas. In an event with many areas, rendering and
+  storing the reports of each area can take longer than the tally itself. With
+  **Without area reports** the tally renders only the per-contest and
+  per-election reports, which are the same as with **All reports**. Results are
+  still computed and stored for every area, and the results database is
+  complete; areas simply have no report to download or to sign. Each tally uses
+  the value set when it was created.
 - **Voting Portal Countdown Policy**:
   - Define the session timeout duration in seconds.
   - Configure the countdown warning and logout alert thresholds.

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Context, Result};
+use crate::postgres::batch_insert::insert_jsonb_in_chunks;
+use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use ordered_float::NotNan;
@@ -133,7 +134,7 @@ pub async fn update_results_election_documents(
 }
 
 /// Inserts the results of each election into the results event
-/// `results_event_id`, returning the rows inserted.
+/// `results_event_id`, returning how many rows it inserted.
 #[instrument(err, skip(hasura_transaction, elections))]
 pub async fn insert_results_elections(
     hasura_transaction: &Transaction<'_>,
@@ -141,10 +142,11 @@ pub async fn insert_results_elections(
     election_event_id: &str,
     results_event_id: &str,
     elections: Vec<ResultsElection>,
-) -> Result<Vec<ResultsElection>> {
+) -> Result<u64> {
     if elections.is_empty() {
-        return Ok(Vec::new());
+        return Ok(0);
     }
+
     #[derive(Debug, Serialize)]
     pub struct InsertResultsElection {
         pub tenant_id: Uuid,
@@ -163,25 +165,20 @@ pub async fn insert_results_elections(
     let election_event_uuid = parse_uuid_v4(election_event_id)?;
     let results_event_uuid = parse_uuid_v4(results_event_id)?;
 
-    let insert_data: Vec<InsertResultsElection> = elections
-        .iter()
-        .map(|election| {
-            Ok(InsertResultsElection {
-                tenant_id: tenant_uuid,
-                election_event_id: election_event_uuid,
-                results_event_id: results_event_uuid,
-                election_id: parse_uuid_v4(&election.election_id)?,
-                name: election.name.clone(),
-                elegible_census: election.elegible_census,
-                total_voters: election.total_voters,
-                total_voters_percent: election.total_voters_percent.clone().map(|n| n.into()),
-                blank_ballots: election.blank_ballots,
-                blank_ballots_percent: election.blank_ballots_percent.map(|n| n.into()),
-            })
+    let to_insert = |election: &ResultsElection| {
+        Ok(InsertResultsElection {
+            tenant_id: tenant_uuid,
+            election_event_id: election_event_uuid,
+            results_event_id: results_event_uuid,
+            election_id: parse_uuid_v4(&election.election_id)?,
+            name: election.name.clone(),
+            elegible_census: election.elegible_census,
+            total_voters: election.total_voters,
+            total_voters_percent: election.total_voters_percent.map(|n| n.into()),
+            blank_ballots: election.blank_ballots,
+            blank_ballots_percent: election.blank_ballots_percent.map(|n| n.into()),
         })
-        .collect::<Result<Vec<InsertResultsElection>>>()?;
-
-    let json_data = serde_json::to_value(&insert_data)?;
+    };
 
     // Construct the base SQL query
     let sql: &str = "WITH data AS (
@@ -203,24 +200,18 @@ pub async fn insert_results_elections(
         )
         SELECT
             tenant_id, election_event_id, results_event_id, election_id, name, elegible_census, total_voters, total_voters_percent, blank_ballots, blank_ballots_percent
-        FROM data
-        RETURNING *;";
+        FROM data";
 
     info!("SQL statement: {}", sql);
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(&statement, &[&json_data])
-        .await
-        .context("Error inserting the results_election rows")?;
-
-    // Convert rows to ResultsElection instances
-    let values: Vec<ResultsElection> = rows
-        .into_iter()
-        .map(|row| row.try_into().map(|res: ResultsElectionWrapper| res.0))
-        .collect::<Result<Vec<ResultsElection>>>()?;
-
-    Ok(values)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_election",
+        sql,
+        &elections,
+        to_insert,
+    )
+    .await
 }
 
 #[instrument(err)]
@@ -395,38 +386,29 @@ struct InsertableResultsElection {
 pub async fn insert_many_results_elections(
     hasura_transaction: &Transaction<'_>,
     results: Vec<ResultsElection>,
-) -> Result<Vec<ResultsElection>> {
-    if results.is_empty() {
-        return Ok(vec![]);
-    }
+) -> Result<u64> {
+    let to_insert = |r: &ResultsElection| {
+        let documents_json = r.documents.as_ref().map(serde_json::to_value).transpose()?;
 
-    let insertable: Vec<InsertableResultsElection> = results
-        .into_iter()
-        .map(|r| {
-            let documents_json = r.documents.map(|v| serde_json::to_value(&v)).transpose()?;
-
-            Ok(InsertableResultsElection {
-                id: parse_uuid_v4(&r.id)?,
-                tenant_id: parse_uuid_v4(&r.tenant_id)?,
-                election_event_id: parse_uuid_v4(&r.election_event_id)?,
-                election_id: parse_uuid_v4(&r.election_id)?,
-                results_event_id: parse_uuid_v4(&r.results_event_id)?,
-                name: r.name.clone(),
-                elegible_census: r.elegible_census,
-                total_voters: r.total_voters,
-                total_voters_percent: r.total_voters_percent.map(|n| n.into_inner()),
-                blank_ballots: r.blank_ballots,
-                blank_ballots_percent: r.blank_ballots_percent.map(|n| n.into_inner()),
-                created_at: r.created_at,
-                last_updated_at: r.last_updated_at,
-                labels: r.labels.clone(),
-                annotations: r.annotations.clone(),
-                documents: documents_json,
-            })
+        Ok(InsertableResultsElection {
+            id: parse_uuid_v4(&r.id)?,
+            tenant_id: parse_uuid_v4(&r.tenant_id)?,
+            election_event_id: parse_uuid_v4(&r.election_event_id)?,
+            election_id: parse_uuid_v4(&r.election_id)?,
+            results_event_id: parse_uuid_v4(&r.results_event_id)?,
+            name: r.name.clone(),
+            elegible_census: r.elegible_census,
+            total_voters: r.total_voters,
+            total_voters_percent: r.total_voters_percent.map(|n| n.into_inner()),
+            blank_ballots: r.blank_ballots,
+            blank_ballots_percent: r.blank_ballots_percent.map(|n| n.into_inner()),
+            created_at: r.created_at,
+            last_updated_at: r.last_updated_at,
+            labels: r.labels.clone(),
+            annotations: r.annotations.clone(),
+            documents: documents_json,
         })
-        .collect::<Result<_>>()?;
-
-    let json_data = serde_json::to_value(&insertable)?;
+    };
 
     let sql = r#"
         WITH data AS (
@@ -462,20 +444,15 @@ pub async fn insert_many_results_elections(
             total_voters_percent, blank_ballots, blank_ballots_percent,
             created_at, last_updated_at,
             labels, annotations, documents
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows = hasura_transaction.query(&statement, &[&json_data]).await?;
-
-    let inserted = rows
-        .into_iter()
-        .map(|row| {
-            let wrapper: ResultsElectionWrapper = row.try_into()?;
-            Ok(wrapper.0)
-        })
-        .collect::<Result<Vec<ResultsElection>>>()?;
-
-    Ok(inserted)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_election",
+        sql,
+        &results,
+        to_insert,
+    )
+    .await
 }

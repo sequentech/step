@@ -41,6 +41,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Copies a folder's files and subfolders.
 fn copy_dir(from: &Path, to: &Path) -> AnyhowResult<()> {
@@ -340,9 +341,11 @@ pub async fn generate_template_document(
     )
     .await?;
 
-    let tally_path = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+    let tally_path = Arc::new(extract_archive_to_temp_dir(tar_gz_file.path(), false)?);
+    drop(tar_gz_file);
 
-    let tally_path_path = tally_path.into_path();
+    // `tally_path` removes the extracted tally when this function returns.
+    let tally_path_path = tally_path.path().to_path_buf();
 
     let pipe_name = if contest_encryption_policy == ContestEncryptionPolicy::MULTIPLE_CONTESTS {
         PipeNameOutputDir::MCBallotImages
@@ -373,7 +376,7 @@ pub async fn generate_template_document(
     )
     .await?;
 
-    call_velvet(tally_path_path.clone(), &first_pipe_id).await?;
+    call_velvet(&tally_path, &first_pipe_id).await?;
 
     // One Post or All Posts, and one country's areas in each, as the
     // transmission report's scopes (TOR 6.6.3, meta#15669).

@@ -20,7 +20,7 @@ use sequent_core::types::ceremonies::{
 use serde::{Deserialize, Serialize};
 use serde_json;
 use std::cmp;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
 use tracing::{info, instrument};
 
@@ -155,13 +155,13 @@ pub struct CandidateOutcome {
     pub percentage: f64,
 }
 
-type CandidatesOutcomes = HashMap<String, CandidateOutcome>;
+type CandidatesOutcomes = BTreeMap<String, CandidateOutcome>;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct CandidatesStatus(pub HashMap<String, ECandidateStatus>);
+pub struct CandidatesStatus(pub BTreeMap<String, ECandidateStatus>);
 
 impl Deref for CandidatesStatus {
-    type Target = HashMap<String, ECandidateStatus>;
+    type Target = BTreeMap<String, ECandidateStatus>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -176,7 +176,7 @@ impl DerefMut for CandidatesStatus {
 impl CandidatesStatus {
     #[instrument(skip_all)]
     fn initialize_candidates_wins(&self) -> CandidatesOutcomes {
-        let mut candidates_wins: CandidatesOutcomes = HashMap::new();
+        let mut candidates_wins: CandidatesOutcomes = BTreeMap::new();
         for (candidate_id, status) in self.0.iter() {
             if status.is_active() {
                 candidates_wins.insert(
@@ -239,7 +239,7 @@ impl RunoffStatus {
     #[instrument(skip_all)]
     pub fn initialize_runoff(contest: &Contest) -> RunoffStatus {
         let max_rounds = contest.candidates.len() as u64 + 1; // At least 1 candidate is eliminated per round
-        let mut candidates_status = CandidatesStatus(HashMap::new());
+        let mut candidates_status = CandidatesStatus(BTreeMap::new());
         let mut name_references = vec![];
         for candidate in &contest.candidates {
             candidates_status.insert(candidate.id.clone(), ECandidateStatus::Active);
@@ -1310,6 +1310,34 @@ mod tests {
                 matches!(result, Err(Error::UnexpectedError(_))),
                 "{second_choice}: {result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_runoff_lists_tied_candidates_in_the_same_order_on_every_run() {
+        let mut votes = unweighted_votes(&["x"], 2);
+        votes.extend(unweighted_votes(&["y"], 1));
+        votes.extend(unweighted_votes(&["z"], 1));
+
+        let first = run_ranked(&votes);
+        let ids = |references: &[CandidateReference]| {
+            references
+                .iter()
+                .map(|reference| reference.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&first.name_references), ["x", "y", "z"]);
+        assert_eq!(
+            ids(first.rounds[0]
+                .eliminated_candidates
+                .as_deref()
+                .expect("round 1 eliminates the tied candidates")),
+            ["y", "z"]
+        );
+        let first = serde_json::to_value(&first).expect("runoff serializes");
+        for _ in 0..20 {
+            let again = serde_json::to_value(run_ranked(&votes)).expect("runoff serializes");
+            assert_eq!(again, first);
         }
     }
 }

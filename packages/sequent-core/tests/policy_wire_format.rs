@@ -342,6 +342,14 @@ fn encrypted_ballot_layout_policies_keep_their_published_wire_values() {
         "not-included",
         1,
     );
+    assert_policy_wire(TallyPdfPolicy::ENABLED, "enabled", 0);
+    assert_policy_wire(TallyPdfPolicy::DISABLED, "disabled", 1);
+    assert_policy_wire(TallyReportsPolicy::ALL, "all", 0);
+    assert_policy_wire(
+        TallyReportsPolicy::NO_AREA_REPORTS,
+        "no-area-reports",
+        1,
+    );
     assert_policy_wire(DeclineToVotePolicy::DISABLED, "disabled", 0);
     assert_policy_wire(DeclineToVotePolicy::ENABLED, "enabled", 1);
     assert_policy_wire(BlankBallotsPolicy::DISABLED, "disabled", 0);

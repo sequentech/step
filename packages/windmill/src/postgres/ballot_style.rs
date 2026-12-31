@@ -9,6 +9,7 @@ use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::BallotStyle;
 use tokio_postgres::row::Row;
+use tokio_postgres::Portal;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -202,6 +203,27 @@ pub async fn export_event_ballot_styles(
     Ok(results)
 }
 
+/// The published ballot styles of the elections: see
+/// [`get_ballot_styles_by_elections`].
+const PUBLISHED_BALLOT_STYLES_QUERY: &str = r#"
+            SELECT
+                style.*
+            FROM
+                sequent_backend.ballot_style AS style
+            JOIN sequent_backend.ballot_publication AS publication ON
+                publication.id = style.ballot_publication_id AND
+                publication.tenant_id = style.tenant_id AND
+                publication.election_event_id = style.election_event_id
+            WHERE
+                style.tenant_id = $1 AND
+                style.election_event_id = $2 AND
+                style.election_id = ANY($3) AND
+                style.deleted_at IS NULL AND
+                publication.is_generated IS TRUE AND
+                publication.published_at IS NOT NULL AND
+                publication.deleted_at IS NULL;
+            "#;
+
 /// The published ballot styles of the elections. A style counts as published
 /// when its publication is generated, published and not deleted: generating a
 /// publication inserts its styles before it is published, so a style that is
@@ -219,26 +241,7 @@ pub async fn get_ballot_styles_by_elections(
         .collect::<Result<_, _>>()?;
 
     let query: tokio_postgres::Statement = hasura_transaction
-        .prepare(
-            r#"
-            SELECT
-                style.*
-            FROM
-                sequent_backend.ballot_style AS style
-            JOIN sequent_backend.ballot_publication AS publication ON
-                publication.id = style.ballot_publication_id AND
-                publication.tenant_id = style.tenant_id AND
-                publication.election_event_id = style.election_event_id
-            WHERE
-                style.tenant_id = $1 AND
-                style.election_event_id = $2 AND
-                style.election_id = ANY($3) AND
-                style.deleted_at IS NULL AND
-                publication.is_generated IS TRUE AND
-                publication.published_at IS NOT NULL AND
-                publication.deleted_at IS NULL;
-            "#,
-        )
+        .prepare(PUBLISHED_BALLOT_STYLES_QUERY)
         .await
         .map_err(|err| anyhow!("Error preparing statement: {}", err))?;
 
@@ -264,6 +267,84 @@ pub async fn get_ballot_styles_by_elections(
         .map_err(|err| anyhow!("Error collecting ballot styles: {}", err))?;
 
     Ok(results)
+}
+
+/// The rows of [`get_ballot_styles_by_elections`], read a page at a time
+/// through a portal of the same statement, so they come in the same order
+/// and a caller never holds every `ballot_eml` of a large event at once.
+pub struct PublishedBallotStylePages {
+    portal: Portal,
+    page_size: i32,
+    done: bool,
+}
+
+impl PublishedBallotStylePages {
+    #[instrument(skip(hasura_transaction), err)]
+    pub async fn open(
+        hasura_transaction: &Transaction<'_>,
+        tenant_id: &str,
+        election_event_id: &str,
+        authorized_election_ids: &[String],
+        page_size: i32,
+    ) -> Result<Self> {
+        let authorized_election_ids_uuids: Vec<Uuid> = authorized_election_ids
+            .iter()
+            .map(|id| parse_uuid_v4(id))
+            .collect::<Result<_, _>>()?;
+
+        let query: tokio_postgres::Statement = hasura_transaction
+            .prepare(PUBLISHED_BALLOT_STYLES_QUERY)
+            .await
+            .map_err(|err| anyhow!("Error preparing statement: {}", err))?;
+
+        let portal = hasura_transaction
+            .bind(
+                &query,
+                &[
+                    &parse_uuid_v4(tenant_id)?,
+                    &parse_uuid_v4(election_event_id)?,
+                    &authorized_election_ids_uuids,
+                ],
+            )
+            .await
+            .map_err(|err| anyhow!("Error executing query: {}", err))?;
+
+        Ok(PublishedBallotStylePages {
+            portal,
+            page_size: page_size.max(1),
+            done: false,
+        })
+    }
+
+    /// The next rows, or `None` once every row was returned.
+    #[instrument(skip_all, err)]
+    pub async fn next_page(
+        &mut self,
+        hasura_transaction: &Transaction<'_>,
+    ) -> Result<Option<Vec<BallotStyle>>> {
+        if self.done {
+            return Ok(None);
+        }
+        let rows: Vec<Row> = hasura_transaction
+            .query_portal(&self.portal, self.page_size)
+            .await
+            .map_err(|err| anyhow!("Error executing query: {}", err))?;
+        // A page shorter than asked for is the last one.
+        self.done = rows.len() < self.page_size as usize;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+
+        let page = rows
+            .into_iter()
+            .map(|row| -> Result<BallotStyle> {
+                row.try_into()
+                    .map(|res: BallotStyleWrapper| -> BallotStyle { res.0 })
+            })
+            .collect::<Result<Vec<BallotStyle>>>()
+            .map_err(|err| anyhow!("Error collecting ballot styles: {}", err))?;
+        Ok(Some(page))
+    }
 }
 
 #[instrument(skip(hasura_transaction), err)]

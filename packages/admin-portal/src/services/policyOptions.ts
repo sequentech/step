@@ -20,3 +20,13 @@ export const policyOptions = <T extends string>(
         id: value,
         name: translate(`${labelKeyPrefix}.${value}`),
     }))
+
+/**
+ * The `format` of a select input for a policy the record may not have: the
+ * input then shows `defaultPolicy`, and the save doesn't add the key unless a
+ * value is chosen.
+ */
+export const policyOrDefault =
+    <T extends string>(defaultPolicy: T) =>
+    (value: unknown): unknown =>
+        value ?? defaultPolicy

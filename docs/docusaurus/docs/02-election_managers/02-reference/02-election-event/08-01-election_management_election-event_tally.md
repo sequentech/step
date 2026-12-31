@@ -85,7 +85,9 @@ After tally completion, results become available under the **Tally** tab:
 - **View Results**: Click the View Results button for each Election.
 - **Columns**: Enable or disable columns as needed for clarity.
 - **Elections Tally Progress**: Monitor status (e.g., “In Progress,” “Success”).
-- **Logs**: Access detailed logs for auditing and troubleshooting.
+- **Logs**: Access detailed logs for auditing and troubleshooting. Each step of
+  every tally board has its own line. A tally with more than 1,000 boards shows
+  instead how many of them have reached each step.
 - **General Information**: Displays tally date, total voter participation, etc.
 - **Results and Participation**: Detailed breakdown by Areas, Contests, and Elections.
 

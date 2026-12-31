@@ -7,8 +7,8 @@ use crate::{
         BatchAnonymityPolicy, Contest, ContestEncryptionPolicy,
         ContestPresentation, DecodedBallotsInclusionPolicy,
         DelegatedVotingPolicy, ElectionEventPresentation, ElectionPresentation,
-        I18nContent, LanguageDetectionPolicy, VotingPortalDateTimeFormat,
-        WeightedVotingPolicy,
+        I18nContent, LanguageDetectionPolicy, TallyPdfPolicy,
+        TallyReportsPolicy, VotingPortalDateTimeFormat, WeightedVotingPolicy,
     },
     serialization::deserialize_with_path::deserialize_value,
     types::hasura::core::{Election, ElectionEvent},
@@ -93,6 +93,18 @@ impl ElectionEvent {
     pub fn get_batch_anonymity_policy(&self) -> BatchAnonymityPolicy {
         parse_presentation::<ElectionEventPresentation>(&self.presentation)
             .and_then(|p| p.batch_anonymity_policy)
+            .unwrap_or_default()
+    }
+
+    pub fn get_tally_pdf_policy(&self) -> TallyPdfPolicy {
+        parse_presentation::<ElectionEventPresentation>(&self.presentation)
+            .and_then(|p| p.tally_pdf_policy)
+            .unwrap_or_default()
+    }
+
+    pub fn get_tally_reports_policy(&self) -> TallyReportsPolicy {
+        parse_presentation::<ElectionEventPresentation>(&self.presentation)
+            .and_then(|p| p.tally_reports_policy)
             .unwrap_or_default()
     }
 
@@ -182,7 +194,10 @@ impl Name for Contest {
 
 #[cfg(test)]
 mod tests {
-    use crate::ballot::{BatchAnonymityPolicy, VotingPortalDateTimeFormat};
+    use crate::ballot::{
+        BatchAnonymityPolicy, TallyPdfPolicy, TallyReportsPolicy,
+        VotingPortalDateTimeFormat,
+    };
     use crate::types::hasura::core::ElectionEvent;
 
     fn election_event_with_presentation(
@@ -275,5 +290,37 @@ mod tests {
                 })));
             assert_eq!(event.get_batch_anonymity_policy(), expected);
         }
+    }
+
+    #[test]
+    fn tally_policies_default_when_absent_or_unknown() {
+        for presentation in [
+            None,
+            Some(serde_json::json!({})),
+            Some(serde_json::json!({
+                "tally_pdf_policy": "a-newer-policy",
+                "tally_reports_policy": "a-newer-policy",
+            })),
+        ] {
+            let event = election_event_with_presentation(presentation);
+            assert_eq!(event.get_tally_pdf_policy(), TallyPdfPolicy::ENABLED);
+            assert_eq!(
+                event.get_tally_reports_policy(),
+                TallyReportsPolicy::ALL
+            );
+        }
+    }
+
+    #[test]
+    fn tally_policies_read_the_chosen_value() {
+        let event = election_event_with_presentation(Some(serde_json::json!({
+            "tally_pdf_policy": "disabled",
+            "tally_reports_policy": "no-area-reports",
+        })));
+        assert_eq!(event.get_tally_pdf_policy(), TallyPdfPolicy::DISABLED);
+        assert_eq!(
+            event.get_tally_reports_policy(),
+            TallyReportsPolicy::NO_AREA_REPORTS
+        );
     }
 }

@@ -1,65 +1,41 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::encrypter::{
-    encrypt_directory_contents, encrypt_directory_contents_sql, get_file_report_type,
-    traversal_encrypt_files, traversal_find_secrets_for_files,
-};
-use super::renamer::rename_folders;
-use crate::postgres::document::get_document;
-use crate::postgres::keys_ceremony::get_keys_ceremony_by_id;
-use crate::postgres::reports::Report;
-use crate::postgres::reports::{get_reports_by_election_event_id, ReportType};
-use crate::postgres::results_election_area::insert_results_election_area_documents;
-use crate::postgres::signing::get_signing_rule;
-use crate::services::ceremonies::renamer::*;
-use crate::{
-    postgres::{
-        results_area_contest::update_results_area_contest_documents,
-        results_contest::update_results_contest_documents,
-        results_election::update_results_election_documents,
-        results_event::update_results_event_documents,
-    },
-    services::{
-        compress::create_archive_from_folder,
-        documents::{upload_and_return_document, upload_and_return_document_with_annotations},
-        folders::copy_to_temp_dir,
-        reports::generation::{
-            folder_annotations, log_sealed_manifests, seal_tally_outputs, ReportRequester,
-        },
-    },
-};
-use anyhow::{anyhow, Context, Result};
-use deadpool_postgres::Transaction;
-use rusqlite::Transaction as SqliteTransaction;
-use sequent_core::services::translations::Name;
-use sequent_core::sqlite::results_area_contest::update_results_area_contest_documents_sqlite;
-use sequent_core::sqlite::results_contest::update_results_contest_documents_sqlite;
-use sequent_core::sqlite::results_election::update_results_election_documents_sqlite;
-use sequent_core::sqlite::results_election_area::create_results_election_area_sqlite;
-use sequent_core::sqlite::results_event::update_results_event_documents_sqlite;
-use sequent_core::types::ceremonies::{CeremoniesPolicy, KeysCeremonyExecutionStatus, TallyType};
-use sequent_core::types::hasura::core::Area;
-use sequent_core::types::results::ResultDocuments;
-use sequent_core::util::temp_path::get_file_size;
-use std::{
-    cmp,
-    collections::HashMap,
-    fs,
-    path::{Path, PathBuf},
-};
-use tokio::task;
-use tracing::instrument;
-use velvet::pipes::generate_reports::{
-    BasicArea, ElectionReportDataComputed, ReportDataComputed, OUTPUT_ALL_AREAS_HTML,
-    OUTPUT_ALL_AREAS_JSON, OUTPUT_HTML, OUTPUT_JSON, OUTPUT_PDF,
-};
-use velvet::pipes::pipe_inputs::{PREFIX_ALL_AREAS, PREFIX_CONTEST, PREFIX_ELECTION};
-use velvet::pipes::report_manifest::read_folder_manifest;
-use voting_crypto::hash::hash_b64;
 
+//! Stores the documents of a tally's results: the reports of each election,
+//! contest and area, and the archives of the tally's folder.
+
+use super::document_uploads::{
+    AbortOnDrop, DocumentSink, DocumentUpload, DocumentUploader, S3DocumentSink, UploadLimits,
+    UploadTotals,
+};
+use super::encrypter::{get_file_report_type, report_encryption_password, TallyFileEncryption};
+use super::renamer::{resolve_display_name, take_first_n_chars, FOLDER_MAX_CHARS};
+use super::tally_archives::{
+    build_and_upload_tally_archives, TallyArchivesJob, UploadedTallyArchives,
+    TALLY_ARCHIVE_MEDIA_TYPE, TALLY_ARCHIVE_NAME,
+};
 use crate::domain::tally_ceremony::{EXECUTER_USERNAME_ANNOTATION, EXECUTER_USER_ID_ANNOTATION};
+use crate::postgres::document::{insert_documents, NewDocument};
+use crate::postgres::keys_ceremony::get_keys_ceremony_by_id;
+use crate::postgres::reports::{get_reports_by_election_event_id, ReportType};
+use crate::postgres::results_area_contest::{
+    get_results_area_contest_ids, update_results_area_contest_documents_by_id, AreaContestKey,
+    RESULTS_DOCUMENTS_BATCH_ROWS,
+};
+use crate::postgres::results_contest::{
+    get_results_contest_ids, update_results_contest_documents_by_id, ContestKey,
+};
+use crate::postgres::results_election::update_results_election_documents;
+use crate::postgres::results_election_area::{
+    insert_results_election_areas_documents, ResultsElectionAreaDocuments,
+};
+use crate::postgres::results_event::update_results_event_documents;
+use crate::postgres::signing::get_signing_rule;
 use crate::postgres::tally_session::get_tally_session_by_id;
+use crate::services::reports::generation::{
+    folder_annotations, log_sealed_manifests, seal_tally_outputs, ReportRequester,
+};
 use crate::services::signing::actions::reports::{
     hold_tally_report, ChromiumReportRenderer, ReportRenderer, TallyReport, TallyRequester,
 };
@@ -67,703 +43,268 @@ use crate::services::signing::guard::effective_rule;
 use crate::services::signing::operational_policy::{
     direct_hsm_approval_build, verified_automated_zero_report,
 };
-use crate::services::signing::pdf::RevisionStore;
-use crate::services::signing::pdf::{tally_signing_action, S3RevisionStore};
+use crate::services::signing::pdf::{tally_signing_action, RevisionStore, S3RevisionStore};
 use crate::tasks::render_document_pdf::tally_pdf_options;
+use anyhow::{anyhow, Context, Result};
+use deadpool_postgres::Transaction;
+use ordered_float::NotNan;
+use rusqlite::Transaction as SqliteTransaction;
+use sequent_core::ballot::{Contest, TallyReportsPolicy};
+use sequent_core::services::s3;
+use sequent_core::services::translations::Name;
+use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::signing::SigningAction;
+use sequent_core::sqlite::results_area_contest::{
+    get_results_area_contest_rowids_sqlite, update_results_area_contest_documents_by_rowid_sqlite,
+};
+use sequent_core::sqlite::results_contest::update_results_contest_documents_sqlite;
+use sequent_core::sqlite::results_election::update_results_election_documents_sqlite;
+use sequent_core::sqlite::results_election_area::{
+    create_results_election_areas_sqlite, ResultsElectionAreaSqliteRow,
+};
+use sequent_core::sqlite::results_event::update_results_event_documents_sqlite;
+use sequent_core::types::ceremonies::{CeremoniesPolicy, KeysCeremonyExecutionStatus, TallyType};
+use sequent_core::types::hasura::core::{Area, DocumentAnnotations};
+use sequent_core::types::results::ResultDocuments;
 use sequent_core::types::templates::PrintToPdfOptionsLocal;
+use std::{
+    cmp,
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
+use tracing::{info, instrument};
 use uuid::Uuid;
+use velvet::pipes::generate_reports::{
+    ElectionReportDataComputed, ElectionResults, ReportDataComputed, OUTPUT_ALL_AREAS_HTML,
+    OUTPUT_ALL_AREAS_JSON, OUTPUT_HTML, OUTPUT_JSON, OUTPUT_PDF,
+};
+use velvet::pipes::pipe_inputs::{
+    InputAreaConfig, PREFIX_ALL_AREAS, PREFIX_AREA, PREFIX_CONTEST, PREFIX_ELECTION,
+};
+use velvet::pipes::report_manifest::{read_folder_manifest, SealedManifests};
+use voting_crypto::hash::hash_b64;
 
 pub const MIME_PDF: &str = "application/pdf";
 pub const MIME_JSON: &str = "application/json";
 pub const MIME_HTML: &str = "text/html";
 
-pub type ResultDocumentPaths = ResultDocuments;
+/// Results rows whose documents are written to the databases together.
+const SAVE_BATCH_ROWS: usize = 500;
 
-#[instrument(err, skip_all)]
-async fn generic_save_documents(
-    document_paths: &ResultDocumentPaths,
-    tenant_id: &str,
-    election_event_id: &str,
-    hasura_transaction: &Transaction<'_>,
-    tally_type_enum: TallyType,
-) -> Result<ResultDocuments> {
-    let mut documents: ResultDocuments = Default::default();
-
-    // Retrieve reports
-    let all_reports =
-        get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
-            .await
-            .map_err(|err| anyhow!("Error getting reports: {err:?}"))?;
-
-    let report_type = get_file_report_type(&tally_type_enum.to_string())
-        .context("Error getting file report type")?;
-
-    documents.pdf = process_and_upload_document(
-        hasura_transaction,
-        document_paths.pdf.clone(),
-        MIME_PDF,
-        OUTPUT_PDF,
-        &all_reports,
-        report_type.clone(),
-        tenant_id,
-        election_event_id,
-    )
-    .await?;
-
-    documents.json = process_and_upload_document(
-        hasura_transaction,
-        document_paths.json.clone(),
-        MIME_JSON,
-        OUTPUT_JSON,
-        &all_reports,
-        report_type.clone(),
-        tenant_id,
-        election_event_id,
-    )
-    .await?;
-
-    documents.html = process_and_upload_document(
-        hasura_transaction,
-        document_paths.html.clone(),
-        MIME_HTML,
-        OUTPUT_HTML,
-        &all_reports,
-        report_type.clone(),
-        tenant_id,
-        election_event_id,
-    )
-    .await?;
-
-    if (document_paths.all_areas_html.is_some()) {
-        documents.all_areas_html = process_and_upload_document(
-            hasura_transaction,
-            document_paths.all_areas_html.clone(),
-            MIME_HTML,
-            OUTPUT_ALL_AREAS_HTML,
-            &all_reports,
-            report_type.clone(),
-            tenant_id,
-            election_event_id,
-        )
-        .await?;
-    }
-    if (document_paths.all_areas_json.is_some()) {
-        documents.all_areas_json = process_and_upload_document(
-            hasura_transaction,
-            document_paths.all_areas_json.clone(),
-            MIME_HTML,
-            OUTPUT_ALL_AREAS_JSON,
-            &all_reports,
-            report_type.clone(),
-            tenant_id,
-            election_event_id,
-        )
-        .await?;
-    }
-
-    Ok(documents)
+/// A file of a report that is stored as a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResultDocumentKind {
+    Pdf,
+    Json,
+    Html,
+    AllAreasHtml,
+    AllAreasJson,
 }
 
-// Helper function for processing and uploading a document
-#[instrument(err, skip(hasura_transaction, all_reports))]
-async fn process_and_upload_document(
-    hasura_transaction: &Transaction<'_>,
-    path_option: Option<String>,
-    mime_type: &str,
-    output_type: &str,
-    all_reports: &Vec<Report>,
-    report_type: Option<ReportType>,
-    tenant_id: &str,
-    election_event_id: &str,
-) -> Result<Option<String>> {
-    if let Some(mut path) = path_option {
-        // A file stored as the tally wrote it says which hash manifest
-        // lists it: a PDF rendered from it later is stamped with the same.
-        let written = path.clone();
-        // Encrypt the file if necessary before uploading
-        if let Some(report_type) = report_type {
-            path = encrypt_directory_contents_sql(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                None,
-                report_type,
-                &path,
-                all_reports,
-            )
-            .await
-            .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
+impl ResultDocumentKind {
+    /// Those of an election's report.
+    const ALL: [Self; 5] = [
+        Self::Pdf,
+        Self::Json,
+        Self::Html,
+        Self::AllAreasHtml,
+        Self::AllAreasJson,
+    ];
+    /// Those of a contest's report, or an area's.
+    const REPORT: [Self; 3] = [Self::Pdf, Self::Json, Self::Html];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pdf => OUTPUT_PDF,
+            Self::Json => OUTPUT_JSON,
+            Self::Html => OUTPUT_HTML,
+            Self::AllAreasHtml => OUTPUT_ALL_AREAS_HTML,
+            Self::AllAreasJson => OUTPUT_ALL_AREAS_JSON,
         }
-
-        let file_size = get_file_size(&path)?;
-        let annotations = if path == written {
-            folder_annotations(Path::new(&written))?
-        } else {
-            Default::default()
-        };
-
-        let document = upload_and_return_document_with_annotations(
-            hasura_transaction,
-            &path,
-            file_size,
-            mime_type,
-            tenant_id,
-            Some(election_event_id.to_string()),
-            output_type,
-            None,
-            false,
-            &annotations,
-        )
-        .await?;
-
-        return Ok(Some(document.id));
     }
-    Ok(None)
+
+    fn media_type(self) -> &'static str {
+        match self {
+            Self::Pdf => MIME_PDF,
+            Self::Json => MIME_JSON,
+            Self::Html | Self::AllAreasHtml | Self::AllAreasJson => MIME_HTML,
+        }
+    }
+
+    /// Where the file is in the folder of its report.
+    fn path(self, report_folder: &Path) -> PathBuf {
+        match self {
+            Self::Pdf | Self::Json | Self::Html => report_folder.join(self.name()),
+            Self::AllAreasHtml | Self::AllAreasJson => {
+                report_folder.join(PREFIX_ALL_AREAS).join(self.name())
+            }
+        }
+    }
 }
 
-pub trait GenerateResultDocuments {
-    fn get_document_paths(
-        &self,
-        area_id: Option<String>,
-        base_path: &PathBuf,
-    ) -> ResultDocumentPaths;
-    async fn save_documents(
-        &self,
-        hasura_transaction: &Transaction<'_>,
-        tenant_id: &str,
-        election_event_id: &str,
-        document_paths: &ResultDocumentPaths,
-        results_event_id: &str,
-        rename_map: Option<HashMap<String, String>>,
-        tally_type_enum: TallyType,
-        sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
-    ) -> Result<ResultDocuments>;
-}
+/// The ids of a report's documents, by kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DocumentIds([Option<Uuid>; ResultDocumentKind::ALL.len()]);
 
-impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
-    #[instrument(skip_all, name = "Vec<ElectionReportDataComputed>::get_document_paths")]
-    fn get_document_paths(
-        &self,
-        area_id: Option<String>,
-        base_path: &PathBuf,
-    ) -> ResultDocumentPaths {
-        ResultDocumentPaths {
-            json: None,
-            pdf: None,
-            html: None,
-            tar_gz: Some(base_path.display().to_string()),
+impl DocumentIds {
+    fn set(&mut self, kind: ResultDocumentKind, id: Uuid) {
+        self.0[kind as usize] = Some(id);
+    }
+
+    fn to_documents(self) -> ResultDocuments {
+        let id = |kind: ResultDocumentKind| self.0[kind as usize].map(|id| id.to_string());
+        ResultDocuments {
+            json: id(ResultDocumentKind::Json),
+            pdf: id(ResultDocumentKind::Pdf),
+            html: id(ResultDocumentKind::Html),
+            tar_gz: None,
             tar_gz_original: None,
             tar_gz_pdfs: None,
-            all_areas_html: None,
-            all_areas_json: None,
+            all_areas_html: id(ResultDocumentKind::AllAreasHtml),
+            all_areas_json: id(ResultDocumentKind::AllAreasJson),
         }
     }
+}
 
-    #[instrument(
-        skip(self, rename_map),
-        err,
-        name = "Vec<ElectionReportDataComputed>::save_documents"
-    )]
-    async fn save_documents(
-        &self,
-        hasura_transaction: &Transaction<'_>,
-        tenant_id: &str,
-        election_event_id: &str,
-        document_paths: &ResultDocumentPaths,
-        results_event_id: &str,
-        rename_map: Option<HashMap<String, String>>,
-        tally_type_enum: TallyType,
-        sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
-    ) -> Result<ResultDocuments> {
-        let tenant_id_clone = tenant_id.to_string();
-        let election_event_id_clone = election_event_id.to_string();
-        let elections_ids_clone = self
-            .iter()
-            .map(|el| el.election_id.clone())
-            .collect::<Vec<_>>();
+/// A row of the results tables that lists the documents of its report.
+#[derive(Debug, Clone)]
+enum ResultsRow<'a> {
+    Election {
+        election_id: Uuid,
+        json_hash: String,
+    },
+    Contest {
+        election_id: Uuid,
+        contest_id: Uuid,
+    },
+    AreaContest {
+        election_id: Uuid,
+        contest_id: Uuid,
+        area_id: Uuid,
+    },
+    ElectionArea {
+        election_id: Uuid,
+        area_id: Uuid,
+        area_name: &'a str,
+        blank_ballots: Option<i32>,
+        blank_ballots_percent: Option<f64>,
+    },
+}
 
-        let dir_report_type = get_file_report_type(&tally_type_enum.to_string())?
-            .context("Error getting file report type")?;
+/// A results row and its documents, or `None` when the tally renders no
+/// report for it.
+type RowDocuments<'a> = (ResultsRow<'a>, Option<DocumentIds>);
 
-        if let Some(tar_gz_path) = document_paths.clone().tar_gz {
-            // compressed file with the tally
-            // PART 1: original zip
-            // Spawn the task
-            let tar_gz_path_clone = tar_gz_path.clone();
-            let original_handle = tokio::task::spawn_blocking(move || {
-                let path = Path::new(&tar_gz_path_clone);
-                // The hash manifests list what is archived: a report held
-                // for its signatures is not.
-                let sealed = seal_tally_outputs(path)?;
-                create_archive_from_folder(&path, false).map(|archive| (archive, sealed))
-            });
+fn documents_of(rows: &[RowDocuments<'_>]) -> Vec<ResultDocuments> {
+    rows.iter()
+        .map(|(_, ids)| ids.unwrap_or_default().to_documents())
+        .collect()
+}
 
-            // Await the result
-            let (original_result, sealed) = original_handle.await??;
-            log_sealed_manifests(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &sealed,
-                &ReportRequester::default(),
-            )
-            .await?;
+/// The blank ballots of each area of an election, stored with the area's
+/// documents.
+#[derive(Debug, Default)]
+pub struct AreaBlankBallots(HashMap<(Uuid, Uuid), Option<BlankBallots>>);
 
-            let (_original_tarfile_temp_path, original_tarfile_path, original_tarfile_size) =
-                original_result;
+#[derive(Debug, Clone, Copy)]
+struct BlankBallots {
+    count: u64,
+    total_votes: u64,
+}
 
-            let report_tenant_id = &self[0].reports[0].tenant_id;
-            let report_election_event_id = &self[0].reports[0].election_event_id;
-
-            let all_reports =
-                get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
-                    .await?;
-            let all_reports_clone = all_reports.clone();
-
-            // Encrypt the tar.gz folder if necessary before uploading
-            let mut upload_path = original_tarfile_path.clone();
-            upload_path = encrypt_directory_contents_sql(
-                hasura_transaction,
-                &tenant_id,
-                &election_event_id,
-                Some(elections_ids_clone.clone()),
-                dir_report_type.clone(),
-                &original_tarfile_path,
-                &all_reports,
-            )
-            .await
-            .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-
-            // upload binary data into a document (s3 and hasura)
-            let original_document = upload_and_return_document(
-                hasura_transaction,
-                &upload_path,
-                original_tarfile_size,
-                "application/gzip",
-                &report_tenant_id,
-                Some(report_election_event_id.to_string()),
-                "tally.tar.gz",
-                None,
-                false,
-            )
-            .await?;
-
-            // PART 2: renamed folders zip
-            // Spawn the task
-            let tgz_path = Path::new(&tar_gz_path);
-            let report_secrets_map = traversal_find_secrets_for_files(
-                hasura_transaction,
-                tgz_path,
-                &tenant_id_clone,
-                &election_event_id_clone,
-                &all_reports_clone,
-            )
-            .await
-            .map_err(|_| anyhow!("Error encrypting file"))?;
-
-            let handle = tokio::task::spawn_blocking(move || {
-                let path = Path::new(&tar_gz_path);
-                let temp_dir = copy_to_temp_dir(&path.to_path_buf())?;
-                let mut temp_dir_path = temp_dir.path().to_path_buf();
-                let renames = rename_map.unwrap_or(HashMap::new());
-                let report_secrets_map = report_secrets_map.clone();
-                rename_folders(&renames, &temp_dir_path)?;
-                // Execute asynchronous encryption
-                tokio::runtime::Handle::current().block_on(async {
-                    traversal_encrypt_files(report_secrets_map, &temp_dir_path, &all_reports_clone)
-                        .await
-                        .map_err(|err| anyhow!("Error encrypting file"))?;
-
-                    Ok::<_, anyhow::Error>(())
-                })?;
-
-                // The renamed folders and the encrypted files are another
-                // delivery, with hash manifests of its own.
-                let sealed = seal_tally_outputs(&temp_dir_path)?;
-                create_archive_from_folder(&temp_dir_path, false).map(|archive| (archive, sealed))
-            });
-
-            // Await the result
-            let (result, sealed) = handle.await??;
-            log_sealed_manifests(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &sealed,
-                &ReportRequester::default(),
-            )
-            .await?;
-
-            let (_tarfile_temp_path, tarfile_path, tarfile_size) = result;
-
-            let mut upload_path = tarfile_path.clone();
-
-            // Encrypt the tar.gz folder if necessary before uploading
-            upload_path = encrypt_directory_contents_sql(
-                hasura_transaction,
-                &tenant_id,
-                &election_event_id,
-                Some(elections_ids_clone),
-                dir_report_type,
-                &tarfile_path,
-                &all_reports,
-            )
-            .await
-            .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-
-            // upload binary data into a document (s3 and hasura)
-            let document = upload_and_return_document(
-                hasura_transaction,
-                &upload_path,
-                tarfile_size,
-                "application/gzip",
-                &report_tenant_id,
-                Some(report_election_event_id.to_string()),
-                "tally.tar.gz",
-                None,
-                false,
-            )
-            .await?;
-
-            let documents = ResultDocuments {
-                json: None,
-                pdf: None,
-                html: None,
-                tar_gz: Some(document.id),
-                tar_gz_original: Some(original_document.id),
-                tar_gz_pdfs: None,
-                all_areas_html: None,
-                all_areas_json: None,
+impl AreaBlankBallots {
+    /// Adds the areas of `reports`, some of the reports of an election that
+    /// counts blank ballots, in report order. The first report of each area
+    /// counts, whichever its contest is: a MULTIPLE_CONTESTS election's
+    /// contests can have non-identical area coverage.
+    pub fn add_reports(&mut self, election_id: Uuid, reports: &[ReportDataComputed]) -> Result<()> {
+        for report in reports {
+            let Some(area) = &report.area else {
+                continue;
             };
-
-            update_results_event_documents(
-                hasura_transaction,
-                &report_tenant_id,
-                results_event_id,
-                &report_election_event_id,
-                &documents,
-            )
-            .await?;
-
-            if let Some(sqlite_transaction) = sqlite_transaction_opt {
-                update_results_event_documents_sqlite(
-                    sqlite_transaction,
-                    &report_tenant_id,
-                    results_event_id,
-                    &report_election_event_id,
-                    &documents,
-                )?;
-            }
-
-            Ok(documents)
-        } else {
-            Ok(ResultDocuments {
-                json: None,
-                pdf: None,
-                html: None,
-                tar_gz: None,
-                tar_gz_original: None,
-                tar_gz_pdfs: None,
-                all_areas_html: None,
-                all_areas_json: None,
-            })
+            let area_id = Uuid::parse_str(&area.id).context("Invalid area id")?;
+            self.0.entry((election_id, area_id)).or_insert_with(|| {
+                let result = report.contest_result.as_ref()?;
+                let metrics = result.extended_metrics.as_ref()?;
+                Some(BlankBallots {
+                    count: metrics.total_blank_ballots,
+                    total_votes: result.total_votes,
+                })
+            });
         }
-    }
-}
-
-impl GenerateResultDocuments for ElectionReportDataComputed {
-    fn get_document_paths(
-        &self,
-        _area_id: Option<String>,
-        base_path: &PathBuf,
-    ) -> ResultDocumentPaths {
-        let folder_path = base_path.join(format!(
-            "output/velvet-generate-reports/election__{}",
-            self.election_id
-        ));
-        let json_path = folder_path.join(OUTPUT_JSON);
-        let pdf_path = folder_path.join(OUTPUT_PDF);
-        let html_path = folder_path.join(OUTPUT_HTML);
-
-        let all_areas_folder_path = folder_path.join(PREFIX_ALL_AREAS);
-        let all_areas_html_path = all_areas_folder_path.join(OUTPUT_ALL_AREAS_HTML);
-        let all_areas_json_path = all_areas_folder_path.join(OUTPUT_ALL_AREAS_JSON);
-
-        ResultDocumentPaths {
-            json: if json_path.is_file() {
-                Some(json_path.display().to_string())
-            } else {
-                None
-            },
-            pdf: if pdf_path.is_file() {
-                Some(pdf_path.display().to_string())
-            } else {
-                None
-            },
-            html: if html_path.is_file() {
-                Some(html_path.display().to_string())
-            } else {
-                None
-            },
-            tar_gz: None,
-            tar_gz_original: None,
-            tar_gz_pdfs: None,
-            all_areas_html: if (all_areas_html_path.is_file()) {
-                Some(all_areas_html_path.display().to_string())
-            } else {
-                None
-            },
-            all_areas_json: if (all_areas_json_path.is_file()) {
-                Some(all_areas_json_path.display().to_string())
-            } else {
-                None
-            },
-        }
+        Ok(())
     }
 
-    #[instrument(
-        err,
-        skip(self, hasura_transaction),
-        name = "ElectionReportDataComputed::save_documents"
-    )]
-    async fn save_documents(
-        &self,
-        hasura_transaction: &Transaction<'_>,
-        tenant_id: &str,
-        election_event_id: &str,
-        document_paths: &ResultDocumentPaths,
-        results_event_id: &str,
-        rename_map: Option<HashMap<String, String>>,
-        tally_type_enum: TallyType,
-        sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
-    ) -> Result<ResultDocuments> {
-        let tenant_id = self
-            .reports
-            .first()
-            .context("Missing reports")?
-            .tenant_id
-            .clone();
-
-        let election_event_id = self
-            .reports
-            .first()
-            .context("Missing reports")?
-            .election_event_id
-            .clone();
-        let election_id = self
-            .reports
-            .first()
-            .context("Missing reports")?
-            .election_id
-            .clone();
-
-        // Read the json file and hash it
-        let file_path = document_paths
-            .json
-            .clone()
-            .context("Missing json file path")?;
-        let content = fs::read(file_path.clone())
-            .with_context(|| format!("Failed to read the file at {}", file_path))?;
-        let json_hash = hash_b64(&content).map_err(|err| anyhow!("Error hashing json: {err:?}"))?;
-
-        // Save election results documents to S3 and Hasura
-        let documents = generic_save_documents(
-            document_paths,
-            &tenant_id.to_string(),
-            &election_event_id.to_string(),
-            &hasura_transaction,
-            tally_type_enum,
-        )
-        .await?;
-
-        update_results_election_documents(
-            hasura_transaction,
-            &tenant_id,
-            results_event_id,
-            &election_event_id,
-            &election_id,
-            &documents,
-            &json_hash,
-        )
-        .await?;
-
-        if let Some(sqlite_transaction) = sqlite_transaction_opt {
-            update_results_election_documents_sqlite(
-                sqlite_transaction,
-                &tenant_id,
-                results_event_id,
-                &election_event_id,
-                &election_id,
-                &documents,
-                &json_hash,
-            )
-            .await?;
-        }
-
-        Ok(documents)
-    }
-}
-
-impl GenerateResultDocuments for ReportDataComputed {
-    fn get_document_paths(
-        &self,
-        area_id: Option<String>,
-        base_path: &PathBuf,
-    ) -> ResultDocumentPaths {
-        let contest = self.contest.as_ref().expect("report is missing contest");
-
-        let folder_path = match area_id.clone() {
-            Some(area_id_str) => base_path.join(format!(
-                "output/velvet-generate-reports/election__{}/contest__{}/area__{}",
-                self.election_id, contest.id, area_id_str
-            )),
-            None => base_path.join(format!(
-                "output/velvet-generate-reports/election__{}/contest__{}",
-                self.election_id, contest.id
-            )),
+    /// An area's blank ballots and their share of its votes, as the results
+    /// tables store them.
+    fn of_area(&self, election_id: Uuid, area_id: Uuid) -> Result<(Option<i32>, Option<f64>)> {
+        let Some(Some(blank_ballots)) = self.0.get(&(election_id, area_id)) else {
+            return Ok((None, None));
         };
-
-        let json_path = folder_path.join(OUTPUT_JSON);
-        let pdf_path = folder_path.join(OUTPUT_PDF);
-        let html_path = folder_path.join(OUTPUT_HTML);
-
-        ResultDocumentPaths {
-            json: if json_path.is_file() {
-                Some(json_path.display().to_string())
-            } else {
-                None
-            },
-            pdf: if pdf_path.is_file() {
-                Some(pdf_path.display().to_string())
-            } else {
-                None
-            },
-            html: if html_path.is_file() {
-                Some(html_path.display().to_string())
-            } else {
-                None
-            },
-            tar_gz: None,
-            tar_gz_original: None,
-            tar_gz_pdfs: None,
-            all_areas_html: None,
-            all_areas_json: None,
-        }
-    }
-
-    #[instrument(err, skip(self), name = "ReportDataComputed::save_documents")]
-    async fn save_documents(
-        &self,
-        hasura_transaction: &Transaction<'_>,
-        tenant_id: &str,
-        election_event_id: &str,
-        document_paths: &ResultDocumentPaths,
-        results_event_id: &str,
-        rename_map: Option<HashMap<String, String>>,
-        tally_type_enum: TallyType,
-        sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
-    ) -> Result<ResultDocuments> {
-        let documents = generic_save_documents(
-            document_paths,
-            &self.tenant_id.to_string(),
-            &self.election_event_id.to_string(),
-            &hasura_transaction,
-            tally_type_enum,
-        )
-        .await?;
-
-        if let Some(contest) = self.contest.clone() {
-            if let Some(area) = self.area.clone() {
-                update_results_area_contest_documents(
-                    hasura_transaction,
-                    &self.tenant_id,
-                    results_event_id,
-                    &self.election_event_id,
-                    &self.election_id,
-                    &contest.id,
-                    &area.id,
-                    &documents,
-                )
-                .await?;
-
-                if let Some(sqlite_transaction) = sqlite_transaction_opt.clone() {
-                    update_results_area_contest_documents_sqlite(
-                        sqlite_transaction,
-                        &self.tenant_id,
-                        results_event_id,
-                        &self.election_event_id,
-                        &self.election_id,
-                        &contest.id,
-                        &area.id,
-                        &documents,
-                    )
-                    .await?;
-                }
-            } else {
-                update_results_contest_documents(
-                    hasura_transaction,
-                    &self.tenant_id,
-                    results_event_id,
-                    &self.election_event_id,
-                    &self.election_id,
-                    &contest.id,
-                    &documents,
-                )
-                .await?;
-
-                if let Some(sqlite_transaction) = sqlite_transaction_opt {
-                    update_results_contest_documents_sqlite(
-                        sqlite_transaction,
-                        &self.tenant_id,
-                        results_event_id,
-                        &self.election_event_id,
-                        &self.election_id,
-                        &contest.id,
-                        &documents,
-                    )
-                    .await?;
-                }
-            }
-        }
-
-        Ok(documents)
+        let BlankBallots { count, total_votes } = *blank_ballots;
+        // The results tables store this count as a 32-bit integer.
+        let stored_count = i32::try_from(count).map_err(|_| {
+            anyhow!("Area {area_id}: blank ballots ({count}) does not fit the results tables")
+        })?;
+        // Percentage over total votes cast, not census: a blank ballot
+        // is a valid cast ballot, matching results.rs/generate_db.rs.
+        let percent = (count as f64) / (cmp::max(total_votes, 1) as f64);
+        Ok((Some(stored_count), Some(percent)))
     }
 }
 
-#[instrument(skip(results, areas), err)]
-pub fn generate_ids_map(
-    results: &Vec<ElectionReportDataComputed>,
-    areas: &Vec<Area>,
+/// The names that the folders of an election's reports get in the renamed
+/// archive.
+struct ReportNames<'a> {
+    election_id: String,
+    election_name: &'a str,
+    election_alias: &'a str,
+    contests: Vec<&'a Contest>,
+}
+
+impl<'a> ReportNames<'a> {
+    fn of(election: &ElectionResults<'a>) -> Self {
+        let config = election.election();
+        ReportNames {
+            election_id: config.id.to_string(),
+            election_name: &config.name,
+            election_alias: &config.alias,
+            contests: election
+                .contests()
+                .map(|contest| &contest.contest)
+                .collect(),
+        }
+    }
+}
+
+fn generate_ids_map(
+    elections: &[ReportNames<'_>],
+    areas: &[Area],
     default_language: &str,
-) -> Result<HashMap<String, String>> {
+) -> HashMap<String, String> {
     let mut rename_map: HashMap<String, String> = HashMap::new();
-    let election_reports = results
-        .into_iter()
-        .map(|result| result.reports.clone())
-        .flat_map(|inner_vec| inner_vec)
-        .collect::<Vec<ReportDataComputed>>();
 
     const UUID_LEN: usize = 36;
     // Account for each folder prefix so that prefix + name + __ + uuid <= FOLDER_MAX_CHARS
     const MAX_ELECTION_NAME_LEN: usize = FOLDER_MAX_CHARS - UUID_LEN - 2 - PREFIX_ELECTION.len();
     const MAX_CONTEST_NAME_LEN: usize = FOLDER_MAX_CHARS - UUID_LEN - 2 - PREFIX_CONTEST.len();
 
-    for election_report in election_reports {
-        let election_display_name = resolve_display_name(
-            &election_report.election_name,
-            &election_report.election_alias,
-        );
+    for election in elections {
+        let election_display_name =
+            resolve_display_name(election.election_name, election.election_alias);
         rename_map.insert(
-            election_report.election_id.clone(),
+            election.election_id.clone(),
             format!(
                 "{}__{}",
                 take_first_n_chars(&election_display_name, MAX_ELECTION_NAME_LEN),
-                election_report.election_id
+                election.election_id
             ),
         );
 
-        if let Some(contest) = election_report.contest.clone() {
+        for contest in &election.contests {
             let contest_name = contest.get_name(default_language);
             rename_map.insert(
                 contest.id.clone(),
@@ -783,7 +324,691 @@ pub fn generate_ids_map(
         rename_map.insert(area.id.clone(), format!("{:.30}__{}", name, area.id));
     }
 
-    Ok(rename_map)
+    rename_map
+}
+
+/// A tally whose results are being saved.
+pub struct TallyResults<'a> {
+    pub hasura_transaction: &'a Transaction<'a>,
+    /// The transaction of the tally's SQLite database, which is in `folder`.
+    pub sqlite_transaction: Option<&'a SqliteTransaction<'a>>,
+    pub tenant_id: &'a str,
+    pub election_event_id: &'a str,
+    pub tally_session_id: &'a str,
+    pub results_event_id: &'a str,
+    pub tally_type: TallyType,
+    pub reports_policy: TallyReportsPolicy,
+    pub folder: &'a Path,
+    pub elections: &'a [ElectionResults<'a>],
+}
+
+/// A tally whose reports that need signatures are held, and whose archives
+/// are being built and uploaded. Dropping it stops them.
+pub struct StartedResultDocuments<'a> {
+    tally: TallyResults<'a>,
+    sink: Arc<dyn DocumentSink>,
+    /// The password that the reports are encrypted with, if any.
+    password: Option<Arc<str>>,
+    /// The hash manifests that the archive of the folder as it is holds.
+    sealed: Vec<SealedManifests>,
+    archives: AbortOnDrop<Result<UploadedTallyArchives>>,
+    original_archive_id: Uuid,
+    renamed_archive_id: Uuid,
+}
+
+/// Holds the reports that need signatures, and then starts the tally's
+/// archives: they only read its folder, so they are built while the results
+/// tables are written.
+#[instrument(err, skip_all)]
+pub async fn start_result_documents<'a>(
+    tally: TallyResults<'a>,
+    areas: &[Area],
+    default_language: &str,
+    execution_complete: bool,
+) -> Result<StartedResultDocuments<'a>> {
+    let report_type = get_file_report_type(&tally.tally_type.to_string())?
+        .context("Error getting file report type")?;
+    // Reports that need signatures are held before anything is stored or
+    // archived.
+    hold_reports_to_sign(&tally, &report_type, execution_complete).await?;
+
+    let names: Vec<ReportNames<'_>> = tally.elections.iter().map(ReportNames::of).collect();
+    let election_ids: Vec<String> = names
+        .iter()
+        .map(|election| election.election_id.clone())
+        .collect();
+    let all_reports = get_reports_by_election_event_id(
+        tally.hasura_transaction,
+        tally.tenant_id,
+        tally.election_event_id,
+    )
+    .await
+    .context("Error getting reports")?;
+    let password = async |election_ids: Option<&[String]>| -> Result<Option<Arc<str>>> {
+        let password = report_encryption_password(
+            tally.hasura_transaction,
+            tally.tenant_id,
+            tally.election_event_id,
+            election_ids,
+            &report_type,
+            &all_reports,
+        )
+        .await?;
+        Ok(password.map(Arc::from))
+    };
+    let reports_password = password(None).await?;
+    let archives_password = password(Some(&election_ids)).await?;
+    let file_encryption = TallyFileEncryption::read(
+        tally.hasura_transaction,
+        tally.tenant_id,
+        tally.election_event_id,
+        &election_ids,
+        &all_reports,
+    )
+    .await?;
+
+    // The hash manifests list what is archived: a report held for its
+    // signatures is not.
+    let folder = tally.folder.to_path_buf();
+    let sealed = tokio::task::spawn_blocking(move || seal_tally_outputs(&folder)).await??;
+
+    let sink: Arc<dyn DocumentSink> = Arc::new(S3DocumentSink::new()?);
+    let original_archive_id = Uuid::new_v4();
+    let renamed_archive_id = Uuid::new_v4();
+    let archives = AbortOnDrop::new(tokio::spawn(build_and_upload_tally_archives(
+        TallyArchivesJob {
+            folder: tally.folder.to_path_buf(),
+            names: generate_ids_map(&names, areas, default_language),
+            file_encryption,
+            password: archives_password,
+            original_key: document_key(&tally, original_archive_id, TALLY_ARCHIVE_NAME),
+            renamed_key: document_key(&tally, renamed_archive_id, TALLY_ARCHIVE_NAME),
+        },
+        Arc::clone(&sink),
+    )));
+    Ok(StartedResultDocuments {
+        tally,
+        sink,
+        password: reports_password,
+        sealed,
+        archives,
+        original_archive_id,
+        renamed_archive_id,
+    })
+}
+
+fn document_key(tally: &TallyResults<'_>, document_id: Uuid, name: &str) -> String {
+    s3::get_document_key(
+        tally.tenant_id,
+        Some(tally.election_event_id),
+        &document_id.to_string(),
+        name,
+    )
+}
+
+impl StartedResultDocuments<'_> {
+    /// Uploads the tally's reports and writes their documents to its results
+    /// rows, which must have been inserted, and then the archives'.
+    #[instrument(err, skip_all)]
+    pub async fn save(self, blank_ballots: &AreaBlankBallots) -> Result<()> {
+        let StartedResultDocuments {
+            tally,
+            sink,
+            password,
+            sealed,
+            archives,
+            original_archive_id,
+            renamed_archive_id,
+        } = self;
+        let started = Instant::now();
+        let log_sealed = async |sealed: &[SealedManifests]| {
+            log_sealed_manifests(
+                tally.hasura_transaction,
+                tally.tenant_id,
+                tally.election_event_id,
+                sealed,
+                &ReportRequester::default(),
+            )
+            .await
+        };
+        log_sealed(&sealed).await?;
+
+        let limits = UploadLimits::from_env();
+        let uploader = DocumentUploader::start(sink, limits);
+        let mut writer = DocumentsWriter::new(&tally, password, uploader).await?;
+        for election in tally.elections {
+            writer
+                .save_election(election, blank_ballots)
+                .await
+                .with_context(|| {
+                    format!(
+                        "Error saving the documents of election {}",
+                        election.election().id
+                    )
+                })?;
+        }
+        let (rows, uploaded) = writer.finish().await?;
+
+        // The renamed folders and the encrypted files are another delivery,
+        // with hash manifests of its own.
+        let archives = archives.join().await??;
+        log_sealed(&archives.renamed_manifests).await?;
+        let archive_documents = save_archive_documents(
+            &tally,
+            (original_archive_id, archives.original_size),
+            (renamed_archive_id, archives.renamed_size),
+        )
+        .await?;
+
+        // The archives hold the SQLite database: it is only written once they
+        // are built.
+        if let Some(sqlite_transaction) = tally.sqlite_transaction {
+            save_documents_to_sqlite(
+                sqlite_transaction,
+                tally.tenant_id,
+                tally.results_event_id,
+                tally.election_event_id,
+                &rows,
+                &archive_documents,
+            )
+            .await?;
+        }
+        info!(
+            "Result documents saved in {:?}: {} reports' files ({} bytes), at most {} uploaded at \
+             the same time",
+            started.elapsed(),
+            uploaded.documents,
+            uploaded.bytes,
+            limits.concurrency,
+        );
+        Ok(())
+    }
+}
+
+/// Writes the documents of results rows, a batch of rows at a time, while
+/// their files are uploaded.
+struct DocumentsWriter<'a> {
+    tally: &'a TallyResults<'a>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    results_event_id: Uuid,
+    password: Option<Arc<str>>,
+    uploader: DocumentUploader,
+    contest_ids: HashMap<ContestKey, Vec<Uuid>>,
+    area_contest_ids: HashMap<AreaContestKey, Vec<Uuid>>,
+    /// The batch: rows that aren't written yet, and their document rows.
+    rows: Vec<RowDocuments<'a>>,
+    documents: Vec<NewDocument>,
+    written: Vec<RowDocuments<'a>>,
+}
+
+impl<'a> DocumentsWriter<'a> {
+    async fn new(
+        tally: &'a TallyResults<'a>,
+        password: Option<Arc<str>>,
+        uploader: DocumentUploader,
+    ) -> Result<Self> {
+        let (tx, tenant_id, election_event_id, results_event_id) = (
+            tally.hasura_transaction,
+            tally.tenant_id,
+            tally.election_event_id,
+            tally.results_event_id,
+        );
+        Ok(DocumentsWriter {
+            tally,
+            tenant_id: parse_uuid_v4(tenant_id)?,
+            election_event_id: parse_uuid_v4(election_event_id)?,
+            results_event_id: parse_uuid_v4(results_event_id)?,
+            password,
+            uploader,
+            contest_ids: get_results_contest_ids(
+                tx,
+                tenant_id,
+                election_event_id,
+                results_event_id,
+            )
+            .await?,
+            area_contest_ids: match tally.reports_policy {
+                TallyReportsPolicy::ALL => {
+                    get_results_area_contest_ids(tx, tenant_id, election_event_id, results_event_id)
+                        .await?
+                }
+                TallyReportsPolicy::NO_AREA_REPORTS => HashMap::new(),
+            },
+            rows: Vec::with_capacity(SAVE_BATCH_ROWS),
+            documents: vec![],
+            written: vec![],
+        })
+    }
+
+    async fn save_election(
+        &mut self,
+        election: &ElectionResults<'a>,
+        blank_ballots: &AreaBlankBallots,
+    ) -> Result<()> {
+        let election_id = election.election().id;
+        let folder =
+            reports_folder(self.tally.folder).join(format!("{PREFIX_ELECTION}{election_id}"));
+        let json_hash = election_json_hash(&folder)?;
+        self.add_report(
+            ResultsRow::Election {
+                election_id,
+                json_hash,
+            },
+            &folder,
+            &ResultDocumentKind::ALL,
+        )
+        .await?;
+
+        let mut areas: BTreeMap<Uuid, &'a InputAreaConfig> = BTreeMap::new();
+        for contest in election.contests() {
+            let contest_id = contest.id;
+            let folder = folder.join(format!("{PREFIX_CONTEST}{contest_id}"));
+            self.add_report(
+                ResultsRow::Contest {
+                    election_id,
+                    contest_id,
+                },
+                &folder,
+                &ResultDocumentKind::REPORT,
+            )
+            .await?;
+            for area in &contest.area_list {
+                let area_id = area.id;
+                areas.insert(area_id, area);
+                match self.tally.reports_policy {
+                    TallyReportsPolicy::ALL => {
+                        self.add_report(
+                            ResultsRow::AreaContest {
+                                election_id,
+                                contest_id,
+                                area_id,
+                            },
+                            &folder.join(format!("{PREFIX_AREA}{area_id}")),
+                            &ResultDocumentKind::REPORT,
+                        )
+                        .await?
+                    }
+                    TallyReportsPolicy::NO_AREA_REPORTS => {}
+                }
+            }
+        }
+
+        for (area_id, area) in areas {
+            let (blank_ballots, blank_ballots_percent) =
+                blank_ballots.of_area(election_id, area_id)?;
+            let row = ResultsRow::ElectionArea {
+                election_id,
+                area_id,
+                area_name: &area.area.name,
+                blank_ballots,
+                blank_ballots_percent,
+            };
+            match self.tally.reports_policy {
+                TallyReportsPolicy::ALL => {
+                    let folder = folder.join(format!("{PREFIX_AREA}{area_id}"));
+                    self.add_report(row, &folder, &ResultDocumentKind::REPORT)
+                        .await?
+                }
+                TallyReportsPolicy::NO_AREA_REPORTS => self.add_row(row, None).await?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds a row with the documents of the report in `folder`: those of
+    /// `kinds` that the tally rendered.
+    async fn add_report(
+        &mut self,
+        row: ResultsRow<'a>,
+        folder: &Path,
+        kinds: &[ResultDocumentKind],
+    ) -> Result<()> {
+        let mut ids = DocumentIds::default();
+        for kind in kinds {
+            let path = kind.path(folder);
+            if path.is_file() {
+                ids.set(*kind, self.add_document(*kind, &path).await?);
+            }
+        }
+        self.add_row(row, Some(ids)).await
+    }
+
+    async fn add_document(&mut self, kind: ResultDocumentKind, path: &Path) -> Result<Uuid> {
+        let id = Uuid::new_v4();
+        let upload = DocumentUpload::new(
+            document_key(self.tally, id, kind.name()),
+            kind.name(),
+            kind.media_type(),
+            &path.to_string_lossy(),
+            self.password.clone(),
+        )?;
+        // A file stored as the tally wrote it says which hash manifest
+        // lists it: a PDF rendered from it later is stamped with the same.
+        let annotations = match self.password {
+            Some(_) => DocumentAnnotations::default(),
+            None => folder_annotations(path)?,
+        };
+        self.documents.push(NewDocument {
+            id,
+            tenant_id: self.tenant_id,
+            election_event_id: Some(self.election_event_id),
+            name: kind.name().to_string(),
+            media_type: kind.media_type().to_string(),
+            size: i64::try_from(upload.size())?,
+            annotations: Some(annotations),
+        });
+        self.uploader.send(upload).await?;
+        Ok(id)
+    }
+
+    async fn add_row(&mut self, row: ResultsRow<'a>, ids: Option<DocumentIds>) -> Result<()> {
+        self.rows.push((row, ids));
+        if self.rows.len() >= SAVE_BATCH_ROWS {
+            self.write_batch().await?;
+        }
+        Ok(())
+    }
+
+    async fn write_batch(&mut self) -> Result<()> {
+        let TallyResults {
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            results_event_id,
+            ..
+        } = *self.tally;
+        for documents in self.documents.chunks(RESULTS_DOCUMENTS_BATCH_ROWS) {
+            insert_documents(hasura_transaction, documents).await?;
+        }
+        self.documents.clear();
+
+        let documents = documents_of(&self.rows);
+        let mut contests = vec![];
+        let mut area_contests = vec![];
+        let mut election_areas = vec![];
+        for ((row, ids), documents) in self.rows.iter().zip(&documents) {
+            match row {
+                ResultsRow::Election {
+                    election_id,
+                    json_hash,
+                } => {
+                    update_results_election_documents(
+                        hasura_transaction,
+                        tenant_id,
+                        results_event_id,
+                        election_event_id,
+                        &election_id.to_string(),
+                        documents,
+                        json_hash,
+                    )
+                    .await?
+                }
+                ResultsRow::Contest {
+                    election_id,
+                    contest_id,
+                } => {
+                    let key = (
+                        self.tenant_id,
+                        self.election_event_id,
+                        *election_id,
+                        *contest_id,
+                    );
+                    let id = single_row_id(&self.contest_ids, &key, "results_contest")?;
+                    contests.push((id, documents));
+                }
+                ResultsRow::AreaContest {
+                    election_id,
+                    contest_id,
+                    area_id,
+                } => {
+                    let key = (
+                        self.tenant_id,
+                        self.election_event_id,
+                        *election_id,
+                        *contest_id,
+                        *area_id,
+                    );
+                    let id = single_row_id(&self.area_contest_ids, &key, "results_area_contest")?;
+                    area_contests.push((id, documents));
+                }
+                ResultsRow::ElectionArea {
+                    election_id,
+                    area_id,
+                    area_name,
+                    blank_ballots,
+                    blank_ballots_percent,
+                } => election_areas.push(ResultsElectionAreaDocuments {
+                    tenant_id: self.tenant_id,
+                    results_event_id: self.results_event_id,
+                    election_event_id: self.election_event_id,
+                    election_id: *election_id,
+                    area_id: *area_id,
+                    area_name: area_name.to_string(),
+                    documents: ids.map(|_| documents.clone()),
+                    blank_ballots: *blank_ballots,
+                    blank_ballots_percent: *blank_ballots_percent,
+                }),
+            }
+        }
+        update_results_contest_documents_by_id(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            results_event_id,
+            &contests,
+        )
+        .await?;
+        update_results_area_contest_documents_by_id(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            results_event_id,
+            &area_contests,
+        )
+        .await?;
+        insert_results_election_areas_documents(hasura_transaction, &election_areas).await?;
+        self.written.append(&mut self.rows);
+        Ok(())
+    }
+
+    /// Writes the last batch and waits for the uploads. Returns every row it
+    /// wrote.
+    async fn finish(mut self) -> Result<(Vec<RowDocuments<'a>>, UploadTotals)> {
+        self.write_batch().await?;
+        let uploaded = self.uploader.finish().await?;
+        Ok((self.written, uploaded))
+    }
+}
+
+/// The hash of an election's results that its results row keeps.
+fn election_json_hash(election_folder: &Path) -> Result<String> {
+    let path = ResultDocumentKind::Json.path(election_folder);
+    let content = fs::read(&path)
+        .with_context(|| format!("Failed to read the file at {}", path.display()))?;
+    hash_b64(&content).map_err(|err| anyhow!("Error hashing json: {err:?}"))
+}
+
+/// The id of the one row of `table` that has `key`.
+fn single_row_id<K: std::hash::Hash + Eq, I: Copy>(
+    ids: &HashMap<K, Vec<I>>,
+    key: &K,
+    table: &str,
+) -> Result<I> {
+    match ids.get(key).map(Vec::as_slice) {
+        Some([id]) => Ok(*id),
+        Some([_, _, ..]) => Err(anyhow!("Too many affected rows in table {table}")),
+        Some([]) | None => Err(anyhow!("Rows not found in table {table}")),
+    }
+}
+
+/// Inserts the document rows of the two archives, given with their sizes, and
+/// lists them in the results event.
+async fn save_archive_documents(
+    tally: &TallyResults<'_>,
+    (original_id, original_size): (Uuid, u64),
+    (renamed_id, renamed_size): (Uuid, u64),
+) -> Result<ResultDocuments> {
+    let tenant_id = parse_uuid_v4(tally.tenant_id)?;
+    let election_event_id = parse_uuid_v4(tally.election_event_id)?;
+    let document = |id: Uuid, size: u64| -> Result<NewDocument> {
+        Ok(NewDocument {
+            id,
+            tenant_id,
+            election_event_id: Some(election_event_id),
+            name: TALLY_ARCHIVE_NAME.to_string(),
+            media_type: TALLY_ARCHIVE_MEDIA_TYPE.to_string(),
+            size: i64::try_from(size)?,
+            annotations: None,
+        })
+    };
+    insert_documents(
+        tally.hasura_transaction,
+        &[
+            document(original_id, original_size)?,
+            document(renamed_id, renamed_size)?,
+        ],
+    )
+    .await?;
+    let documents = ResultDocuments {
+        json: None,
+        pdf: None,
+        html: None,
+        tar_gz: Some(renamed_id.to_string()),
+        tar_gz_original: Some(original_id.to_string()),
+        tar_gz_pdfs: None,
+        all_areas_html: None,
+        all_areas_json: None,
+    };
+    update_results_event_documents(
+        tally.hasura_transaction,
+        tally.tenant_id,
+        tally.results_event_id,
+        tally.election_event_id,
+        &documents,
+    )
+    .await?;
+    Ok(documents)
+}
+
+/// Writes to the tally's SQLite database the documents of its results rows
+/// and of its archives, as the results tables have them.
+#[instrument(err, skip_all, fields(rows = rows.len()))]
+async fn save_documents_to_sqlite(
+    sqlite_transaction: &SqliteTransaction<'_>,
+    tenant_id: &str,
+    results_event_id: &str,
+    election_event_id: &str,
+    rows: &[RowDocuments<'_>],
+    archives: &ResultDocuments,
+) -> Result<()> {
+    let has_area_contests = rows
+        .iter()
+        .any(|(row, _)| matches!(row, ResultsRow::AreaContest { .. }));
+    let area_contest_ids = if has_area_contests {
+        get_results_area_contest_rowids_sqlite(sqlite_transaction, results_event_id)?
+    } else {
+        HashMap::new()
+    };
+    for batch in rows.chunks(SAVE_BATCH_ROWS) {
+        let documents = documents_of(batch);
+        let mut area_contests = vec![];
+        let mut election_areas = vec![];
+        for ((row, ids), documents) in batch.iter().zip(&documents) {
+            match row {
+                ResultsRow::Election {
+                    election_id,
+                    json_hash,
+                } => {
+                    update_results_election_documents_sqlite(
+                        sqlite_transaction,
+                        tenant_id,
+                        results_event_id,
+                        election_event_id,
+                        &election_id.to_string(),
+                        documents,
+                        json_hash,
+                    )
+                    .await?
+                }
+                ResultsRow::Contest {
+                    election_id,
+                    contest_id,
+                } => {
+                    update_results_contest_documents_sqlite(
+                        sqlite_transaction,
+                        tenant_id,
+                        results_event_id,
+                        election_event_id,
+                        &election_id.to_string(),
+                        &contest_id.to_string(),
+                        documents,
+                    )
+                    .await?
+                }
+                ResultsRow::AreaContest {
+                    election_id,
+                    contest_id,
+                    area_id,
+                } => {
+                    let key = (
+                        tenant_id.to_string(),
+                        election_event_id.to_string(),
+                        election_id.to_string(),
+                        contest_id.to_string(),
+                        area_id.to_string(),
+                    );
+                    let id = single_row_id(&area_contest_ids, &key, "results_area_contest")?;
+                    area_contests.push((id, documents));
+                }
+                ResultsRow::ElectionArea {
+                    election_id,
+                    area_id,
+                    area_name,
+                    blank_ballots,
+                    blank_ballots_percent,
+                } => election_areas.push((
+                    election_id.to_string(),
+                    area_id.to_string(),
+                    *area_name,
+                    ids.map(|_| documents),
+                    blank_ballots.map(i64::from),
+                    blank_ballots_percent.map(NotNan::new).transpose()?,
+                )),
+            }
+        }
+        update_results_area_contest_documents_by_rowid_sqlite(sqlite_transaction, &area_contests)?;
+        if election_areas.is_empty() {
+            continue;
+        }
+        let election_areas: Vec<ResultsElectionAreaSqliteRow<'_>> = election_areas
+            .iter()
+            .map(
+                |(election_id, area_id, area_name, documents, blank_ballots, percent)| {
+                    ResultsElectionAreaSqliteRow {
+                        tenant_id,
+                        results_event_id,
+                        election_event_id,
+                        election_id,
+                        area_id,
+                        area_name,
+                        documents: *documents,
+                        blank_ballots: *blank_ballots,
+                        blank_ballots_percent: *percent,
+                    }
+                },
+            )
+            .collect();
+        create_results_election_areas_sqlite(sqlite_transaction, &election_areas)?;
+    }
+    update_results_event_documents_sqlite(
+        sqlite_transaction,
+        tenant_id,
+        results_event_id,
+        election_event_id,
+        archives,
+    )?;
+    Ok(())
 }
 
 // Only the worker's internal initialization artifact can use the already
@@ -831,6 +1056,29 @@ fn is_exact_zero_initialization_result(
         })
 }
 
+/// [`is_exact_zero_initialization_result`] for the results of a tally, read
+/// a chunk of reports at a time.
+fn is_exact_zero_initialization(
+    elections: &[ElectionResults<'_>],
+    tenant: &str,
+    event: &str,
+    post: &str,
+) -> Result<bool> {
+    let [election] = elections else {
+        return Ok(false);
+    };
+    for reports in election.chunks() {
+        let result = ElectionReportDataComputed {
+            reports: reports?,
+            ..election.summary()
+        };
+        if !is_exact_zero_initialization_result(&[result], tenant, event, post) {
+            return Ok(false);
+        }
+    }
+    Ok(election.report_count() > 0)
+}
+
 // No report-certification rule may be bypassed. For an existing, exact
 // zero-initialization effect, a missing rule means no independent PDF
 // certification was configured; the persisted Initialize proof authorizes
@@ -843,7 +1091,7 @@ async fn tally_report_needs_approval(
     session_id: &str,
     tally_type: &TallyType,
     action: SigningAction,
-    results: &[ElectionReportDataComputed],
+    elections: &[ElectionResults<'_>],
     execution_complete: bool,
 ) -> Result<bool> {
     let tenant = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
@@ -868,7 +1116,7 @@ async fn tally_report_needs_approval(
                     .as_deref()
                     .and_then(|kind| TallyType::try_from(kind).ok())
                     == Some(TallyType::INITIALIZATION_REPORT)
-                && is_exact_zero_initialization_result(results, tenant_id, event_id, post),
+                && is_exact_zero_initialization(elections, tenant_id, event_id, post)?,
             "The initialization report is not the exact authorized zero result"
         );
         let keys =
@@ -905,193 +1153,58 @@ async fn tally_report_needs_approval(
         .is_required())
 }
 
-#[instrument(skip(hasura_transaction, results, areas), err)]
-pub async fn save_result_documents(
-    hasura_transaction: &Transaction<'_>,
-    results: Vec<ElectionReportDataComputed>,
-    tenant_id: &str,
-    election_event_id: &str,
-    tally_session_id: &str,
-    results_event_id: &str,
-    base_tally_path: &PathBuf,
-    areas: &Vec<Area>,
-    default_language: &str,
-    tally_type_enum: TallyType,
-    sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+/// Holds the tally's reports when the action that issues them needs
+/// signatures.
+async fn hold_reports_to_sign(
+    tally: &TallyResults<'_>,
+    report_type: &ReportType,
     execution_complete: bool,
 ) -> Result<()> {
-    // Reports that need signatures are held before anything is stored or
-    // archived.
-    if let Some(action) = get_file_report_type(&tally_type_enum.to_string())?
-        .as_ref()
-        .and_then(tally_signing_action)
-    {
-        if tally_report_needs_approval(
-            hasura_transaction,
-            tenant_id,
-            election_event_id,
-            tally_session_id,
-            &tally_type_enum,
-            action,
-            &results,
-            execution_complete,
-        )
-        .await?
-        {
-            let renderer = ChromiumReportRenderer {
-                options: tally_pdf_options(base_tally_path)?
-                    .map(PrintToPdfOptionsLocal::from_pdf_options),
-            };
-            let requester = tally_requester(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                tally_session_id,
-            )
-            .await?;
-            hold_tally_reports(
-                hasura_transaction,
-                &TallyPost::of(&results),
-                tenant_id,
-                election_event_id,
-                results_event_id,
-                base_tally_path,
-                &tally_type_enum,
-                &S3RevisionStore,
-                &renderer,
-                &requester,
-            )
-            .await?;
-        }
+    let Some(action) = tally_signing_action(report_type) else {
+        return Ok(());
+    };
+    let (tx, tenant_id, election_event_id) = (
+        tally.hasura_transaction,
+        tally.tenant_id,
+        tally.election_event_id,
+    );
+    let needs_approval = tally_report_needs_approval(
+        tx,
+        tenant_id,
+        election_event_id,
+        tally.tally_session_id,
+        &tally.tally_type,
+        action,
+        tally.elections,
+        execution_complete,
+    )
+    .await?;
+    if !needs_approval {
+        return Ok(());
     }
-    let rename_map = generate_ids_map(&results, areas, default_language)?;
-    let event_document_paths = results.get_document_paths(None, base_tally_path);
-    results
-        .save_documents(
-            hasura_transaction,
-            tenant_id,
-            election_event_id,
-            &event_document_paths,
-            results_event_id,
-            Some(rename_map),
-            tally_type_enum.clone(),
-            sqlite_transaction_opt,
-        )
-        .await?;
-
-    for election_report in results {
-        let document_paths = election_report.get_document_paths(
-            election_report.area.clone().map(|value| value.id),
-            base_tally_path,
-        );
-        election_report
-            .save_documents(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &document_paths,
-                results_event_id,
-                None,
-                tally_type_enum.clone(),
-                sqlite_transaction_opt,
-            )
-            .await?;
-        let mut election_areas: HashMap<String, BasicArea> = HashMap::new();
-
-        for contest_report in election_report.reports.clone() {
-            let area = contest_report.area.clone();
-            if let Some(area) = area {
-                election_areas.insert(area.id.clone(), area);
-            }
-            let contest_document_paths = contest_report.get_document_paths(
-                contest_report.area.clone().map(|value| value.id),
-                base_tally_path,
-            );
-            contest_report
-                .save_documents(
-                    hasura_transaction,
-                    tenant_id,
-                    election_event_id,
-                    &contest_document_paths,
-                    results_event_id,
-                    None,
-                    tally_type_enum.clone(),
-                    sqlite_transaction_opt,
-                )
-                .await?;
-        }
-        let areas: Vec<BasicArea> = election_areas.values().cloned().collect();
-
-        let report_election_event_id = election_report.reports[0].election_event_id.clone();
-        let report_tenant_id = election_report.reports[0].tenant_id.clone();
-        let report_election_id = election_report.reports[0].election_id.clone();
-
-        for area in areas {
-            let documents = get_area_document_paths(
-                area.id.clone(),
-                report_election_id.to_string(),
-                base_tally_path,
-            );
-
-            // election_report.blank_ballots is None when the policy is
-            // disabled, or Some when enabled (already resolved by
-            // generate_reports.rs against the tally session
-            // configuration) -- reuse that gate rather than re-deriving
-            // the policy check here. Matched by area id, not the first
-            // report found: a MULTIPLE_CONTESTS election's contests can
-            // have non-identical area coverage.
-            let area_blank_ballots = election_report.blank_ballots.and_then(|_| {
-                election_report
-                    .reports
-                    .iter()
-                    .find(|report| {
-                        report.area.as_ref().map(|report_area| &report_area.id) == Some(&area.id)
-                    })
-                    .and_then(|report| report.contest_result.as_ref())
-                    .and_then(|contest_result| {
-                        contest_result.extended_metrics.as_ref().map(|metrics| {
-                            (metrics.total_blank_ballots, contest_result.total_votes)
-                        })
-                    })
-            });
-            // The results tables store this count as a 32-bit integer.
-            let area_blank_ballots_count = area_blank_ballots
-                .map(|(count, _)| {
-                    i32::try_from(count).map_err(|_| {
-                        anyhow!(
-                            "Area {}: blank ballots ({count}) does not fit the results tables",
-                            area.id
-                        )
-                    })
-                })
-                .transpose()?;
-            // Percentage over total votes cast, not census: a blank ballot
-            // is a valid cast ballot, matching results.rs/generate_db.rs.
-            let area_blank_ballots_percent = area_blank_ballots
-                .map(|(count, total_votes)| (count as f64) / (cmp::max(total_votes, 1) as f64));
-
-            save_area_documents(
-                hasura_transaction,
-                &report_tenant_id,
-                &report_election_event_id,
-                &report_election_id,
-                &documents,
-                results_event_id,
-                None,
-                area,
-                tally_type_enum.clone(),
-                sqlite_transaction_opt,
-                area_blank_ballots_count,
-                area_blank_ballots_percent,
-            )
-            .await?;
-        }
-    }
+    let renderer = ChromiumReportRenderer {
+        options: tally_pdf_options(tally.folder)?.map(PrintToPdfOptionsLocal::from_pdf_options),
+    };
+    let requester =
+        tally_requester(tx, tenant_id, election_event_id, tally.tally_session_id).await?;
+    hold_tally_reports(
+        tx,
+        &TallyPost::of(tally.elections, &tally.reports_policy),
+        tenant_id,
+        election_event_id,
+        tally.results_event_id,
+        tally.folder,
+        &tally.tally_type,
+        &S3RevisionStore,
+        &renderer,
+        &requester,
+    )
+    .await?;
     Ok(())
 }
 
 /// The folder of the tally's rendered reports.
-fn reports_folder(base_path: &PathBuf) -> PathBuf {
+fn reports_folder(base_path: &Path) -> PathBuf {
     base_path.join("output/velvet-generate-reports")
 }
 
@@ -1113,7 +1226,7 @@ pub async fn hold_tally_reports(
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
-    base_tally_path: &PathBuf,
+    base_tally_path: &Path,
     tally_type_enum: &TallyType,
     store: &dyn RevisionStore,
     renderer: &dyn ReportRenderer,
@@ -1217,19 +1330,27 @@ pub struct TallyPost {
 }
 
 impl TallyPost {
-    fn of(results: &[ElectionReportDataComputed]) -> Vec<TallyPost> {
-        results
+    /// The Posts of a tally. Their countries are listed when the tally
+    /// renders a report for each one.
+    fn of(
+        elections: &[ElectionResults<'_>],
+        reports_policy: &TallyReportsPolicy,
+    ) -> Vec<TallyPost> {
+        elections
             .iter()
-            .map(|election_report| {
-                let mut area_ids: Vec<String> = election_report
-                    .reports
-                    .iter()
-                    .filter_map(|report| report.area.as_ref().map(|area| area.id.clone()))
-                    .collect();
+            .map(|election| {
+                let mut area_ids: Vec<String> = match reports_policy {
+                    TallyReportsPolicy::ALL => election
+                        .contests()
+                        .flat_map(|contest| &contest.area_list)
+                        .map(|area| area.id.to_string())
+                        .collect(),
+                    TallyReportsPolicy::NO_AREA_REPORTS => vec![],
+                };
                 area_ids.sort();
                 area_ids.dedup();
                 TallyPost {
-                    election_id: election_report.election_id.clone(),
+                    election_id: election.election().id.to_string(),
                     area_ids,
                 }
             })
@@ -1267,158 +1388,35 @@ async fn tally_requester(
     })
 }
 
-fn get_area_document_paths(
-    area_id: String,
-    election_id: String,
-    base_path: &PathBuf,
-) -> ResultDocumentPaths {
-    let folder_path = base_path.join(format!(
-        "output/velvet-generate-reports/election__{}/area__{}",
-        election_id, area_id
-    ));
-
-    let json_path = folder_path.join(OUTPUT_JSON);
-    let pdf_path = folder_path.join(OUTPUT_PDF);
-    let html_path = folder_path.join(OUTPUT_HTML);
-
-    ResultDocumentPaths {
-        json: if json_path.is_file() {
-            Some(json_path.display().to_string())
-        } else {
-            None
-        },
-        pdf: if pdf_path.is_file() {
-            Some(pdf_path.display().to_string())
-        } else {
-            None
-        },
-        html: if html_path.is_file() {
-            Some(html_path.display().to_string())
-        } else {
-            None
-        },
-        tar_gz: None,
-        tar_gz_original: None,
-        tar_gz_pdfs: None,
-        all_areas_html: None,
-        all_areas_json: None,
-    }
-}
-
-#[instrument(err, skip(hasura_transaction))]
-async fn save_area_documents(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    election_event_id: &str,
-    election_id: &str,
-    document_paths: &ResultDocumentPaths,
-    results_event_id: &str,
-    rename_map: Option<HashMap<String, String>>,
-    area: BasicArea,
-    tally_type_enum: TallyType,
-    sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
-    blank_ballots: Option<i32>,
-    blank_ballots_percent: Option<f64>,
-) -> Result<ResultDocuments> {
-    let documents = generic_save_documents(
-        document_paths,
-        &tenant_id.to_string(),
-        &election_event_id.to_string(),
-        &hasura_transaction,
-        tally_type_enum.clone(),
-    )
-    .await?;
-
-    insert_results_election_area_documents(
-        &hasura_transaction,
-        &tenant_id,
-        &results_event_id,
-        &election_event_id,
-        &election_id,
-        &area.id,
-        &area.name,
-        &documents,
-        blank_ballots,
-        blank_ballots_percent,
-    )
-    .await?;
-
-    if let Some(sqlite_transaction) = sqlite_transaction_opt {
-        create_results_election_area_sqlite(
-            sqlite_transaction,
-            &tenant_id,
-            &results_event_id,
-            &election_event_id,
-            &election_id,
-            &area.id,
-            &area.name,
-            &documents,
-            blank_ballots.map(|v| v as i64),
-            blank_ballots_percent
-                .map(ordered_float::NotNan::new)
-                .transpose()?,
-        )
-        .await?;
-    }
-
-    Ok(documents)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::Contest;
+    use rusqlite::Connection;
+    use serde_json::json;
+    use velvet::pipes::do_tally::{ContestResult, ExtendedMetricsContest};
+    use velvet::pipes::generate_reports::BasicArea;
 
-    fn make_test_result(
-        election_name: &str,
-        election_alias: &str,
-        election_id: &str,
-        contest_id: &str,
-        contest_name: &str,
-    ) -> ElectionReportDataComputed {
-        make_test_result_with_alias(
-            election_name,
-            election_alias,
-            election_id,
-            contest_id,
-            contest_name,
-            None,
-        )
+    fn uuid(kind: u32, index: usize) -> Uuid {
+        Uuid::parse_str(&format!("{kind:08x}-0000-4000-8000-{index:012x}")).unwrap()
     }
 
-    fn make_test_result_with_alias(
-        election_name: &str,
-        election_alias: &str,
-        election_id: &str,
-        contest_id: &str,
-        contest_name: &str,
-        contest_alias: Option<&str>,
-    ) -> ElectionReportDataComputed {
-        let contest = Contest {
-            id: contest_id.to_string(),
-            election_id: election_id.to_string(),
-            name: Some(contest_name.to_string()),
-            name_i18n: Some(HashMap::from([(
-                "en".to_string(),
-                Some(contest_name.to_string()),
-            )])),
-            alias_i18n: contest_alias
-                .map(|a| HashMap::from([("en".to_string(), Some(a.to_string()))])),
-            ..Default::default()
-        };
-        let report = ReportDataComputed {
-            election_name: election_name.to_string(),
-            election_alias: election_alias.to_string(),
+    fn report(election_id: &str, area_id: Option<&str>) -> ReportDataComputed {
+        ReportDataComputed {
+            election_name: String::new(),
+            election_alias: String::new(),
             election_id: election_id.to_string(),
             election_event_id: String::new(),
             tenant_id: String::new(),
-            contest: Some(contest.clone()),
+            contest: Some(Contest::default()),
             contest_result: None,
             election_description: String::new(),
             election_dates: None,
             election_annotations: HashMap::new(),
             election_event_annotations: HashMap::new(),
-            area: None,
+            area: area_id.map(|id| BasicArea {
+                id: id.to_string(),
+                name: format!("Area {id}"),
+            }),
             area_annotations: HashMap::new(),
             is_aggregate: false,
             tally_sheet_id: None,
@@ -1427,15 +1425,384 @@ mod tests {
             election_results: None,
             participation_by_channel: vec![],
             show_candidate_results: false,
-        };
-        ElectionReportDataComputed {
-            election_id: election_id.to_string(),
-            area: None,
-            census: 0,
-            total_votes: 0,
-            blank_ballots: None,
-            reports: vec![report],
         }
+    }
+
+    #[test]
+    fn a_reports_files_are_stored_with_their_names_and_media_types() {
+        let folder = Path::new("election__1");
+        let files: Vec<(PathBuf, &str, &str)> = ResultDocumentKind::ALL
+            .iter()
+            .map(|kind| (kind.path(folder), kind.name(), kind.media_type()))
+            .collect();
+        let expected = [
+            ("report.pdf", "report.pdf", "application/pdf"),
+            ("report.json", "report.json", "application/json"),
+            ("report.html", "report.html", "text/html"),
+            (
+                "all_areas/all_areas_results.html",
+                "all_areas_results.html",
+                "text/html",
+            ),
+            (
+                "all_areas/all_areas_results.json",
+                "all_areas_results.json",
+                "text/html",
+            ),
+        ]
+        .map(|(path, name, media_type)| (folder.join(path), name, media_type));
+        assert_eq!(files, expected);
+        assert_eq!(
+            ResultDocumentKind::REPORT[..],
+            ResultDocumentKind::ALL[..3],
+            "a contest or an area has no report of all its areas"
+        );
+    }
+
+    #[test]
+    fn each_document_is_listed_under_its_kind() {
+        let mut ids = DocumentIds::default();
+        assert_eq!(ids.to_documents(), ResultDocuments::default());
+        for (index, kind) in ResultDocumentKind::ALL.into_iter().enumerate() {
+            ids.set(kind, uuid(1, index));
+        }
+        let id = |index| Some(uuid(1, index).to_string());
+        assert_eq!(
+            ids.to_documents(),
+            ResultDocuments {
+                pdf: id(0),
+                json: id(1),
+                html: id(2),
+                all_areas_html: id(3),
+                all_areas_json: id(4),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn documents_are_written_to_exactly_one_row() {
+        let ids = HashMap::from([("one", vec![1]), ("two", vec![1, 2]), ("none", vec![])]);
+        assert_eq!(single_row_id(&ids, &"one", "t").unwrap(), 1);
+        for (key, expected) in [
+            ("two", "Too many affected rows in table t"),
+            ("none", "Rows not found in table t"),
+            ("missing", "Rows not found in table t"),
+        ] {
+            let error = single_row_id(&ids, &key, "t").unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn an_elections_results_are_hashed_and_must_be_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let error = election_json_hash(folder.path()).unwrap_err();
+        assert!(error.to_string().contains(OUTPUT_JSON), "{error:#}");
+        fs::write(folder.path().join(OUTPUT_JSON), "{}").unwrap();
+        assert_eq!(
+            election_json_hash(folder.path()).unwrap(),
+            hash_b64(b"{}").unwrap()
+        );
+    }
+
+    fn area_report(area_id: Uuid, total_votes: u64, blank: Option<u64>) -> ReportDataComputed {
+        ReportDataComputed {
+            contest_result: Some(ContestResult {
+                total_votes,
+                extended_metrics: blank.map(|total_blank_ballots| ExtendedMetricsContest {
+                    total_blank_ballots,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..report("election", Some(&area_id.to_string()))
+        }
+    }
+
+    #[test]
+    fn an_areas_blank_ballots_are_those_of_its_first_report() {
+        let (election, other_election) = (uuid(1, 1), uuid(1, 2));
+        let [counted, uncounted, empty, too_many, missing] = [1, 2, 3, 4, 5].map(|n| uuid(2, n));
+        let mut blank_ballots = AreaBlankBallots::default();
+        let reports = [
+            report("election", None),
+            area_report(counted, 40, Some(10)),
+            area_report(uncounted, 40, None),
+            area_report(counted, 100, Some(1)),
+            area_report(empty, 0, Some(0)),
+            area_report(uncounted, 40, Some(5)),
+            area_report(too_many, 1, Some(1 << 31)),
+        ];
+        for chunk in reports.chunks(2) {
+            blank_ballots.add_reports(election, chunk).unwrap();
+        }
+        blank_ballots
+            .add_reports(other_election, &[area_report(counted, 5, Some(5))])
+            .unwrap();
+
+        let of_area = |election, area| blank_ballots.of_area(election, area).unwrap();
+        assert_eq!(of_area(election, counted), (Some(10), Some(0.25)));
+        assert_eq!(of_area(other_election, counted), (Some(5), Some(1.0)));
+        assert_eq!(of_area(election, uncounted), (None, None));
+        assert_eq!(of_area(election, empty), (Some(0), Some(0.0)));
+        assert_eq!(of_area(election, missing), (None, None));
+        let error = blank_ballots.of_area(election, too_many).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("Area {too_many}: blank ballots (2147483648) does not fit the results tables")
+        );
+        assert!(blank_ballots
+            .add_reports(election, &[report("election", Some("not an id"))])
+            .is_err());
+    }
+
+    const TENANT: &str = "tenant";
+    const EVENT: &str = "event";
+    const RESULTS: &str = "results";
+
+    /// A tally's database with an election, `contests` contests and
+    /// `area_contests` areas in each one.
+    fn database(contests: usize, area_contests: usize) -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE results_event (
+                    id TEXT, tenant_id TEXT, election_event_id TEXT, documents TEXT);
+                 CREATE TABLE results_election (
+                    tenant_id TEXT, election_event_id TEXT, results_event_id TEXT,
+                    election_id TEXT, documents TEXT, annotations TEXT);
+                 CREATE TABLE results_contest (
+                    tenant_id TEXT, election_event_id TEXT, results_event_id TEXT,
+                    election_id TEXT, contest_id TEXT, documents TEXT);
+                 CREATE TABLE results_area_contest (
+                    tenant_id TEXT, election_event_id TEXT, results_event_id TEXT,
+                    election_id TEXT, contest_id TEXT, area_id TEXT, documents TEXT);
+                 INSERT INTO results_event VALUES ('results', 'tenant', 'event', NULL);",
+            )
+            .unwrap();
+        let election_id = uuid(1, 0).to_string();
+        let row = [TENANT, EVENT, RESULTS, &election_id];
+        connection
+            .execute(
+                "INSERT INTO results_election VALUES (?1, ?2, ?3, ?4, NULL, '{\"kept\": 1}')",
+                row,
+            )
+            .unwrap();
+        for contest in 0..contests {
+            let contest_id = uuid(2, contest).to_string();
+            let row = [TENANT, EVENT, RESULTS, &election_id, &contest_id];
+            connection
+                .execute(
+                    "INSERT INTO results_contest VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+                    row,
+                )
+                .unwrap();
+            for area in 0..area_contests {
+                let area_id = uuid(3, area).to_string();
+                let row = [TENANT, EVENT, RESULTS, &election_id, &contest_id, &area_id];
+                connection
+                    .execute(
+                        "INSERT INTO results_area_contest VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+                        row,
+                    )
+                    .unwrap();
+            }
+        }
+        connection
+    }
+
+    /// A row's only document, its JSON.
+    fn json_document(id: Uuid) -> Option<DocumentIds> {
+        let mut ids = DocumentIds::default();
+        ids.set(ResultDocumentKind::Json, id);
+        Some(ids)
+    }
+
+    fn json_document_of(documents: Option<String>) -> Option<Uuid> {
+        let documents: ResultDocuments = serde_json::from_str(&documents?).unwrap();
+        let id = documents.json.clone().unwrap();
+        assert_eq!(
+            documents,
+            ResultDocuments {
+                json: Some(id.clone()),
+                ..Default::default()
+            }
+        );
+        Some(Uuid::parse_str(&id).unwrap())
+    }
+
+    async fn save_to(connection: &mut Connection, rows: &[RowDocuments<'_>]) -> Result<()> {
+        let transaction = connection.transaction()?;
+        let archives = ResultDocuments {
+            tar_gz: Some("renamed".to_string()),
+            ..Default::default()
+        };
+        save_documents_to_sqlite(&transaction, TENANT, RESULTS, EVENT, rows, &archives).await?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_sqlite_database_lists_the_documents_of_each_row() {
+        let (contests, areas) = (2, SAVE_BATCH_ROWS / 2 + 30);
+        let election_id = uuid(1, 0);
+        let mut rows: Vec<RowDocuments<'_>> = vec![(
+            ResultsRow::Election {
+                election_id,
+                json_hash: "the hash".to_string(),
+            },
+            json_document(uuid(11, 0)),
+        )];
+        for contest in 0..contests {
+            let contest_id = uuid(2, contest);
+            rows.push((
+                ResultsRow::Contest {
+                    election_id,
+                    contest_id,
+                },
+                json_document(uuid(12, contest)),
+            ));
+            for area in 0..areas {
+                rows.push((
+                    ResultsRow::AreaContest {
+                        election_id,
+                        contest_id,
+                        area_id: uuid(3, area),
+                    },
+                    json_document(uuid(13, contest * areas + area)),
+                ));
+            }
+        }
+        for area in 0..areas {
+            rows.push((
+                ResultsRow::ElectionArea {
+                    election_id,
+                    area_id: uuid(3, area),
+                    area_name: "An area",
+                    blank_ballots: (area == 1).then_some(3),
+                    blank_ballots_percent: (area == 1).then_some(0.5),
+                },
+                (area != 2).then(|| json_document(uuid(14, area))).flatten(),
+            ));
+        }
+        let mut connection = database(contests, areas);
+        save_to(&mut connection, &rows).await.unwrap();
+
+        let documents = |query: &str, ids: &[&dyn rusqlite::ToSql]| {
+            let documents = connection
+                .query_row(query, ids, |row| row.get::<_, Option<String>>(0))
+                .unwrap();
+            json_document_of(documents)
+        };
+        assert_eq!(
+            documents("SELECT documents FROM results_election", &[]),
+            Some(uuid(11, 0))
+        );
+        let annotations: String = connection
+            .query_row("SELECT annotations FROM results_election", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&annotations).unwrap(),
+            json!({"kept": 1, "results_hash": "the hash"})
+        );
+        for contest in 0..contests {
+            let contest_id = uuid(2, contest).to_string();
+            assert_eq!(
+                documents(
+                    "SELECT documents FROM results_contest WHERE contest_id = ?1",
+                    &[&contest_id]
+                ),
+                Some(uuid(12, contest))
+            );
+            for area in 0..areas {
+                assert_eq!(
+                    documents(
+                        "SELECT documents FROM results_area_contest
+                         WHERE contest_id = ?1 AND area_id = ?2",
+                        &[&contest_id, &uuid(3, area).to_string()]
+                    ),
+                    Some(uuid(13, contest * areas + area))
+                );
+            }
+        }
+        let mut statement = connection
+            .prepare(
+                "SELECT area_id, name, documents, blank_ballots, blank_ballots_percent
+                 FROM results_election_area ORDER BY area_id",
+            )
+            .unwrap();
+        let election_areas = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<f64>>(4)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(election_areas.len(), areas);
+        for (area, (area_id, name, documents, count, percent)) in
+            election_areas.into_iter().enumerate()
+        {
+            assert_eq!(area_id, uuid(3, area).to_string());
+            assert_eq!(name, "An area");
+            assert_eq!(
+                json_document_of(documents),
+                (area != 2).then(|| uuid(14, area))
+            );
+            let expected = if area == 1 {
+                (Some(3), Some(0.5))
+            } else {
+                (None, None)
+            };
+            assert_eq!((count, percent), expected);
+        }
+        let archives: String = connection
+            .query_row("SELECT documents FROM results_event", [], |row| row.get(0))
+            .unwrap();
+        let archives: ResultDocuments = serde_json::from_str(&archives).unwrap();
+        assert_eq!(archives.tar_gz.as_deref(), Some("renamed"));
+    }
+
+    #[tokio::test]
+    async fn a_row_missing_in_the_sqlite_database_fails_and_writes_nothing() {
+        let (election_id, contest_id) = (uuid(1, 0), uuid(2, 0));
+        let mut connection = database(1, 1);
+        let rows = [
+            (
+                ResultsRow::Contest {
+                    election_id,
+                    contest_id,
+                },
+                json_document(uuid(12, 0)),
+            ),
+            (
+                ResultsRow::AreaContest {
+                    election_id,
+                    contest_id,
+                    area_id: uuid(3, 1),
+                },
+                json_document(uuid(13, 0)),
+            ),
+        ];
+        let error = save_to(&mut connection, &rows).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Rows not found in table results_area_contest"
+        );
+        let documents: Option<String> = connection
+            .query_row("SELECT documents FROM results_contest", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(documents, None);
     }
 
     // Verifies that the gate can only reuse authorization for the internal
@@ -1481,10 +1848,19 @@ mod tests {
         let post = "post";
         let tenant = "tenant";
         let event = "event";
-        let mut exact = make_test_result_with_alias("Post", "", post, "contest", "Contest", None);
-        exact.reports[0].tenant_id = tenant.to_owned();
-        exact.reports[0].election_event_id = event.to_owned();
-        exact.reports[0].contest_result = Some(Default::default());
+        let mut exact = ElectionReportDataComputed {
+            election_id: post.to_owned(),
+            area: None,
+            census: 0,
+            total_votes: 0,
+            blank_ballots: None,
+            reports: vec![ReportDataComputed {
+                tenant_id: tenant.to_owned(),
+                election_event_id: event.to_owned(),
+                contest_result: Some(Default::default()),
+                ..report(post, None)
+            }],
+        };
         let matches = |results: &[ElectionReportDataComputed]| {
             is_exact_zero_initialization_result(results, tenant, event, post)
         };
@@ -1529,6 +1905,65 @@ mod tests {
         assert!(!matches(std::slice::from_ref(&exact)));
     }
 
+    fn named_contest(id: &str, name: &str, alias: Option<&str>) -> Contest {
+        let translated = |text: &str| HashMap::from([("en".to_string(), Some(text.to_string()))]);
+        Contest {
+            id: id.to_string(),
+            name: Some(name.to_string()),
+            name_i18n: Some(translated(name)),
+            alias_i18n: alias.map(translated),
+            ..Default::default()
+        }
+    }
+
+    fn ids_map_of(
+        election_id: &str,
+        (name, alias): (&str, &str),
+        contest: &Contest,
+    ) -> HashMap<String, String> {
+        let election = ReportNames {
+            election_id: election_id.to_string(),
+            election_name: name,
+            election_alias: alias,
+            contests: vec![contest],
+        };
+        generate_ids_map(&[election], &[], "en")
+    }
+
+    #[test]
+    fn an_areas_folder_is_renamed_with_the_first_characters_of_its_name() {
+        let area = |id: &str, name: Option<&str>| Area {
+            id: id.to_string(),
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            name: name.map(str::to_string),
+            description: None,
+            r#type: None,
+            parent_id: None,
+            presentation: None,
+        };
+        let long_name = "A name of more than thirty characters";
+        let areas = [
+            area("1", Some("North")),
+            area("2", Some(long_name)),
+            area("3", None),
+        ];
+        assert_eq!(
+            generate_ids_map(&[], &areas, "en"),
+            HashMap::from([
+                ("1".to_string(), "North__1".to_string()),
+                (
+                    "2".to_string(),
+                    "A name of more than thirty cha__2".to_string()
+                ),
+            ])
+        );
+    }
+
     // Verifies the prefix-length math is correct and self-consistent.
     // If FOLDER_MAX_CHARS changes, this test flags whether the formula still holds.
     #[test]
@@ -1554,15 +1989,8 @@ mod tests {
         let long_name = "A".repeat(500);
         let election_id = "a1b2c3d4-0000-0000-0000-000000000000".to_string();
         let contest_id = "b2c3d4e5-0000-0000-0000-000000000001".to_string();
-        let results = vec![make_test_result(
-            &long_name,
-            "",
-            &election_id,
-            &contest_id,
-            &long_name,
-        )];
-
-        let map = generate_ids_map(&results, &vec![], "en").unwrap();
+        let contest = named_contest(&contest_id, &long_name, None);
+        let map = ids_map_of(&election_id, (&long_name, ""), &contest);
 
         let election_folder = map.get(&election_id).unwrap();
         let contest_folder = map.get(&contest_id).unwrap();
@@ -1580,20 +2008,13 @@ mod tests {
     }
 
     // Names with special characters are passed through as-is into the map; sanitization happens
-    // later in rename_folders via sanitize_filename.
+    // later in FolderRenamer via sanitize_filename.
     #[test]
     fn test_generate_ids_map_name_is_preserved_verbatim() {
         let election_id = "a1b2c3d4-0000-0000-0000-000000000000".to_string();
         let contest_id = "b2c3d4e5-0000-0000-0000-000000000001".to_string();
-        let results = vec![make_test_result(
-            "My Election 2024!",
-            "",
-            &election_id,
-            &contest_id,
-            "Contest (Round 1)",
-        )];
-
-        let map = generate_ids_map(&results, &vec![], "en").unwrap();
+        let contest = named_contest(&contest_id, "Contest (Round 1)", None);
+        let map = ids_map_of(&election_id, ("My Election 2024!", ""), &contest);
 
         let election_folder = map.get(&election_id).unwrap();
         let contest_folder = map.get(&contest_id).unwrap();
@@ -1613,9 +2034,8 @@ mod tests {
     fn test_generate_ids_map_empty_election_name() {
         let election_id = "a1b2c3d4-0000-0000-0000-000000000000".to_string();
         let contest_id = "b2c3d4e5-0000-0000-0000-000000000001".to_string();
-        let results = vec![make_test_result("", "", &election_id, &contest_id, "")];
-
-        let map = generate_ids_map(&results, &vec![], "en").unwrap();
+        let contest = named_contest(&contest_id, "", None);
+        let map = ids_map_of(&election_id, ("", ""), &contest);
 
         assert!(map.contains_key(&election_id));
         assert!(map.contains_key(&contest_id));
@@ -1628,16 +2048,8 @@ mod tests {
     fn test_generate_ids_map_uses_contest_alias_when_set() {
         let election_id = "a1b2c3d4-0000-0000-0000-000000000000".to_string();
         let contest_id = "b2c3d4e5-0000-0000-0000-000000000001".to_string();
-        let results = vec![make_test_result_with_alias(
-            "My Election",
-            "my-election",
-            &election_id,
-            &contest_id,
-            "Contest Name",
-            Some("Contest Alias"),
-        )];
-
-        let map = generate_ids_map(&results, &vec![], "en").unwrap();
+        let contest = named_contest(&contest_id, "Contest Name", Some("Contest Alias"));
+        let map = ids_map_of(&election_id, ("My Election", "my-election"), &contest);
 
         let contest_folder = map.get(&contest_id).unwrap();
         assert!(
@@ -1655,16 +2067,8 @@ mod tests {
     fn test_generate_ids_map_uses_contest_name_when_no_alias() {
         let election_id = "a1b2c3d4-0000-0000-0000-000000000000".to_string();
         let contest_id = "b2c3d4e5-0000-0000-0000-000000000001".to_string();
-        let results = vec![make_test_result_with_alias(
-            "My Election",
-            "my-election",
-            &election_id,
-            &contest_id,
-            "Contest Name",
-            None,
-        )];
-
-        let map = generate_ids_map(&results, &vec![], "en").unwrap();
+        let contest = named_contest(&contest_id, "Contest Name", None);
+        let map = ids_map_of(&election_id, ("My Election", "my-election"), &contest);
 
         let contest_folder = map.get(&contest_id).unwrap();
         assert!(

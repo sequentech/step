@@ -102,7 +102,7 @@ pub(super) fn comelec_election(contests: &[Contest]) -> InputElectionConfig {
             ("miru:precinct-code".into(), "APTH0001".into()),
         ]),
         election_event_annotations: HashMap::new(),
-        ballot_styles: vec![],
+        ballot_styles: Default::default(),
         contest_list: vec![],
         path: PathBuf::new(),
         census: 10,

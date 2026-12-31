@@ -72,7 +72,7 @@ pub use custody::{CustodyProof, CustodyRequest};
 
 pub use ballot::BallotCiphertext;
 #[cfg(feature = "native")]
-pub use board::BoardHandle;
+pub use board::{BoardHandle, BoardService};
 pub use ceremony::{
     initial_trustees, transition, CeremonyState, PlatformEvent, Timestamps,
 };

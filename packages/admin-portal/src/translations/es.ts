@@ -2379,6 +2379,17 @@ const spanishTranslation: TranslationType = {
                         public: "Cualquiera con los identificadores del evento puede descargarla, sin iniciar sesión; muestra cómo contó cada papeleta.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convertir los informes del recuento a PDF",
+                    options: {enabled: "Convertir", disabled: "No convertir"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes del recuento",
+                    options: {
+                        "all": "Todos los informes",
+                        "no-area-reports": "Sin informes por área",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Incluir papeletas decodificadas en la base de datos de resultados",

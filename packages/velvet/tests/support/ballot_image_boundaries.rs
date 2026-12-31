@@ -45,7 +45,7 @@ fn election() -> InputElectionConfig {
         dates: None,
         annotations: HashMap::new(),
         election_event_annotations: HashMap::new(),
-        ballot_styles: vec![],
+        ballot_styles: Default::default(),
         contest_list: vec![InputContestConfig {
             id: Uuid::from_u128(1),
             election_id: Uuid::from_u128(2),
@@ -319,8 +319,7 @@ fn contests_without_a_position_follow_the_positioned_ones_by_name() {
         name: Some("Aster Panel".into()),
         ..Default::default()
     });
-    let map: HashMap<String, Contest> =
-        contests.iter().map(|c| (c.id.clone(), c.clone())).collect();
+    let map: HashMap<String, &Contest> = contests.iter().map(|c| (c.id.clone(), c)).collect();
     let choices: Vec<DecodedVoteContest> = contests
         .iter()
         .map(|contest| DecodedVoteContest {

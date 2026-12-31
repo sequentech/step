@@ -77,6 +77,8 @@ import {
     EElectionEventWeightedVotingPolicy,
     EElectionEventDelegatedVotingPolicy,
     EElectionEventBatchAnonymityPolicy,
+    EElectionEventTallyPdfPolicy,
+    EElectionEventTallyReportsPolicy,
     EResultsWebsiteAccess,
     EResultsWebsiteStatus,
     EResultsWebsiteVisibilityScope,
@@ -158,7 +160,7 @@ import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
 import {ballotBoxSealPolicyLock, ESealPolicyLock} from "@/services/ElectionStatus"
 import {effectiveSealRecordPolicy, isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
-import {policyOptions} from "@/services/policyOptions"
+import {policyOptions, policyOrDefault} from "@/services/policyOptions"
 import {timeZoneContextOf} from "@/components/timezones/useTimeZoneContext"
 import {
     CONFIGURE_RESULTS_WEBSITE_POLICY,
@@ -2329,6 +2331,34 @@ export const EditElectionEventDataForm: React.FC<{
                             defaultValue={EElectionEventDecodedBallots.NOT_INCLUDED}
                             emptyText={undefined}
                             validate={required()}
+                        />
+                        {/* The defaults are the values the tally uses for an event without
+                            these keys. */}
+                        <SelectInput
+                            source={"presentation.tally_pdf_policy"}
+                            choices={policyOptions(
+                                Object.values(EElectionEventTallyPdfPolicy),
+                                "electionEventScreen.field.tallyPdfPolicy.options",
+                                t
+                            )}
+                            label={String(
+                                t("electionEventScreen.field.tallyPdfPolicy.policyLabel")
+                            )}
+                            format={policyOrDefault(EElectionEventTallyPdfPolicy.ENABLED)}
+                            emptyText={undefined}
+                        />
+                        <SelectInput
+                            source={"presentation.tally_reports_policy"}
+                            choices={policyOptions(
+                                Object.values(EElectionEventTallyReportsPolicy),
+                                "electionEventScreen.field.tallyReportsPolicy.options",
+                                t
+                            )}
+                            label={String(
+                                t("electionEventScreen.field.tallyReportsPolicy.policyLabel")
+                            )}
+                            format={policyOrDefault(EElectionEventTallyReportsPolicy.ALL)}
+                            emptyText={undefined}
                         />
                         <SelectInput
                             source={"presentation.ceremonies_policy"}

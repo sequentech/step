@@ -1941,6 +1941,17 @@ const frenchTranslation: TranslationType = {
                         public: "Toute personne connaissant les identifiants de l'événement peut le télécharger, sans se connecter ; il montre comment chaque bulletin a été compté.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convertir les rapports de dépouillement en PDF",
+                    options: {enabled: "Convertir", disabled: "Ne pas convertir"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Rapports du dépouillement",
+                    options: {
+                        "all": "Tous les rapports",
+                        "no-area-reports": "Sans rapports par zone",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclure les bulletins décodés dans la base de données de résultats",

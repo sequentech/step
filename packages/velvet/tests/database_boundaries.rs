@@ -4,18 +4,34 @@
 //! Exercise the real SQLite writer, including its transaction boundary. A
 //! reported failure must not leave a newly committed partial results event.
 
+mod support;
+
 use rusqlite::{params, Connection};
+use sequent_core::ballot::{BlankBallotsPolicy, ContestEncryptionPolicy, ElectionPresentation};
+use sequent_core::types::hasura::core::TallySessionConfiguration;
 use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
+use uuid::Uuid;
+use velvet::cli::{state::Stage, CliRun};
+use velvet::config::generate_reports::PipeConfigGenerateReports;
+use velvet::config::PipeConfig;
+use velvet::pipes::do_tally::{ContestResult, ExtendedMetricsContest, OUTPUT_CONTEST_RESULT_FILE};
 use velvet::pipes::generate_db::{
     populate_results_tables, process_decoded_ballots, PipeConfigGenerateDatabase,
 };
-use velvet::pipes::generate_reports::ElectionReportDataComputed;
+use velvet::pipes::generate_reports::GenerateReports;
+use velvet::pipes::mark_winners::OUTPUT_WINNERS;
+use velvet::pipes::pipe_inputs::{InputContestConfig, InputElectionConfig, PipeInputs};
+use velvet::pipes::pipe_name::{PipeName, PipeNameOutputDir};
 
 // The configured results database and the file each test opens must match.
 const DATABASE_FILENAME: &str = "results.db";
 // The file name the decoded-ballots import walks the input tree for.
 const DECODED_BALLOTS_FILENAME: &str = "decoded_ballots.json";
+const ELECTION_ID: Uuid = Uuid::from_u128(1);
+const CONTEST_ID: Uuid = Uuid::from_u128(2);
+const CENSUS: u64 = 20;
 
 #[derive(Debug, PartialEq)]
 struct StoredElection {
@@ -38,22 +54,113 @@ fn config() -> PipeConfigGenerateDatabase {
     }
 }
 
-fn election() -> ElectionReportDataComputed {
-    ElectionReportDataComputed {
-        election_id: "council".into(),
-        area: None,
-        census: 20,
-        total_votes: 10,
-        blank_ballots: Some(2),
-        reports: vec![],
+/// Writes the result and the winners of the election's only contest, with
+/// two blank ballots, where the earlier pipes leave them.
+fn write_tally(output_dir: &Path) {
+    let result = ContestResult {
+        contest: support::contest(),
+        extended_metrics: Some(ExtendedMetricsContest {
+            total_blank_ballots: 2,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for (pipe, name, content) in [
+        (
+            PipeNameOutputDir::DoTally,
+            OUTPUT_CONTEST_RESULT_FILE,
+            serde_json::to_vec(&result).unwrap(),
+        ),
+        (
+            PipeNameOutputDir::MarkWinners,
+            OUTPUT_WINNERS,
+            b"[]".to_vec(),
+        ),
+    ] {
+        let folder = PipeInputs::build_path(
+            &output_dir.join(pipe.as_ref()),
+            &ELECTION_ID,
+            Some(&CONTEST_ID),
+            None,
+        );
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(name), content).unwrap();
     }
+}
+
+/// The reports pipe of an election with `census` voters and ten ballots, for
+/// the tally in `output_dir`.
+fn reports_pipe(output_dir: &Path, census: u64) -> GenerateReports {
+    let config = PipeConfigGenerateReports {
+        tally_session_configuration: Some(TallySessionConfiguration {
+            contest_encryption_policy: Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    GenerateReports::new(PipeInputs {
+        cli: CliRun {
+            stage: "main".into(),
+            pipe_id: "reports".into(),
+            config: PathBuf::new(),
+            input_dir: PathBuf::new(),
+            output_dir: output_dir.to_path_buf(),
+        },
+        root_path_config: PathBuf::new(),
+        root_path_ballots: PathBuf::new(),
+        root_path_tally_sheets: PathBuf::new(),
+        root_path_database: PathBuf::new(),
+        stage: Stage {
+            name: "main".into(),
+            current_pipe: Some(PipeName::GenerateReports),
+            previous_pipe: None,
+            pipeline: vec![PipeConfig {
+                id: "reports".into(),
+                pipe: PipeName::GenerateReports,
+                config: Some(serde_json::to_value(config).unwrap()),
+            }],
+        },
+        election_list: vec![InputElectionConfig {
+            id: ELECTION_ID,
+            name: "Council".into(),
+            alias: String::new(),
+            description: String::new(),
+            dates: None,
+            annotations: Default::default(),
+            election_event_annotations: Default::default(),
+            ballot_styles: Default::default(),
+            contest_list: vec![InputContestConfig {
+                id: CONTEST_ID,
+                election_id: ELECTION_ID,
+                contest: support::contest(),
+                area_list: vec![],
+                path: PathBuf::new(),
+            }],
+            path: PathBuf::new(),
+            census,
+            total_votes: 10,
+            areas: vec![],
+            presentation: Some(ElectionPresentation {
+                blank_ballots_policy: Some(BlankBallotsPolicy::ENABLED),
+                ..Default::default()
+            }),
+        }],
+    })
+}
+
+/// Exports the results of an election with `census` voters.
+fn export_results(input: &Path, output: &Path, census: u64) -> velvet::pipes::error::Result<()> {
+    let tally = tempdir().unwrap();
+    write_tally(tally.path());
+    let pipe = reports_pipe(tally.path(), census);
+    populate_results_tables(input, output, &pipe.election_results().unwrap(), &config())
 }
 
 #[test]
 fn a_new_results_database_persists_the_event_election_and_correct_denominators() {
     let input = tempdir().unwrap();
     let output = tempdir().unwrap();
-    populate_results_tables(input.path(), output.path(), vec![election()], &config()).unwrap();
+    export_results(input.path(), output.path(), CENSUS).unwrap();
 
     let database = Connection::open(output.path().join(DATABASE_FILENAME)).unwrap();
     let stored = database
@@ -81,7 +188,7 @@ fn a_new_results_database_persists_the_event_election_and_correct_denominators()
         StoredElection {
             tenant: "test-tenant".into(),
             event: "test-event".into(),
-            election: "council".into(),
+            election: ELECTION_ID.to_string(),
             census: 20,
             voters: 10,
             participation: 0.5,
@@ -115,7 +222,7 @@ fn a_database_write_failure_rolls_back_the_partial_results_event() {
         .unwrap();
     drop(source);
 
-    let error = populate_results_tables(input.path(), output.path(), vec![election()], &config());
+    let error = export_results(input.path(), output.path(), CENSUS);
     assert!(error.is_err(), "the incompatible schema must fail");
     let output_database = Connection::open(output.path().join(DATABASE_FILENAME)).unwrap();
     let partial_event_tables: i64 = output_database
@@ -150,13 +257,9 @@ fn a_database_write_failure_rolls_back_the_partial_results_event() {
 fn a_count_beyond_the_results_database_rolls_back_the_results_event() {
     let input = tempdir().unwrap();
     let output = tempdir().unwrap();
-    // The census fits u64 but not the database's i64 column.
-    let election = ElectionReportDataComputed {
-        census: u64::MAX,
-        ..election()
-    };
 
-    let error = populate_results_tables(input.path(), output.path(), vec![election], &config())
+    // The census fits u64 but not the database's i64 column.
+    let error = export_results(input.path(), output.path(), u64::MAX)
         .expect_err("a census beyond i64 must fail the export");
     assert!(error.to_string().contains("census"), "{error}");
 

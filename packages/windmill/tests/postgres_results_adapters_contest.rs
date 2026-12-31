@@ -20,16 +20,17 @@ use tempfile::NamedTempFile;
 use tokio_postgres::types::WasNull;
 use uuid::Uuid;
 use windmill::postgres::results_area_contest::{
-    get_event_results_area_contest, get_results_area_contest, insert_many_results_area_contests,
-    insert_results_area_contests, update_results_area_contest_documents,
+    get_event_results_area_contest, get_results_area_contest, get_results_area_contest_ids,
+    insert_many_results_area_contests, insert_results_area_contests,
+    update_results_area_contest_documents_by_id, RESULTS_DOCUMENTS_BATCH_ROWS,
 };
 use windmill::postgres::results_area_contest_candidate::{
     get_event_results_area_contest_candidates, get_results_area_contest_candidates,
     insert_many_results_area_contest_candidates, insert_results_area_contest_candidates,
 };
 use windmill::postgres::results_contest::{
-    get_event_results_contest, get_results_contest, insert_many_results_contests,
-    insert_results_contests, update_results_contest_documents,
+    get_event_results_contest, get_results_contest, get_results_contest_ids,
+    insert_many_results_contests, insert_results_contests, update_results_contest_documents_by_id,
 };
 use windmill::postgres::results_contest_candidate::{
     get_event_results_contest_candidates, insert_many_results_contest_candidates,
@@ -61,6 +62,8 @@ const ROW_2: &str = "90000000-0000-4000-8000-000000000002";
 const ROW_3: &str = "90000000-0000-4000-8000-000000000003";
 const ROW_4: &str = "90000000-0000-4000-8000-000000000004";
 const ROW_5: &str = "90000000-0000-4000-8000-000000000005";
+const ROW_6: &str = "90000000-0000-4000-8000-000000000006";
+const ROW_7: &str = "90000000-0000-4000-8000-000000000007";
 
 fn uuid(id: &str) -> Uuid {
     Uuid::parse_str(id).unwrap()
@@ -88,6 +91,13 @@ fn documents() -> ResultDocuments {
 
 fn is_null_column_error(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<WasNull>())
+}
+
+/// Whether reading back a stored row failed on a column's value.
+fn is_unreadable_row_error(error: &anyhow::Error, row_type: &str) -> bool {
+    error.to_string().starts_with(&format!(
+        "Error converting row to {row_type}: error deserializing column"
+    ))
 }
 
 /// The transaction's timestamp, which column defaults record.
@@ -489,7 +499,7 @@ async fn inserted_contest_results_are_stored_under_the_given_results_event() {
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let mut inserted = insert_results_contests(
+    let written = insert_results_contests(
         &transaction,
         TENANT,
         EVENT,
@@ -498,7 +508,11 @@ async fn inserted_contest_results_are_stored_under_the_given_results_event() {
     )
     .await
     .unwrap();
+    assert_eq!(written, 2);
 
+    let mut inserted = get_event_results_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
     inserted.sort_by(|a, b| a.contest_id.cmp(&b.contest_id));
     let now = now(&transaction).await;
     let expected: Vec<ResultsContest> = inserted
@@ -556,7 +570,7 @@ async fn empty_contest_result_batches_are_accepted_without_a_query() {
     let copied = insert_many_results_contests(&transaction, vec![])
         .await
         .unwrap();
-    assert!(inserted.is_empty() && copied.is_empty());
+    assert_eq!((inserted, copied), (0, 0));
     transaction.rollback().await.unwrap();
 }
 
@@ -605,7 +619,7 @@ async fn a_contest_result_without_percentages_is_stored_but_cannot_be_read_back(
         ..contest_result(CONTEST)
     };
 
-    let error = insert_results_contests(
+    let inserted = insert_results_contests(
         &transaction,
         TENANT,
         EVENT,
@@ -613,24 +627,30 @@ async fn a_contest_result_without_percentages_is_stored_but_cannot_be_read_back(
         vec![without_percentages],
     )
     .await
-    .unwrap_err();
-    assert!(is_null_column_error(&error), "{error:?}");
+    .unwrap();
+    assert_eq!(inserted, 1);
+
+    let error = get_event_results_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap_err();
+    assert!(
+        is_unreadable_row_error(&error, "ResultsContest"),
+        "{error:?}"
+    );
     assert_eq!(count(&transaction, "results_contest").await, 1);
     transaction.rollback().await.unwrap();
 }
 
-#[tokio::test]
-async fn contest_result_documents_are_replaced_on_the_matching_row_only() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    away(&transaction).await;
-    stranger(&transaction).await;
-    store_contest_result(&transaction, STORED).await;
+/// ROW_1 and ROW_2 share CONTEST in RESULTS; the other rows are of another
+/// contest, results event, election event and tenant.
+async fn store_contest_results_around_one_results_event(tx: &Transaction<'_>) {
+    home(tx).await;
+    away(tx).await;
+    stranger(tx).await;
     for row in [
+        STORED,
         Stored {
             id: ROW_2,
-            results: OTHER_RESULTS,
             ..STORED
         },
         Stored {
@@ -640,102 +660,103 @@ async fn contest_result_documents_are_replaced_on_the_matching_row_only() {
         },
         Stored {
             id: ROW_4,
-            event: OTHER_EVENT,
+            results: OTHER_RESULTS,
             ..STORED
         },
         Stored {
             id: ROW_5,
+            event: OTHER_EVENT,
+            ..STORED
+        },
+        Stored {
+            id: ROW_6,
             tenant: OTHER_TENANT,
             ..STORED
         },
     ] {
-        store_contest_result(&transaction, row).await;
+        store_contest_result(tx, row).await;
     }
+}
 
-    update_results_contest_documents(
+#[tokio::test]
+async fn contest_result_ids_are_those_of_one_results_event_by_contest() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    store_contest_results_around_one_results_event(&transaction).await;
+
+    let mut ids = get_results_contest_ids(&transaction, TENANT, EVENT, RESULTS)
+        .await
+        .unwrap();
+
+    ids.values_mut().for_each(|rows| rows.sort());
+    let key = |contest: &str| (uuid(TENANT), uuid(EVENT), uuid(ELECTION), uuid(contest));
+    assert_eq!(
+        ids,
+        HashMap::from([
+            (key(CONTEST), vec![uuid(ROW_1), uuid(ROW_2)]),
+            (key(OTHER_CONTEST), vec![uuid(ROW_3)]),
+        ])
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn contest_result_documents_are_set_on_the_given_rows_only() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    store_contest_results_around_one_results_event(&transaction).await;
+    let html = ResultDocuments {
+        html: Some("contest.html".to_string()),
+        ..ResultDocuments::default()
+    };
+
+    update_results_contest_documents_by_id(
         &transaction,
         TENANT,
-        RESULTS,
         EVENT,
-        ELECTION,
-        CONTEST,
-        &documents(),
+        RESULTS,
+        &[(uuid(ROW_3), &html), (uuid(ROW_1), &documents())],
     )
     .await
     .unwrap();
-    let replaced = serde_json::to_value(documents()).unwrap();
+
+    let stored = |documents: &ResultDocuments| Some(serde_json::to_value(documents).unwrap());
     assert_eq!(
         documents_by_row(&transaction, "results_contest").await,
         [
-            (ROW_1.to_string(), Some(replaced)),
+            (ROW_1.to_string(), stored(&documents())),
             (ROW_2.to_string(), None),
-            (ROW_3.to_string(), None),
+            (ROW_3.to_string(), stored(&html)),
             (ROW_4.to_string(), None),
             (ROW_5.to_string(), None),
+            (ROW_6.to_string(), None),
         ]
     );
     transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn replacing_the_documents_of_a_missing_contest_result_fails() {
+async fn setting_documents_on_a_contest_result_outside_the_results_event_fails() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
+    store_contest_results_around_one_results_event(&transaction).await;
 
-    let error = update_results_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.to_string(), "Rows not found in table results_contest");
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn replacing_the_documents_of_a_repeated_contest_result_updates_every_copy_and_fails() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    store_contest_result(&transaction, STORED).await;
-    store_contest_result(
-        &transaction,
-        Stored {
-            id: ROW_2,
-            ..STORED
-        },
-    )
-    .await;
-
-    let error = update_results_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Too many affected rows in table results_contest: 2"
-    );
-    let replaced = Some(serde_json::to_value(documents()).unwrap());
-    assert_eq!(
-        documents_by_row(&transaction, "results_contest").await,
-        [
-            (ROW_1.to_string(), replaced.clone()),
-            (ROW_2.to_string(), replaced),
-        ]
-    );
+    for outside in [ROW_4, ROW_5, ROW_6] {
+        let error = update_results_contest_documents_by_id(
+            &transaction,
+            TENANT,
+            EVENT,
+            RESULTS,
+            &[(uuid(ROW_1), &documents()), (uuid(outside), &documents())],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Updated 1 rows in table results_contest instead of 2",
+            "{outside}"
+        );
+    }
     transaction.rollback().await.unwrap();
 }
 
@@ -937,7 +958,11 @@ async fn copied_contest_results_keep_every_given_column() {
     let copied = insert_many_results_contests(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored, [record]);
     assert_stored(
         &transaction,
         "results_contest",
@@ -972,8 +997,12 @@ async fn copied_contest_results_without_timestamps_store_null_timestamps() {
     let copied = insert_many_results_contests(&transaction, vec![record])
         .await
         .unwrap();
-    assert_eq!(copied[0].created_at, None);
-    assert_eq!(copied[0].last_updated_at, None);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored[0].created_at, None);
+    assert_eq!(stored[0].last_updated_at, None);
     transaction.rollback().await.unwrap();
 }
 
@@ -983,7 +1012,7 @@ async fn inserted_area_contest_results_are_stored_under_the_given_results_event(
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let mut inserted = insert_results_area_contests(
+    let written = insert_results_area_contests(
         &transaction,
         TENANT,
         EVENT,
@@ -992,7 +1021,11 @@ async fn inserted_area_contest_results_are_stored_under_the_given_results_event(
     )
     .await
     .unwrap();
+    assert_eq!(written, 2);
 
+    let mut inserted = get_event_results_area_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
     inserted.sort_by(|a, b| a.area_id.cmp(&b.area_id));
     let now = now(&transaction).await;
     let expected: Vec<ResultsAreaContest> = inserted
@@ -1046,7 +1079,7 @@ async fn empty_area_contest_result_batches_are_accepted_without_a_query() {
     let copied = insert_many_results_area_contests(&transaction, vec![])
         .await
         .unwrap();
-    assert!(inserted.is_empty() && copied.is_empty());
+    assert_eq!((inserted, copied), (0, 0));
     transaction.rollback().await.unwrap();
 }
 
@@ -1068,7 +1101,7 @@ async fn an_area_contest_result_without_percentages_is_stored_but_cannot_be_read
         ..area_contest_result(AREA)
     };
 
-    let error = insert_results_area_contests(
+    let inserted = insert_results_area_contests(
         &transaction,
         TENANT,
         EVENT,
@@ -1076,143 +1109,199 @@ async fn an_area_contest_result_without_percentages_is_stored_but_cannot_be_read
         vec![without_percentages],
     )
     .await
-    .unwrap_err();
-    assert!(is_null_column_error(&error), "{error:?}");
+    .unwrap();
+    assert_eq!(inserted, 1);
+
+    let error = get_event_results_area_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap_err();
+    assert!(
+        is_unreadable_row_error(&error, "ResultsAreaContest"),
+        "{error:?}"
+    );
     assert_eq!(count(&transaction, "results_area_contest").await, 1);
     transaction.rollback().await.unwrap();
 }
 
-#[tokio::test]
-async fn area_contest_result_documents_are_replaced_on_the_matching_row_only() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    away(&transaction).await;
-    stranger(&transaction).await;
-    store_area_contest_result(&transaction, STORED).await;
+/// ROW_1 and ROW_2 share AREA and CONTEST in RESULTS; the other rows are of
+/// another area, contest, results event, election event and tenant.
+async fn store_area_contest_results_around_one_results_event(tx: &Transaction<'_>) {
+    home(tx).await;
+    away(tx).await;
+    stranger(tx).await;
     for row in [
+        STORED,
         Stored {
             id: ROW_2,
-            area: OTHER_AREA,
             ..STORED
         },
         Stored {
             id: ROW_3,
-            results: OTHER_RESULTS,
+            area: OTHER_AREA,
             ..STORED
         },
         Stored {
             id: ROW_4,
-            event: OTHER_EVENT,
+            contest: OTHER_CONTEST,
             ..STORED
         },
         Stored {
             id: ROW_5,
+            results: OTHER_RESULTS,
+            ..STORED
+        },
+        Stored {
+            id: ROW_6,
+            event: OTHER_EVENT,
+            ..STORED
+        },
+        Stored {
+            id: ROW_7,
             tenant: OTHER_TENANT,
             ..STORED
         },
     ] {
-        store_area_contest_result(&transaction, row).await;
+        store_area_contest_result(tx, row).await;
     }
+}
 
-    update_results_area_contest_documents(
+#[tokio::test]
+async fn area_contest_result_ids_are_those_of_one_results_event_by_contest_and_area() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    store_area_contest_results_around_one_results_event(&transaction).await;
+
+    let mut ids = get_results_area_contest_ids(&transaction, TENANT, EVENT, RESULTS)
+        .await
+        .unwrap();
+
+    ids.values_mut().for_each(|rows| rows.sort());
+    let key = |contest: &str, area: &str| {
+        (
+            uuid(TENANT),
+            uuid(EVENT),
+            uuid(ELECTION),
+            uuid(contest),
+            uuid(area),
+        )
+    };
+    assert_eq!(
+        ids,
+        HashMap::from([
+            (key(CONTEST, AREA), vec![uuid(ROW_1), uuid(ROW_2)]),
+            (key(CONTEST, OTHER_AREA), vec![uuid(ROW_3)]),
+            (key(OTHER_CONTEST, AREA), vec![uuid(ROW_4)]),
+        ])
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn area_contest_result_documents_are_set_on_the_given_rows_only() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    store_area_contest_results_around_one_results_event(&transaction).await;
+    let html = ResultDocuments {
+        html: Some("area.html".to_string()),
+        ..ResultDocuments::default()
+    };
+
+    update_results_area_contest_documents_by_id(
         &transaction,
         TENANT,
-        RESULTS,
         EVENT,
-        ELECTION,
-        CONTEST,
-        AREA,
-        &documents(),
+        RESULTS,
+        &[(uuid(ROW_3), &html), (uuid(ROW_1), &documents())],
     )
     .await
     .unwrap();
-    let replaced = serde_json::to_value(documents()).unwrap();
+
+    let stored = |documents: &ResultDocuments| Some(serde_json::to_value(documents).unwrap());
     assert_eq!(
         documents_by_row(&transaction, "results_area_contest").await,
         [
-            (ROW_1.to_string(), Some(replaced)),
+            (ROW_1.to_string(), stored(&documents())),
             (ROW_2.to_string(), None),
-            (ROW_3.to_string(), None),
+            (ROW_3.to_string(), stored(&html)),
             (ROW_4.to_string(), None),
             (ROW_5.to_string(), None),
+            (ROW_6.to_string(), None),
+            (ROW_7.to_string(), None),
         ]
     );
     transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn replacing_the_documents_of_a_missing_area_contest_result_fails() {
+async fn setting_documents_on_an_area_contest_result_outside_the_results_event_fails() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    store_area_contest_result(
-        &transaction,
-        Stored {
-            area: OTHER_AREA,
-            ..STORED
-        },
-    )
-    .await;
+    store_area_contest_results_around_one_results_event(&transaction).await;
 
-    let error = update_results_area_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        AREA,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Rows not found in table results_area_contest"
-    );
+    for outside in [ROW_5, ROW_6, ROW_7] {
+        let error = update_results_area_contest_documents_by_id(
+            &transaction,
+            TENANT,
+            EVENT,
+            RESULTS,
+            &[(uuid(ROW_1), &documents()), (uuid(outside), &documents())],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Updated 1 rows in table results_area_contest instead of 2",
+            "{outside}"
+        );
+    }
     transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn replacing_the_documents_of_a_repeated_area_contest_result_updates_every_copy_and_fails() {
+async fn documents_of_more_rows_than_a_batch_are_each_set_on_their_own_row() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
-    store_area_contest_result(&transaction, STORED).await;
-    store_area_contest_result(
-        &transaction,
-        Stored {
-            id: ROW_2,
-            ..STORED
-        },
-    )
-    .await;
-
-    let error = update_results_area_contest_documents(
+    let rows = RESULTS_DOCUMENTS_BATCH_ROWS + 1;
+    insert_results_area_contests(
         &transaction,
         TENANT,
-        RESULTS,
         EVENT,
-        ELECTION,
-        CONTEST,
-        AREA,
-        &documents(),
+        RESULTS,
+        vec![area_contest_result(AREA); rows],
     )
     .await
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Too many affected rows in table results_area_contest: 2"
-    );
-    let replaced = Some(serde_json::to_value(documents()).unwrap());
-    assert_eq!(
-        documents_by_row(&transaction, "results_area_contest").await,
-        [
-            (ROW_1.to_string(), replaced.clone()),
-            (ROW_2.to_string(), replaced),
-        ]
-    );
+    .unwrap();
+    let ids: Vec<Uuid> = get_results_area_contest_ids(&transaction, TENANT, EVENT, RESULTS)
+        .await
+        .unwrap()
+        .into_values()
+        .flatten()
+        .collect();
+    assert_eq!(ids.len(), rows);
+    let documents: Vec<ResultDocuments> = ids
+        .iter()
+        .map(|id| ResultDocuments {
+            json: Some(format!("{id}.json")),
+            ..ResultDocuments::default()
+        })
+        .collect();
+    let updates: Vec<(Uuid, &ResultDocuments)> = ids.iter().copied().zip(&documents).collect();
+
+    update_results_area_contest_documents_by_id(&transaction, TENANT, EVENT, RESULTS, &updates)
+        .await
+        .unwrap();
+
+    let own_documents: i64 = transaction
+        .query_one(
+            "SELECT count(*) FROM sequent_backend.results_area_contest
+             WHERE documents ->> 'json' = id::text || '.json'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(own_documents, rows as i64);
     transaction.rollback().await.unwrap();
 }
 
@@ -1392,7 +1481,11 @@ async fn copied_area_contest_results_keep_every_given_column() {
     let copied = insert_many_results_area_contests(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_area_contest(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored, [record]);
     assert_stored(
         &transaction,
         "results_area_contest",
@@ -1416,7 +1509,7 @@ async fn inserted_candidate_results_are_stored_under_the_given_results_event() {
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let mut inserted = insert_results_contest_candidates(
+    let written = insert_results_contest_candidates(
         &transaction,
         TENANT,
         EVENT,
@@ -1428,7 +1521,11 @@ async fn inserted_candidate_results_are_stored_under_the_given_results_event() {
     )
     .await
     .unwrap();
+    assert_eq!(written, 2);
 
+    let mut inserted = get_event_results_contest_candidates(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
     inserted.sort_by(|a, b| a.candidate_id.cmp(&b.candidate_id));
     let now = now(&transaction).await;
     let expected: Vec<ResultsContestCandidate> = inserted
@@ -1484,7 +1581,7 @@ async fn empty_candidate_result_batches_are_accepted_without_a_query() {
     let copied = insert_many_results_contest_candidates(&transaction, vec![])
         .await
         .unwrap();
-    assert!(inserted.is_empty() && copied.is_empty());
+    assert_eq!((inserted, copied), (0, 0));
     transaction.rollback().await.unwrap();
 }
 
@@ -1494,7 +1591,7 @@ async fn a_candidate_result_without_a_vote_percentage_is_stored_but_cannot_be_re
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let error = insert_results_contest_candidates(
+    let inserted = insert_results_contest_candidates(
         &transaction,
         TENANT,
         EVENT,
@@ -1505,7 +1602,12 @@ async fn a_candidate_result_without_a_vote_percentage_is_stored_but_cannot_be_re
         }],
     )
     .await
-    .unwrap_err();
+    .unwrap();
+    assert_eq!(inserted, 1);
+
+    let error = get_event_results_contest_candidates(&transaction, TENANT, EVENT)
+        .await
+        .unwrap_err();
     assert!(is_null_column_error(&error), "{error:?}");
     assert_eq!(count(&transaction, "results_contest_candidate").await, 1);
     transaction.rollback().await.unwrap();
@@ -1566,7 +1668,11 @@ async fn copied_candidate_results_keep_every_given_column() {
     let copied = insert_many_results_contest_candidates(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_contest_candidates(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored, [record]);
     assert_stored(
         &transaction,
         "results_contest_candidate",
@@ -1693,7 +1799,7 @@ async fn inserted_area_candidate_results_are_stored_under_the_given_results_even
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let mut inserted = insert_results_area_contest_candidates(
+    let written = insert_results_area_contest_candidates(
         &transaction,
         TENANT,
         EVENT,
@@ -1705,7 +1811,11 @@ async fn inserted_area_candidate_results_are_stored_under_the_given_results_even
     )
     .await
     .unwrap();
+    assert_eq!(written, 2);
 
+    let mut inserted = get_event_results_area_contest_candidates(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
     inserted.sort_by(|a, b| a.area_id.cmp(&b.area_id));
     let now = now(&transaction).await;
     let expected: Vec<ResultsAreaContestCandidate> = inserted
@@ -1765,7 +1875,7 @@ async fn empty_area_candidate_result_batches_are_accepted_without_a_query() {
     let copied = insert_many_results_area_contest_candidates(&transaction, vec![])
         .await
         .unwrap();
-    assert!(inserted.is_empty() && copied.is_empty());
+    assert_eq!((inserted, copied), (0, 0));
     transaction.rollback().await.unwrap();
 }
 
@@ -1775,7 +1885,7 @@ async fn an_area_candidate_result_without_a_vote_percentage_is_stored_but_cannot
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
 
-    let error = insert_results_area_contest_candidates(
+    let inserted = insert_results_area_contest_candidates(
         &transaction,
         TENANT,
         EVENT,
@@ -1786,7 +1896,12 @@ async fn an_area_candidate_result_without_a_vote_percentage_is_stored_but_cannot
         }],
     )
     .await
-    .unwrap_err();
+    .unwrap();
+    assert_eq!(inserted, 1);
+
+    let error = get_event_results_area_contest_candidates(&transaction, TENANT, EVENT)
+        .await
+        .unwrap_err();
     assert!(is_null_column_error(&error), "{error:?}");
     assert_eq!(
         count(&transaction, "results_area_contest_candidate").await,
@@ -1850,7 +1965,11 @@ async fn copied_area_candidate_results_keep_every_given_column() {
     let copied = insert_many_results_area_contest_candidates(&transaction, vec![record.clone()])
         .await
         .unwrap();
-    assert_eq!(copied, [record]);
+    assert_eq!(copied, 1);
+    let stored = get_event_results_area_contest_candidates(&transaction, TENANT, EVENT)
+        .await
+        .unwrap();
+    assert_eq!(stored, [record]);
     assert_stored(
         &transaction,
         "results_area_contest_candidate",

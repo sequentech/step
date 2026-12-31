@@ -1933,6 +1933,17 @@ const catalanTranslation: TranslationType = {
                         public: "Qualsevol persona amb els identificadors de l'esdeveniment la pot descarregar, sense iniciar sessió; mostra com ha comptat cada papereta.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Converteix els informes del recompte a PDF",
+                    options: {enabled: "Converteix", disabled: "No converteixis"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes del recompte",
+                    options: {
+                        "all": "Tots els informes",
+                        "no-area-reports": "Sense informes per àrea",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclou les paperetes descodificades a la base de dades de resultats",

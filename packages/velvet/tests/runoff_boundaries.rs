@@ -6,12 +6,12 @@
 mod support;
 
 use sequent_core::types::ceremonies::{TallySessionResolutionData, TieBreakingMethod};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use velvet::pipes::do_tally::counting_algorithm::instant_runoff::{
     CandidateOutcome, ECandidateStatus, Round, RunoffStatus,
 };
 
-fn outcomes(counts: &[(&str, u64)]) -> HashMap<String, CandidateOutcome> {
+fn outcomes(counts: &[(&str, u64)]) -> BTreeMap<String, CandidateOutcome> {
     counts
         .iter()
         .map(|(id, wins)| {

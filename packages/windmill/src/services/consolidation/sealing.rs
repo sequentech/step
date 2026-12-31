@@ -36,6 +36,7 @@ pub const OPENSSL_SALTED_MAGIC: &[u8; 8] = b"Salted__";
 /// The size of the salt that follows [`OPENSSL_SALTED_MAGIC`].
 pub const OPENSSL_SALT_LEN: usize = 8;
 
+const AES_BLOCK_LEN: usize = 16;
 const SHA1_LEN: usize = 20;
 const UNCOMPRESSED_POINT_TAG: u8 = 0x04;
 const COMPRESSED_POINT_TAGS: [u8; 2] = [0x02, 0x03];
@@ -188,6 +189,15 @@ pub fn openssl_enc_encrypt(password: &[u8], plaintext: &[u8]) -> Result<Vec<u8>,
     Ok([OPENSSL_SALTED_MAGIC.as_slice(), &salt, &ciphertext].concat())
 }
 
+/// The size of what [`openssl_enc_encrypt`] and `openssl enc` write for
+/// `plaintext_len` bytes: the magic, the salt and the ciphertext, whose
+/// padding is always at least one byte.
+pub fn openssl_enc_size(plaintext_len: u64) -> u64 {
+    let header_len = (OPENSSL_SALTED_MAGIC.len() + OPENSSL_SALT_LEN) as u64;
+    let block_len = AES_BLOCK_LEN as u64;
+    header_len + (plaintext_len / block_len + 1) * block_len
+}
+
 /// What `openssl enc -aes-256-cbc -d -md md5 -pass pass:<password>` reads.
 pub fn openssl_enc_decrypt(password: &[u8], data: &[u8]) -> Result<Vec<u8>, SealingError> {
     let header_len = OPENSSL_SALTED_MAGIC.len() + OPENSSL_SALT_LEN;
@@ -238,6 +248,26 @@ mod tests {
                 (vector.plaintext, ciphertext)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_size_of_an_encrypted_text_is_known_before_encrypting_it() {
+        for (plain, encrypted) in [
+            (0, 32),
+            (1, 32),
+            (15, 32),
+            (16, 48),
+            (17, 48),
+            (31, 48),
+            (4_096, 4_128),
+            (100_003, 100_032),
+        ] {
+            assert_eq!(openssl_enc_size(plain), encrypted, "{plain}");
+            let text = vec![7; plain as usize];
+            let written = openssl_enc_encrypt(b"a password", &text).unwrap();
+            assert_eq!(written.len() as u64, encrypted, "{plain}");
+            assert_eq!(openssl_enc_decrypt(b"a password", &written).unwrap(), text);
+        }
     }
 
     #[test]

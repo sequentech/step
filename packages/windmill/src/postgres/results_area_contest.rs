@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::batch_insert::insert_jsonb_in_chunks;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
@@ -12,6 +13,7 @@ use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::results::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use tokio_postgres::row::Row;
 use tokio_postgres::types::ToSql;
 use tracing::{info, instrument};
@@ -119,76 +121,105 @@ impl TryFrom<Row> for ResultsAreaContestWrapper {
     }
 }
 
-#[instrument(skip(hasura_transaction), err)]
-pub async fn update_results_area_contest_documents(
+/// Identifies a results_area_contest row within a results event: tenant,
+/// election event, election, contest and area ids.
+pub type AreaContestKey = (Uuid, Uuid, Uuid, Uuid, Uuid);
+
+/// Largest number of rows one batched statement writes.
+pub const RESULTS_DOCUMENTS_BATCH_ROWS: usize = 1000;
+
+/// The ids of a results event's results_area_contest rows, by key. The
+/// table has no index on these columns (its primary key starts with id), so
+/// updating rows one by one through them scans the table for each row; this
+/// reads it once.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_results_area_contest_ids(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
-    results_event_id: &str,
     election_event_id: &str,
-    election_id: &str,
-    contest_id: &str,
-    area_id: &str,
-    documents: &ResultDocuments,
-) -> Result<()> {
-    let documents_value = serde_json::to_value(documents.clone())?;
-    let tenant_uuid: uuid::Uuid = parse_uuid_v4(&tenant_id)
-        .map_err(|err| anyhow!("Error parsing tenant_id as UUID: {}", err))?;
-    let results_event_uuid: uuid::Uuid = parse_uuid_v4(&results_event_id)
-        .map_err(|err| anyhow!("Error parsing results_event_id as UUID: {}", err))?;
-    let election_event_uuid: uuid::Uuid = parse_uuid_v4(&election_event_id)
-        .map_err(|err| anyhow!("Error parsing election_event_id as UUID: {}", err))?;
-    let election_uuid: uuid::Uuid = parse_uuid_v4(&election_id)
-        .map_err(|err| anyhow!("Error parsing election_id as UUID: {}", err))?;
-    let contest_uuid: uuid::Uuid = parse_uuid_v4(&contest_id)
-        .map_err(|err| anyhow!("Error parsing contest_id as UUID: {}", err))?;
-    let area_uuid: uuid::Uuid =
-        parse_uuid_v4(&area_id).map_err(|err| anyhow!("Error parsing area_id as UUID: {}", err))?;
-
-    let statement = hasura_transaction
-        .prepare(
-            r#"
-                UPDATE
-                    sequent_backend.results_area_contest
-                SET
-                    documents = $1
-                WHERE
-                    tenant_id = $2 AND
-                    results_event_id = $3 AND
-                    election_event_id = $4 AND
-                    election_id = $5 AND
-                    contest_id = $6 AND
-                    area_id = $7
-                RETURNING
-                    id;
-            "#,
-        )
-        .await?;
-    let rows: Vec<Row> = hasura_transaction
+    results_event_id: &str,
+) -> Result<HashMap<AreaContestKey, Vec<Uuid>>> {
+    let rows = hasura_transaction
         .query(
-            &statement,
+            r#"
+                SELECT id, tenant_id, election_event_id, election_id, contest_id, area_id
+                FROM sequent_backend.results_area_contest
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    results_event_id = $3;
+            "#,
             &[
-                &documents_value,
-                &tenant_uuid,
-                &results_event_uuid,
-                &election_event_uuid,
-                &election_uuid,
-                &contest_uuid,
-                &area_uuid,
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(results_event_id)?,
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running the areas query: {}", err))?;
-
-    if 1 == rows.len() {
-        Ok(())
-    } else if rows.len() > 1 {
-        Err(anyhow!(
-            "Too many affected rows in table results_area_contest: {}",
-            rows.len()
-        ))
-    } else {
-        Err(anyhow!("Rows not found in table results_area_contest"))
+        .context("Error reading the results_area_contest ids")?;
+    let mut ids: HashMap<AreaContestKey, Vec<Uuid>> = HashMap::new();
+    for row in rows {
+        let key = (
+            row.try_get("tenant_id")?,
+            row.try_get("election_event_id")?,
+            row.try_get("election_id")?,
+            row.try_get("contest_id")?,
+            row.try_get("area_id")?,
+        );
+        ids.entry(key).or_default().push(row.try_get("id")?);
     }
+    Ok(ids)
+}
+
+/// Sets the documents of results_area_contest rows of one results event,
+/// given by primary key, in batches.
+#[instrument(err, skip(hasura_transaction, updates), fields(count = updates.len()))]
+pub async fn update_results_area_contest_documents_by_id(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+    updates: &[(Uuid, &ResultDocuments)],
+) -> Result<()> {
+    let tenant_uuid = parse_uuid_v4(tenant_id)?;
+    let election_event_uuid = parse_uuid_v4(election_event_id)?;
+    let results_event_uuid = parse_uuid_v4(results_event_id)?;
+    for chunk in updates.chunks(RESULTS_DOCUMENTS_BATCH_ROWS) {
+        let ids: Vec<Uuid> = chunk.iter().map(|(id, _)| *id).collect();
+        let documents = chunk
+            .iter()
+            .map(|(_, documents)| serde_json::to_value(documents))
+            .collect::<std::result::Result<Vec<Value>, _>>()?;
+        let updated = hasura_transaction
+            .execute(
+                r#"
+                    UPDATE sequent_backend.results_area_contest AS results
+                    SET documents = updates.documents
+                    FROM UNNEST($1::uuid[], $2::jsonb[]) AS updates(id, documents)
+                    WHERE
+                        results.id = updates.id AND
+                        results.tenant_id = $3 AND
+                        results.election_event_id = $4 AND
+                        results.results_event_id = $5;
+                "#,
+                &[
+                    &ids,
+                    &documents,
+                    &tenant_uuid,
+                    &election_event_uuid,
+                    &results_event_uuid,
+                ],
+            )
+            .await
+            .context("Error updating the results_area_contest documents")?;
+        if updated != chunk.len() as u64 {
+            return Err(anyhow!(
+                "Updated {updated} rows in table results_area_contest instead of {}",
+                chunk.len()
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -263,7 +294,7 @@ pub async fn get_results_area_contest(
 }
 
 /// Inserts the results of each contest in each area into the results event
-/// `results_event_id`, returning the rows inserted.
+/// `results_event_id`, returning how many rows it inserted.
 #[instrument(err, skip(hasura_transaction, area_contests))]
 pub async fn insert_results_area_contests(
     hasura_transaction: &Transaction<'_>,
@@ -271,9 +302,9 @@ pub async fn insert_results_area_contests(
     election_event_id: &str,
     results_event_id: &str,
     area_contests: Vec<ResultsAreaContest>,
-) -> Result<Vec<ResultsAreaContest>> {
+) -> Result<u64> {
     if area_contests.is_empty() {
-        return Ok(Vec::new());
+        return Ok(0);
     }
 
     #[derive(Serialize)]
@@ -310,65 +341,46 @@ pub async fn insert_results_area_contests(
     let election_event_uuid = parse_uuid_v4(election_event_id)?;
     let results_event_uuid = parse_uuid_v4(results_event_id)?;
 
-    let insert_data: Vec<InsertAreaContestData> = area_contests
-        .iter()
-        .map(|area_contest| {
-            Ok(InsertAreaContestData {
-                tenant_id: tenant_uuid,
-                election_event_id: election_event_uuid,
-                election_id: parse_uuid_v4(&area_contest.election_id)?,
-                contest_id: parse_uuid_v4(&area_contest.contest_id)?,
-                area_id: parse_uuid_v4(&area_contest.area_id)?,
-                results_event_id: results_event_uuid,
-                elegible_census: area_contest.elegible_census,
-                total_votes: area_contest.total_votes,
-                total_votes_percent: area_contest.total_votes_percent.clone().map(|n| n.into()),
-                total_auditable_votes: area_contest.total_auditable_votes,
-                total_auditable_votes_percent: area_contest
-                    .total_auditable_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                total_valid_votes: area_contest.total_valid_votes,
-                total_valid_votes_percent: area_contest
-                    .total_valid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                total_invalid_votes: area_contest.total_invalid_votes,
-                total_invalid_votes_percent: area_contest
-                    .total_invalid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                explicit_invalid_votes: area_contest.explicit_invalid_votes,
-                explicit_invalid_votes_percent: area_contest
-                    .explicit_invalid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                implicit_invalid_votes: area_contest.implicit_invalid_votes,
-                implicit_invalid_votes_percent: area_contest
-                    .implicit_invalid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                total_blank_votes: area_contest.total_blank_votes,
-                explicit_blank_votes: area_contest.explicit_blank_votes,
-                implicit_blank_votes: area_contest.implicit_blank_votes,
-                total_blank_votes_percent: area_contest
-                    .total_blank_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                explicit_blank_votes_percent: area_contest
-                    .explicit_blank_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                implicit_blank_votes_percent: area_contest
-                    .implicit_blank_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                annotations: area_contest.annotations.clone(),
-            })
+    let to_insert = |area_contest: &ResultsAreaContest| {
+        Ok(InsertAreaContestData {
+            tenant_id: tenant_uuid,
+            election_event_id: election_event_uuid,
+            election_id: parse_uuid_v4(&area_contest.election_id)?,
+            contest_id: parse_uuid_v4(&area_contest.contest_id)?,
+            area_id: parse_uuid_v4(&area_contest.area_id)?,
+            results_event_id: results_event_uuid,
+            elegible_census: area_contest.elegible_census,
+            total_votes: area_contest.total_votes,
+            total_votes_percent: area_contest.total_votes_percent.map(|n| n.into()),
+            total_auditable_votes: area_contest.total_auditable_votes,
+            total_auditable_votes_percent: area_contest
+                .total_auditable_votes_percent
+                .map(|n| n.into()),
+            total_valid_votes: area_contest.total_valid_votes,
+            total_valid_votes_percent: area_contest.total_valid_votes_percent.map(|n| n.into()),
+            total_invalid_votes: area_contest.total_invalid_votes,
+            total_invalid_votes_percent: area_contest.total_invalid_votes_percent.map(|n| n.into()),
+            explicit_invalid_votes: area_contest.explicit_invalid_votes,
+            explicit_invalid_votes_percent: area_contest
+                .explicit_invalid_votes_percent
+                .map(|n| n.into()),
+            implicit_invalid_votes: area_contest.implicit_invalid_votes,
+            implicit_invalid_votes_percent: area_contest
+                .implicit_invalid_votes_percent
+                .map(|n| n.into()),
+            total_blank_votes: area_contest.total_blank_votes,
+            explicit_blank_votes: area_contest.explicit_blank_votes,
+            implicit_blank_votes: area_contest.implicit_blank_votes,
+            total_blank_votes_percent: area_contest.total_blank_votes_percent.map(|n| n.into()),
+            explicit_blank_votes_percent: area_contest
+                .explicit_blank_votes_percent
+                .map(|n| n.into()),
+            implicit_blank_votes_percent: area_contest
+                .implicit_blank_votes_percent
+                .map(|n| n.into()),
+            annotations: area_contest.annotations.clone(),
         })
-        .collect::<Result<Vec<InsertAreaContestData>>>()?;
-
-    let json_data = serde_json::to_value(&insert_data)?;
+    };
 
     // Construct the SQL query using jsonb_to_recordset
     let sql = r#"
@@ -457,24 +469,19 @@ pub async fn insert_results_area_contests(
             explicit_blank_votes_percent,
             implicit_blank_votes_percent,
             annotations
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
     info!("SQL statement: {}", sql);
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(&statement, &[&json_data])
-        .await
-        .context("Error inserting the results_area_contest rows")?;
-
-    let values: Vec<ResultsAreaContest> = rows
-        .into_iter()
-        .map(|row| row.try_into().map(|res: ResultsAreaContestWrapper| res.0))
-        .collect::<Result<Vec<ResultsAreaContest>>>()?;
-
-    Ok(values)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_area_contest",
+        sql,
+        &area_contests,
+        to_insert,
+    )
+    .await
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -558,63 +565,48 @@ struct InsertableResultsAreaContest {
 pub async fn insert_many_results_area_contests(
     hasura_transaction: &Transaction<'_>,
     records: Vec<ResultsAreaContest>,
-) -> Result<Vec<ResultsAreaContest>> {
-    if records.is_empty() {
-        return Ok(vec![]);
-    }
+) -> Result<u64> {
+    let to_insert = |r: &ResultsAreaContest| {
+        let documents_json = r.documents.as_ref().map(serde_json::to_value).transpose()?;
 
-    let insertable: Vec<InsertableResultsAreaContest> = records
-        .into_iter()
-        .map(|r| {
-            let documents_json = r.documents.map(|d| serde_json::to_value(&d)).transpose()?;
-
-            Ok(InsertableResultsAreaContest {
-                id: parse_uuid_v4(&r.id)?,
-                tenant_id: parse_uuid_v4(&r.tenant_id)?,
-                election_event_id: parse_uuid_v4(&r.election_event_id)?,
-                election_id: parse_uuid_v4(&r.election_id)?,
-                contest_id: parse_uuid_v4(&r.contest_id)?,
-                area_id: parse_uuid_v4(&r.area_id)?,
-                results_event_id: parse_uuid_v4(&r.results_event_id)?,
-                elegible_census: r.elegible_census,
-                total_valid_votes: r.total_valid_votes,
-                explicit_invalid_votes: r.explicit_invalid_votes,
-                implicit_invalid_votes: r.implicit_invalid_votes,
-                total_blank_votes: r.total_blank_votes,
-                explicit_blank_votes: r.explicit_blank_votes,
-                implicit_blank_votes: r.implicit_blank_votes,
-                created_at: r.created_at,
-                last_updated_at: r.last_updated_at,
-                labels: r.labels.clone(),
-                annotations: r.annotations.clone(),
-                total_valid_votes_percent: r.total_valid_votes_percent.map(|v| v.into_inner()),
-                total_invalid_votes: r.total_invalid_votes,
-                total_invalid_votes_percent: r.total_invalid_votes_percent.map(|v| v.into_inner()),
-                explicit_invalid_votes_percent: r
-                    .explicit_invalid_votes_percent
-                    .map(|v| v.into_inner()),
-                implicit_invalid_votes_percent: r
-                    .implicit_invalid_votes_percent
-                    .map(|v| v.into_inner()),
-                total_blank_votes_percent: r.total_blank_votes_percent.map(|v| v.into_inner()),
-                explicit_blank_votes_percent: r
-                    .explicit_blank_votes_percent
-                    .map(|v| v.into_inner()),
-                implicit_blank_votes_percent: r
-                    .implicit_blank_votes_percent
-                    .map(|v| v.into_inner()),
-                total_votes: r.total_votes,
-                total_votes_percent: r.total_votes_percent.map(|v| v.into_inner()),
-                documents: documents_json,
-                total_auditable_votes: r.total_auditable_votes,
-                total_auditable_votes_percent: r
-                    .total_auditable_votes_percent
-                    .map(|v| v.into_inner()),
-            })
+        Ok(InsertableResultsAreaContest {
+            id: parse_uuid_v4(&r.id)?,
+            tenant_id: parse_uuid_v4(&r.tenant_id)?,
+            election_event_id: parse_uuid_v4(&r.election_event_id)?,
+            election_id: parse_uuid_v4(&r.election_id)?,
+            contest_id: parse_uuid_v4(&r.contest_id)?,
+            area_id: parse_uuid_v4(&r.area_id)?,
+            results_event_id: parse_uuid_v4(&r.results_event_id)?,
+            elegible_census: r.elegible_census,
+            total_valid_votes: r.total_valid_votes,
+            explicit_invalid_votes: r.explicit_invalid_votes,
+            implicit_invalid_votes: r.implicit_invalid_votes,
+            total_blank_votes: r.total_blank_votes,
+            explicit_blank_votes: r.explicit_blank_votes,
+            implicit_blank_votes: r.implicit_blank_votes,
+            created_at: r.created_at,
+            last_updated_at: r.last_updated_at,
+            labels: r.labels.clone(),
+            annotations: r.annotations.clone(),
+            total_valid_votes_percent: r.total_valid_votes_percent.map(|v| v.into_inner()),
+            total_invalid_votes: r.total_invalid_votes,
+            total_invalid_votes_percent: r.total_invalid_votes_percent.map(|v| v.into_inner()),
+            explicit_invalid_votes_percent: r
+                .explicit_invalid_votes_percent
+                .map(|v| v.into_inner()),
+            implicit_invalid_votes_percent: r
+                .implicit_invalid_votes_percent
+                .map(|v| v.into_inner()),
+            total_blank_votes_percent: r.total_blank_votes_percent.map(|v| v.into_inner()),
+            explicit_blank_votes_percent: r.explicit_blank_votes_percent.map(|v| v.into_inner()),
+            implicit_blank_votes_percent: r.implicit_blank_votes_percent.map(|v| v.into_inner()),
+            total_votes: r.total_votes,
+            total_votes_percent: r.total_votes_percent.map(|v| v.into_inner()),
+            documents: documents_json,
+            total_auditable_votes: r.total_auditable_votes,
+            total_auditable_votes_percent: r.total_auditable_votes_percent.map(|v| v.into_inner()),
         })
-        .collect::<Result<_>>()?;
-
-    let json_data = serde_json::to_value(&insertable)?;
+    };
 
     let sql = r#"
         WITH data AS (
@@ -673,20 +665,15 @@ pub async fn insert_many_results_area_contests(
             implicit_invalid_votes_percent, total_blank_votes_percent,
             explicit_blank_votes_percent, implicit_blank_votes_percent, total_votes, total_votes_percent,
             documents, total_auditable_votes, total_auditable_votes_percent
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows = hasura_transaction.query(&statement, &[&json_data]).await?;
-
-    let inserted = rows
-        .into_iter()
-        .map(|row| {
-            let wrapper: ResultsAreaContestWrapper = row.try_into()?;
-            Ok(wrapper.0)
-        })
-        .collect::<Result<Vec<ResultsAreaContest>>>()?;
-
-    Ok(inserted)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_area_contest",
+        sql,
+        &records,
+        to_insert,
+    )
+    .await
 }

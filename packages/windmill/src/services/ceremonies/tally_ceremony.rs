@@ -28,7 +28,6 @@ use crate::ports::tally_ceremony::{
     KeysCeremonyReader, NewTallySession, TallyCeremonyAudit, TallyCreationReader,
     TallyEventSnapshot, TallySessions, TrusteeCustody,
 };
-use crate::postgres::ballot_style::get_ballot_styles_by_elections;
 use crate::postgres::tally_session::get_tally_session_by_id;
 use crate::postgres::tally_session_contest::get_tally_session_contests;
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
@@ -75,17 +74,17 @@ pub async fn find_last_tally_session_execution_and_all_related_data(
     tenant_id: String,
     election_event_id: String,
     tally_session_id: String,
-    election_ids: Vec<String>,
 ) -> Result<
     Option<(
         TallySessionExecution,
         TallySession,
         Vec<TallySessionContest>,
-        Vec<BallotStyle>,
     )>,
 > {
-    // get all data for the execution: the last tally session execution,
-    // the list of tally_session_contest, and the ballot styles
+    // get all data for the execution: the last tally session execution and
+    // the list of tally_session_contest. The ballot styles are read by the
+    // tally execution, only when it needs them: in a large event they are
+    // gigabytes.
 
     let tally_session_execution = get_last_tally_session_execution(
         hasura_transaction,
@@ -118,19 +117,10 @@ pub async fn find_last_tally_session_execution_and_all_related_data(
     )
     .await?;
 
-    let ballot_style = get_ballot_styles_by_elections(
-        hasura_transaction,
-        &tenant_id,
-        &election_event_id,
-        &election_ids,
-    )
-    .await?;
-
     Ok(Some((
         tally_session_execution,
         tally_session,
         tally_session_contest,
-        ballot_style,
     )))
 }
 
@@ -559,6 +549,8 @@ pub async fn create_tally_ceremony_with(
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
     let batch_anonymity_policy = election_event.get_batch_anonymity_policy();
+    let tally_pdf_policy = election_event.get_tally_pdf_policy();
+    let tally_reports_policy = election_event.get_tally_reports_policy();
     let published_ballot_style_rows = reader
         .published_ballot_styles(&tenant_id, &election_event_id, &election_ids)
         .await?;
@@ -594,6 +586,8 @@ pub async fn create_tally_ceremony_with(
     final_configuration.delegated_voting_policy = Some(delegated_voting_policy);
     final_configuration.weighted_voting_policy = Some(weighted_voting_policy);
     final_configuration.batch_anonymity_policy = Some(batch_anonymity_policy);
+    final_configuration.tally_pdf_policy = Some(tally_pdf_policy);
+    final_configuration.tally_reports_policy = Some(tally_reports_policy);
     let contests: Vec<Contest> = all_contests
         .into_iter()
         .filter(|contest| election_ids.contains(&contest.election_id))
@@ -925,12 +919,7 @@ pub async fn update_tally_ceremony_with(
     }
 
     let Some((tally_session_execution, _)) = sessions
-        .last_execution_and_session(
-            &tenant_id,
-            &election_event_id,
-            &tally_session.id,
-            tally_session.election_ids.clone().unwrap_or_default(),
-        )
+        .last_execution_and_session(&tenant_id, &election_event_id, &tally_session.id)
         .await?
     else {
         event!(Level::INFO, "Can't find last execution status, skipping");
@@ -1054,7 +1043,8 @@ async fn read_custody_authorization(
     signatures: &TrusteeSignatures,
     proof: &str,
 ) -> Result<CustodyAuthorization> {
-    let tally_session = sessions
+    // Refuses a session that does not exist, before anything else.
+    sessions
         .get(tenant_id, election_event_id, tally_session_id)
         .await?;
 
@@ -1065,12 +1055,7 @@ async fn read_custody_authorization(
         .ok_or(anyhow!("trustee name not found"))?;
 
     let Some((tally_session_execution, tally_session)) = sessions
-        .last_execution_and_session(
-            tenant_id,
-            election_event_id,
-            tally_session_id,
-            tally_session.election_ids.clone().unwrap_or_default(),
-        )
+        .last_execution_and_session(tenant_id, election_event_id, tally_session_id)
         .await?
     else {
         return Err(anyhow!(

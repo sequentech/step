@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {policyOptions} from "./policyOptions"
+import {policyOptions, policyOrDefault} from "./policyOptions"
 
 describe("policyOptions", () => {
     it("labels each value with the translation of its key", () => {
@@ -19,5 +19,15 @@ describe("policyOptions", () => {
 
         expect(policyOptions([], "field.policy.options", translate)).toEqual([])
         expect(translate).not.toHaveBeenCalled()
+    })
+})
+
+describe("policyOrDefault", () => {
+    it("shows the default of a policy the record doesn't have", () => {
+        const format = policyOrDefault("enabled")
+
+        expect(format(undefined)).toBe("enabled")
+        expect(format(null)).toBe("enabled")
+        expect(format("disabled")).toBe("disabled")
     })
 })

@@ -10,10 +10,12 @@ use std::str::FromStr;
 
 use crate::{
     ballot::{
-        BatchAnonymityPolicy, ConsolidatedReportPolicy,
-        ContestEncryptionPolicy, DecodedBallotsInclusionPolicy,
-        DelegatedVotingPolicy, ElectionEventMaterials, SupportMaterialsPolicy,
-        WeightedVotingPolicy,
+        deserialize_lenient_tally_pdf_policy,
+        deserialize_lenient_tally_reports_policy, BatchAnonymityPolicy,
+        ConsolidatedReportPolicy, ContestEncryptionPolicy,
+        DecodedBallotsInclusionPolicy, DelegatedVotingPolicy,
+        ElectionEventMaterials, SupportMaterialsPolicy, TallyPdfPolicy,
+        TallyReportsPolicy, WeightedVotingPolicy,
     },
     serialization::deserialize_with_path::deserialize_value,
     types::{
@@ -660,6 +662,24 @@ pub struct TallySessionConfiguration {
     pub consolidated_report_policy: Option<ConsolidatedReportPolicy>,
     pub weighted_voting_policy: Option<WeightedVotingPolicy>,
     pub batch_anonymity_policy: Option<BatchAnonymityPolicy>,
+    /// Recorded when the session is created, so that changing the event's
+    /// policy later doesn't change a tally already under way. Absent on
+    /// sessions created before it existed, which convert their reports.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_tally_pdf_policy"
+    )]
+    pub tally_pdf_policy: Option<TallyPdfPolicy>,
+    /// Recorded when the session is created, so that changing the event's
+    /// policy later doesn't change a tally already under way. Absent on
+    /// sessions created before it existed, which render every report.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_tally_reports_policy"
+    )]
+    pub tally_reports_policy: Option<TallyReportsPolicy>,
 }
 
 impl TallySessionConfiguration {
@@ -682,6 +702,12 @@ impl TallySessionConfiguration {
     }
     pub fn get_batch_anonymity_policy(&self) -> BatchAnonymityPolicy {
         self.batch_anonymity_policy.clone().unwrap_or_default()
+    }
+    pub fn get_tally_pdf_policy(&self) -> TallyPdfPolicy {
+        self.tally_pdf_policy.clone().unwrap_or_default()
+    }
+    pub fn get_tally_reports_policy(&self) -> TallyReportsPolicy {
+        self.tally_reports_policy.clone().unwrap_or_default()
     }
 }
 
@@ -824,7 +850,6 @@ pub struct Tenant {
 #[cfg(test)]
 mod tally_session_configuration_tests {
     use super::*;
-    use crate::ballot::BatchAnonymityPolicy;
 
     #[test]
     fn batch_anonymity_policy_defaults_to_warn_for_sessions_without_it() {
@@ -847,6 +872,54 @@ mod tally_session_configuration_tests {
         assert_eq!(
             configuration.get_batch_anonymity_policy(),
             BatchAnonymityPolicy::REFUSE
+        );
+    }
+
+    #[test]
+    fn sessions_without_a_known_tally_policy_render_and_convert_every_report() {
+        for configuration in [
+            serde_json::json!({"contest_encryption_policy": "single-contest"}),
+            serde_json::json!({
+                "tally_pdf_policy": "a-newer-policy",
+                "tally_reports_policy": "a-newer-policy"
+            }),
+        ] {
+            let configuration: TallySessionConfiguration =
+                serde_json::from_value(configuration).unwrap();
+            assert_eq!(
+                configuration.get_tally_pdf_policy(),
+                TallyPdfPolicy::ENABLED
+            );
+            assert_eq!(
+                configuration.get_tally_reports_policy(),
+                TallyReportsPolicy::ALL
+            );
+        }
+        let unset =
+            serde_json::to_value(TallySessionConfiguration::default()).unwrap();
+        assert!(unset.get("tally_pdf_policy").is_none());
+        assert!(unset.get("tally_reports_policy").is_none());
+    }
+
+    #[test]
+    fn a_session_keeps_its_tally_policies() {
+        let value = serde_json::to_value(TallySessionConfiguration {
+            tally_pdf_policy: Some(TallyPdfPolicy::DISABLED),
+            tally_reports_policy: Some(TallyReportsPolicy::NO_AREA_REPORTS),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(value["tally_pdf_policy"], "disabled");
+        assert_eq!(value["tally_reports_policy"], "no-area-reports");
+        let configuration: TallySessionConfiguration =
+            serde_json::from_value(value).unwrap();
+        assert_eq!(
+            configuration.get_tally_pdf_policy(),
+            TallyPdfPolicy::DISABLED
+        );
+        assert_eq!(
+            configuration.get_tally_reports_policy(),
+            TallyReportsPolicy::NO_AREA_REPORTS
         );
     }
 }

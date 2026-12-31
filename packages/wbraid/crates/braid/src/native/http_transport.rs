@@ -28,10 +28,14 @@ use b4::api_types::{
 
 use crate::board::transport::{RequestHeaders, StagedRef, Transport};
 
+/// The client a transport sends its requests through. Its clones share one
+/// connection pool, whose connections belong to the runtime that opened them.
+pub use reqwest::Client as HttpClient;
+
 /// HTTP client for a single b4 board. Not parameterized by `C`: it moves opaque
 /// bytes, and the `Transport<C>` impl (de)serializes per `C`.
 pub struct HttpTransport {
-    client: reqwest::Client,
+    client: HttpClient,
     base_url: String,
     board: String,
     /// Extra headers for the board service's own requests; `None` sends none.
@@ -40,8 +44,15 @@ pub struct HttpTransport {
 
 impl HttpTransport {
     pub fn new(base_url: &str, board: &str) -> Self {
+        Self::with_client(HttpClient::new(), base_url, board)
+    }
+
+    /// [`HttpTransport::new`] over an existing client. Building one loads the
+    /// certificates it trusts, so an embedder with many boards gives each of
+    /// their transports a clone of the same client.
+    pub fn with_client(client: HttpClient, base_url: &str, board: &str) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client,
             base_url: base_url.trim_end_matches('/').to_string(),
             board: board.to_string(),
             headers: None,
@@ -79,7 +90,15 @@ impl HttpTransport {
     /// Create the board on b4. Board creation is untrusted namespacing (§8.3): a
     /// duplicate/failed create is an availability concern only.
     pub async fn create_board(base_url: &str, board: &str) -> Result<()> {
-        let client = reqwest::Client::new();
+        Self::create_board_with_client(&HttpClient::new(), base_url, board).await
+    }
+
+    /// [`HttpTransport::create_board`] over an existing client.
+    pub async fn create_board_with_client(
+        client: &HttpClient,
+        base_url: &str,
+        board: &str,
+    ) -> Result<()> {
         let url = format!("{}/boards", base_url.trim_end_matches('/'));
         let resp = client
             .post(&url)
@@ -242,8 +261,9 @@ impl<C: Context> Transport<C> for HttpTransport {
 #[cfg(test)]
 mod tests {
     //! The embedder's headers reach the board service's own calls, fresh for
-    //! each, and never the presigned storage URLs or `create_board`. The peer is
-    //! a std `TcpListener` playing both b4 and its storage.
+    //! each, and never the presigned storage URLs or `create_board`, and
+    //! transports over one client share its connections. The peer is a std
+    //! `TcpListener` playing both b4 and its storage.
 
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -258,7 +278,7 @@ mod tests {
     };
     use cryptography::context::RistrettoCtx;
 
-    use super::HttpTransport;
+    use super::{HttpClient, HttpTransport};
     use crate::board::transport::{RequestHeaders, StagedRef, Transport};
     use crate::messages::wire::schema_version;
 
@@ -281,11 +301,13 @@ mod tests {
     }
 
     /// b4 and its storage on one listener: canned HTTP/1.1 answers for the
-    /// board `board`, one request per connection, each recorded before it is
-    /// answered (so the log is complete once the client has its response).
+    /// board `board`, each request recorded before it is answered (so the log
+    /// is complete once the client has its response). A connection stays open
+    /// until the client closes it.
     struct Peer {
         base_url: String,
         log: Arc<Mutex<Vec<Seen>>>,
+        connections: Arc<AtomicUsize>,
     }
 
     impl Peer {
@@ -293,13 +315,24 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0")?;
             let base_url = format!("http://{}", listener.local_addr()?);
             let log = Arc::new(Mutex::new(Vec::new()));
+            let connections = Arc::new(AtomicUsize::new(0));
             let (url, requests) = (base_url.clone(), Arc::clone(&log));
+            let opened = Arc::clone(&connections);
             thread::spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    let _ = serve(stream, &url, &requests);
+                for mut stream in listener.incoming().flatten() {
+                    opened.fetch_add(1, Ordering::SeqCst);
+                    let (url, requests) = (url.clone(), Arc::clone(&requests));
+                    thread::spawn(move || {
+                        // An error is a client that is gone.
+                        while serve(&mut stream, &url, &requests).unwrap_or(false) {}
+                    });
                 }
             });
-            Ok(Peer { base_url, log })
+            Ok(Peer {
+                base_url,
+                log,
+                connections,
+            })
         }
 
         fn seen(&self) -> Vec<Seen> {
@@ -307,7 +340,12 @@ mod tests {
         }
     }
 
-    fn serve(mut stream: TcpStream, base_url: &str, log: &Mutex<Vec<Seen>>) -> std::io::Result<()> {
+    /// Answers the connection's next request; false once the client closed it.
+    fn serve(
+        stream: &mut TcpStream,
+        base_url: &str,
+        log: &Mutex<Vec<Seen>>,
+    ) -> std::io::Result<bool> {
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
         let head_end = loop {
@@ -316,7 +354,7 @@ mod tests {
             }
             let n = stream.read(&mut chunk)?;
             if n == 0 {
-                return Ok(());
+                return Ok(false);
             }
             buf.extend_from_slice(&chunk[..n]);
         };
@@ -337,7 +375,7 @@ mod tests {
         let length: usize = header("content-length")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        // Drain the body: closing with unread bytes would reset the connection.
+        // Drain the body: what is left unread would start the next request.
         while buf.len() < head_end + 4 + length {
             let n = stream.read(&mut chunk)?;
             if n == 0 {
@@ -381,13 +419,16 @@ mod tests {
             path,
             authorization,
         });
-        write!(
-            stream,
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-             Connection: close\r\n\r\n",
+        // In one write, or the body would wait for the client's delayed
+        // acknowledgement of the head.
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             body.len()
-        )?;
-        stream.write_all(&body)
+        )
+        .into_bytes();
+        response.extend(body);
+        stream.write_all(&response)?;
+        Ok(true)
     }
 
     /// `Authorization: Bearer t<n>`, `n` counting the calls.
@@ -468,6 +509,25 @@ mod tests {
                 seen("POST", "/boards/board/messages/2/confirm", None),
             ]
         );
+        Ok(())
+    }
+
+    /// A client keeps its connections to itself: with one per transport there
+    /// would be at least as many connections as transports.
+    #[tokio::test]
+    async fn transports_over_one_client_share_its_connections() -> Result<()> {
+        const TRANSPORTS: usize = 10;
+        let peer = Peer::start()?;
+        let client = HttpClient::new();
+
+        for _ in 0..TRANSPORTS {
+            HttpTransport::create_board_with_client(&client, &peer.base_url, "board").await?;
+            let transport = HttpTransport::with_client(client.clone(), &peer.base_url, "board");
+            list_stage_commit(&transport).await?;
+        }
+
+        let connections = peer.connections.load(Ordering::SeqCst);
+        assert!((1..TRANSPORTS).contains(&connections), "{connections}");
         Ok(())
     }
 

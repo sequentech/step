@@ -339,6 +339,7 @@ windmill,croner,2.0,MIT,"Fully-featured, lightweight, and efficient Rust library
 windmill,unicode-normalization,0.1,MIT OR Apache-2.0,"This crate provides functions for normalization of Unicode strings, including Canonical and Compatible Decomposition and Recomposition, as described in Unicode Standard Annex #15."
 windmill,num_cpus,1.16,MIT OR Apache-2.0,Get the number of CPUs on a machine.
 windmill,ordered-float,5.0,MIT,Wrappers for total ordering on floats
+windmill,tikv-jemallocator,0.6,MIT/Apache-2.0,A Rust allocator backed by jemalloc
 windmill,rust_xlsxwriter,0.90.0,MIT OR Apache-2.0,A Rust library for writing Excel 2007 xlsx files
 windmill,google-calendar3,6.0.0,MIT,A complete library to interact with calendar (protocol v3)
 windmill,rustls,0.23.32,Apache-2.0 OR ISC OR MIT,Rustls is a modern TLS library written in Rust.
