@@ -10,8 +10,14 @@ use crate::adapters::tally_ceremony::PgTallyCreationReader;
 use crate::ports::tally_ceremony::TallyCreationReader;
 use crate::postgres::area::get_event_areas;
 use crate::postgres::election_event::get_election_event_by_id;
+use crate::postgres::protocol_board::{
+    get_dkg_board_by_keys_ceremony, get_other_sessions_with_tally_boards,
+    get_tally_boards_by_batches, NewTallyBoard,
+};
 use crate::postgres::tally_session::merge_tally_session_annotation;
+use crate::postgres::tally_session_contest::get_tally_session_contests;
 use crate::services::ballot_box_reads::count_unresolved_votes;
+use crate::services::bounded_tasks::run_in_order_bounded;
 use crate::services::cast_vote_seal::SealedBallotsRefused;
 use crate::services::cast_votes::find_area_ballots;
 use crate::services::celery_app::get_worker_threads;
@@ -27,15 +33,20 @@ use crate::services::initialization_record::initialization_area_filter;
 use crate::services::join::merge_join_csv;
 use crate::services::join::read_ballot_voter_ids;
 use crate::services::join::{add_channel_count, MergeJoinResult, MultiplicitySource};
+use crate::services::protocol_board::board_service;
 use crate::services::users::{
     census_voters_from_ballot_identities, count_keycloak_enabled_voters_of_areas,
     list_keycloak_enabled_users_with_identity, CensusIdentity, VoterMultiplicityColumn,
 };
-use crate::services::weight_batches::weight_batch_offsets;
+use crate::services::vote_privacy::identity_mode;
+use crate::services::weight_batches::{contest_weight_batches, weight_batch_offsets};
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
-use protocol_board::BallotCiphertext;
+use protocol_board::{
+    BallotCiphertext, BoardHandle, BoardManager, BoardName, BoardService, DkgBoard, HashHex,
+    Quorum, SignedBallots, SignedConfiguration, TallyBoard,
+};
 use sequent_core::ballot::{
     BatchAnonymityPolicy, ContestEncryptionPolicy, DelegatedVotingPolicy, HashableBallot,
     WeightedVotingPolicy,
@@ -49,12 +60,19 @@ use sequent_core::types::hasura::core::{BallotStyle, TallySession};
 use sequent_core::types::hasura::core::{TallySessionContest, TallySessionContestAnnotations};
 use sequent_core::types::keycloak::{MAX_TOTAL_VOTE_WEIGHT, VOTE_WEIGHT_BATCHES};
 use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
+use sequent_core::types::vote_privacy::BallotIdentity;
 use serde_json::Value;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 use tempfile::NamedTempFile;
+use tokio::runtime::Handle;
+use tokio::sync::{Mutex, OnceCell};
+use tokio::task::spawn_blocking;
 use tracing::{event, instrument, Level};
+use uuid::Uuid;
 
 fn election_voter_authorization_aliases(
     elections: impl IntoIterator<Item = (String, Option<String>)>,
@@ -621,11 +639,16 @@ fn counted_votes_by_channel(
     Ok(cast)
 }
 
-/// Every contest area's ballots, by batch, with the annotations the area gets.
-/// Nothing is written: the caller records the boards and the annotations
-/// together.
+/// Every contest area's ballots, by batch, with the annotations the area gets,
+/// as `build` turns them into what the caller keeps, in the order of
+/// `tally_session_contests`. Nothing is written: the caller records the
+/// boards and the annotations together.
+///
+/// As many areas as the worker has threads are read at once. `build` runs on
+/// the thread that read the area, so the ballots of all the areas are never
+/// held together unless it keeps them.
 #[instrument(skip_all, err)]
-pub async fn extract_tally_boards(
+pub async fn extract_tally_boards<T, F>(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
@@ -635,7 +658,12 @@ pub async fn extract_tally_boards(
     delegated_voting_policy: DelegatedVotingPolicy,
     weighted_voting_policy: WeightedVotingPolicy,
     batch_anonymity_policy: BatchAnonymityPolicy,
-) -> Result<Vec<ExtractedContestArea>> {
+    build: F,
+) -> Result<Vec<T>>
+where
+    T: Send + 'static,
+    F: Fn(ExtractedContestArea) -> Result<T> + Send + Sync + 'static,
+{
     // A delegate's ballot has no defined weighted semantics, so refuse rather
     // than silently computing weight * (1 + delegate_count). This is a backstop:
     // `create_tally_ceremony` rejects the same combination when the session is
@@ -648,10 +676,9 @@ pub async fn extract_tally_boards(
         ));
     }
 
-    let realm = get_event_realm(tenant_id, election_event_id);
     let event_row =
         get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
-    let identity_mode = crate::services::vote_privacy::identity_mode(&event_row)?;
+    let identity_mode = identity_mode(&event_row)?;
 
     let event_elections =
         get_election_event_elections(hasura_transaction, tenant_id, election_event_id).await?;
@@ -667,452 +694,541 @@ pub async fn extract_tally_boards(
         tally_session,
         &event_elections,
     )
-    .await?
-    .map(Arc::new);
+    .await?;
+    let multiplicity_column = if delegated_voting_policy == DelegatedVotingPolicy::ENABLED {
+        VoterMultiplicityColumn::DelegateCount
+    } else if is_voter_weighted {
+        VoterMultiplicityColumn::VoteWeight
+    } else {
+        VoterMultiplicityColumn::None
+    };
 
-    let mut extracted = Vec::with_capacity(tally_session_contests.len());
-    let mut refusals = Vec::new();
-
-    for tally_session_contest_batch in tally_session_contests.chunks(get_worker_threads()) {
-        let mut tasks = Vec::with_capacity(get_worker_threads());
-        let tally_session_contest_batch = tally_session_contest_batch.to_vec();
-
-        for tally_session_contest in tally_session_contest_batch {
-            let sealed_boxes_clone = sealed_boxes.clone();
-            let weighted_voting_policy_clone = weighted_voting_policy.clone();
-            let tenant_id_clone = tenant_id.to_string();
-            let election_event_id_clone = election_event_id.to_string();
-            let election_ids_alias_clone = election_ids_alias.clone();
-            let contest_encryption_policy_clone = contest_encryption_policy.clone();
-            let batch_anonymity_policy_clone = batch_anonymity_policy.clone();
-            let realm_clone = realm.clone();
-            let multiplicity_column = if delegated_voting_policy == DelegatedVotingPolicy::ENABLED {
-                VoterMultiplicityColumn::DelegateCount
-            } else if is_voter_weighted {
-                VoterMultiplicityColumn::VoteWeight
-            } else {
-                VoterMultiplicityColumn::None
-            };
-
-            let task = tokio::task::spawn_blocking(move || {
-                tokio::runtime::Handle::current().block_on(async move {
-                    event!(
-                        Level::INFO,
-                        "Extracting ballots for election {}, contest {}, area {} and batch num {}",
-                        tally_session_contest.election_id,
-                        tally_session_contest.contest_id.clone().unwrap_or_default(),
-                        tally_session_contest.area_id,
-                        tally_session_contest.session_id,
-                    );
-
-                    let mut keycloak_db_client: DbClient = get_keycloak_pool()
-                        .await
-                        .get()
-                        .await
-                        .with_context(|| "Error acquiring keycloak connection pool")?;
-                    let keycloak_transaction_clone = keycloak_db_client
-                        .transaction()
-                        .await
-                        .with_context(|| "Error acquiring keycloak transaction")?;
-                    let mut hasura_db_client: DbClient = get_hasura_pool()
-                        .await
-                        .get()
-                        .await
-                        .with_context(|| "Error acquiring hasura connection pool")?;
-                    let hasura_transaction_clone = hasura_db_client
-                        .transaction()
-                        .await
-                        .with_context(|| "Error acquiring hasura transaction")?;
-
-                    // Create a temporary file (auto-deleted when dropped)
-                    let ballots_temp_file = NamedTempFile::new()
-                        .map_err(|error| anyhow!("Failed to create temp file {}", error))?;
-                    event!(
-                        Level::INFO,
-                        "Creating temporary file for ballots with path {:?}",
-                        ballots_temp_file.path()
-                    );
-
-                    // Backstop for the tally-session guard: never extract
-                    // ballots while this contest area has an unresolved vote.
-                    let tenant_uuid = parse_uuid_v4(&tenant_id_clone)
-                        .with_context(|| "Error parsing tenant_id")?;
-                    let election_event_uuid = parse_uuid_v4(&election_event_id_clone)
-                        .with_context(|| "Error parsing election_event_id")?;
-                    let election_uuid = parse_uuid_v4(&tally_session_contest.election_id)
-                        .with_context(|| "Error parsing election_id")?;
-                    let area_uuid = parse_uuid_v4(&tally_session_contest.area_id)
-                        .with_context(|| "Error parsing area_id")?;
-                    let unresolved_count = count_unresolved_votes(
-                        &hasura_transaction_clone,
-                        &tenant_uuid,
-                        &election_event_uuid,
-                        &election_uuid,
-                        &area_uuid,
-                    )
-                    .await?;
-                    if unresolved_count > 0 {
-                        return Err(anyhow!(
-                            "Refusing to extract ballots for election {} area {}: \
-                             {unresolved_count} cast vote(s) have an unresolved Datafix outcome",
-                            tally_session_contest.election_id,
-                            tally_session_contest.area_id,
-                        ));
-                    }
-
-                    let sealed_boxes = sealed_boxes_clone.as_ref().filter(|sealed_boxes| {
-                        sealed_boxes
-                            .election_ids
-                            .contains(&tally_session_contest.election_id)
-                    });
-                    let (mut merge_result, ballot_box_seal_hash) = match sealed_boxes {
-                        Some(sealed_boxes) => {
-                            let election_name = sealed_boxes
-                                .election_names
-                                .get(&tally_session_contest.election_id)
-                                .unwrap_or(&tally_session_contest.election_id);
-                            let area_name = sealed_boxes
-                                .area_names
-                                .get(&tally_session_contest.area_id)
-                                .unwrap_or(&tally_session_contest.area_id);
-                            let sealed = sealed_box_ballots(
-                                &hasura_transaction_clone,
-                                &sealed_boxes.log,
-                                &SealedBox {
-                                    tenant_id: &tenant_id_clone,
-                                    election_event_id: &election_event_id_clone,
-                                    election_id: &tally_session_contest.election_id,
-                                    area_id: &tally_session_contest.area_id,
-                                    election_name,
-                                    area_name,
-                                    tally_session_id: &tally_session_contest.tally_session_id,
-                                },
-                                weighted_voting_policy_clone,
-                            )
-                            .await?;
-                            (sealed.merge_result, Some(sealed.seal_hash))
-                        }
-                        None => {
-                            // Create a temporary file (auto-deleted when dropped)
-                            let ballots_temp_file = NamedTempFile::new()
-                                .map_err(|error| anyhow!("Failed to create temp file {}", error))?;
-                            event!(
-                                Level::INFO,
-                                "Creating temporary file for ballots with path {:?}",
-                                ballots_temp_file.path()
-                            );
-
-                            find_area_ballots(
-                                &hasura_transaction_clone,
-                                &tenant_id_clone,
-                                &election_event_id_clone,
-                                &tally_session_contest.area_id,
-                                &tally_session_contest.election_id,
-                                &ballots_temp_file.path().to_path_buf(),
-                            )
-                            .await?;
-
-                            // A delegator's own valid ballot replaces their delegation.
-                            let voters_with_valid_ballot = voters_replacing_their_delegation(
-                                multiplicity_column,
-                                &ballots_temp_file.reopen()?,
-                            )?;
-                            let store = crate::services::electoral_log_board::get_event_store(
-                                &election_event_id_clone,
-                            )
-                            .await?;
-                            let voters_with_valid_ballot = census_voters_from_ballot_identities(
-                                &store,
-                                &election_event_id_clone,
-                                &voters_with_valid_ballot,
-                            )
-                            .await?;
-                            let census_identity = match identity_mode {
-                                sequent_core::types::vote_privacy::BallotIdentity::Pseudonym => {
-                                    CensusIdentity::Pseudonym {
-                                        store: &store,
-                                        event: &election_event_id_clone,
-                                    }
-                                }
-                                sequent_core::types::vote_privacy::BallotIdentity::VoterId => {
-                                    CensusIdentity::VoterId
-                                }
-                            };
-
-                            let ballots_temp_file = ballots_temp_file.reopen()?;
-
-                            // Create a temporary file (auto-deleted when dropped)
-                            let users_temp_file = NamedTempFile::new().map_err(|error| {
-                                anyhow!("Failed to create temp file: {}", error)
-                            })?;
-                            event!(
-                                Level::INFO,
-                                "Creating temporary file for users with path {:?}",
-                                users_temp_file.path()
-                            );
-
-                            let election_alias = match election_ids_alias_clone
-                                .get(&tally_session_contest.election_id)
-                            {
-                                Some(alias) => alias,
-                                None => "",
-                            }
-                            .to_string();
-
-                            list_keycloak_enabled_users_with_identity(
-                                &keycloak_transaction_clone,
-                                &realm_clone,
-                                &tally_session_contest.area_id,
-                                &election_alias,
-                                &users_temp_file.path().to_path_buf(),
-                                multiplicity_column,
-                                &voters_with_valid_ballot,
-                                census_identity,
-                            )
-                            .await?;
-
-                            let users_temp_file = users_temp_file.reopen()?;
-
-                            // Use a join function to filter and extract the ballot content
-                            let ballots_output_index = 1;
-                            let ballots_channel_index = 2;
-                            let ballots_join_indexes = 0;
-                            let users_join_idexes = 0;
-
-                            // At most one multiplicity column is emitted by the voter
-                            // dump, always at index 1.
-                            let multiplicity_source = match multiplicity_column {
-                                VoterMultiplicityColumn::DelegateCount => {
-                                    Some(MultiplicitySource::DelegateCount(1))
-                                }
-                                VoterMultiplicityColumn::VoteWeight => {
-                                    Some(MultiplicitySource::VoteWeight(1))
-                                }
-                                VoterMultiplicityColumn::None => None,
-                            };
-
-                            let merge_result = merge_join_csv(
-                                &ballots_temp_file,
-                                &users_temp_file,
-                                ballots_join_indexes,
-                                users_join_idexes,
-                                ballots_output_index,
-                                Some(ballots_channel_index),
-                                multiplicity_source,
-                            )?;
-                            (merge_result, None)
-                        }
-                    };
-
-                    let ballot_contents = std::mem::take(&mut merge_result.ballot_contents);
-                    let ballot_count = ballot_contents.len();
-                    let AreaBallots {
-                        ballots: area_ballots,
-                        repeated_by_channel,
-                    } = area_ballots(
-                        ballot_contents,
-                        &contest_encryption_policy_clone,
-                        &tally_session_contest,
-                    )?;
-                    // The channel totals must add up to the ballots the tally
-                    // counts, or Velvet refuses the area.
-                    merge_result.casted_ballots_by_channel = counted_votes_by_channel(
-                        std::mem::take(&mut merge_result.casted_ballots_by_channel),
-                        &repeated_by_channel,
-                    )?;
-                    let repeated_ciphertexts = ballot_count - area_ballots.len();
-                    if repeated_ciphertexts > 0 {
-                        event!(
-                            Level::WARN,
-                            "{repeated_ciphertexts} ballot(s) for election {}, contest {}, area {} \
-                             repeat a ciphertext of another ballot; each ciphertext is counted once",
-                            tally_session_contest.election_id,
-                            tally_session_contest.contest_id.clone().unwrap_or_default(),
-                            tally_session_contest.area_id,
-                        );
-                    }
-
-                    // Checked before anything is posted, so a run that would
-                    // be refused does not leave batches on an append-only
-                    // board. Only weighting can inflate this beyond the ballot
-                    // count, so the cap must not constrain an election that is
-                    // not using it. Weighting no longer grows the mix batch --
-                    // it grows the plaintexts the tally expands after mixing --
-                    // so this bounds that expansion rather than the shuffle.
-                    let total_weight: u64 = area_ballots
-                        .iter()
-                        .map(|(_, multiplicity)| *multiplicity)
-                        .sum();
-                    if is_voter_weighted && total_weight > MAX_TOTAL_VOTE_WEIGHT {
-                        return Err(anyhow!(
-                            "Refusing to tally a summed vote weight of \
-                             {total_weight} for election {} area {}: the maximum \
-                             is {MAX_TOTAL_VOTE_WEIGHT}. This bounds the votes \
-                             the tally expands after mixing, not the mix itself. \
-                             It cannot be resolved without rescaling the weights \
-                             of the voters in this area, which changes the result",
-                            tally_session_contest.election_id,
-                            tally_session_contest.area_id,
-                        ));
-                    }
-
-                    // Which of this area's batches will exist. A weight sets
-                    // the bits of the batches its voter's ciphertext goes into,
-                    // so the union over voters is exactly the set of non-empty
-                    // batches.
-                    let weight_bit_mask: Option<u32> = if is_voter_weighted {
-                        let union = area_ballots.iter().try_fold(
-                            0u64,
-                            |acc, (_, weight)| -> Result<u64> {
-                                // Same refusal the split makes, so the mask can
-                                // never claim a batch the split would not fill.
-                                let bits = weight_batch_offsets(*weight)?
-                                    .map(|bit| 1u64 << bit)
-                                    .sum::<u64>();
-                                Ok(acc | bits)
-                            },
-                        )?;
-                        // No ballots at all: keep the single empty batch this
-                        // area would have had without weighting, so the tally
-                        // still has something to wait for.
-                        let computed = if union == 0 { 1 } else { union as u32 };
-                        Some(computed)
-                    } else {
-                        // Absent for every other policy, which leaves the stored
-                        // annotations byte-identical to what they were before
-                        // weighting existed.
-                        None
-                    };
-
-                    let annotations =
-                        contest_annotations(&merge_result, weight_bit_mask, ballot_box_seal_hash);
-
-                    let annotations = serde_json::to_value(&annotations)?;
-
-                    let updated_tally_session_contest = TallySessionContest {
-                        annotations: Some(annotations),
-                        ..tally_session_contest.clone()
-                    };
-
-                    // One vector per batch this area owns. Under weighting a
-                    // voter contributes at most one ciphertext to each, so no
-                    // batch is larger than the electorate however large the
-                    // weights are; every other policy fills only the first.
-                    let mut batches: Vec<Vec<BallotCiphertext>> =
-                        vec![Vec::new(); VOTE_WEIGHT_BATCHES as usize];
-                    let mut batch_voters = vec![0usize; VOTE_WEIGHT_BATCHES as usize];
-                    for (ballot, multiplicity) in area_ballots {
-                        if is_voter_weighted {
-                            // The ciphertext appears once in the batch for
-                            // each bit the weight sets, and the tally
-                            // multiplies batch `bit` by 2^bit. Summing those
-                            // multipliers over the set bits reconstructs the
-                            // weight, so the count is exact -- and because no
-                            // batch ever holds the same ciphertext twice, the
-                            // board shows no repetition to read a weight off.
-                            for bit in weight_batch_offsets(multiplicity)? {
-                                batches[bit as usize].push(ballot.clone());
-                                batch_voters[bit as usize] += 1;
-                            }
-                        } else {
-                            // Delegated voting still repeats within the one
-                            // batch, exactly as it did before weighting.
-                            batches[0].extend(std::iter::repeat_n(ballot, multiplicity as usize));
-                            batch_voters[0] += 1;
-                        }
-                    }
-
-                    let mut anonymity_issues: Vec<_> = batch_voters
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(bit, voters)| small_batch(bit as u32, *voters))
-                        .collect();
-                    let posted =
-                        posted_by_other_sessions(&hasura_transaction_clone, &tally_session_contest)
-                            .await?;
-                    let ciphertexts: Vec<Vec<_>> = batches
-                        .iter()
-                        .map(|batch| {
-                            batch
-                                .iter()
-                                .map(|ballot| ballot.ciphertext.clone())
-                                .collect()
-                        })
-                        .collect();
-                    anonymity_issues.extend(session_divergences(&ciphertexts, &posted));
-                    enforce_batch_anonymity(
-                        &batch_anonymity_policy_clone,
-                        &tally_session_contest.election_id,
-                        &tally_session_contest.area_id,
-                        &anonymity_issues,
-                    )?;
-
-                    let base_batch = i64::from(tally_session_contest.session_id);
-                    let mut area_batches = Vec::new();
-                    for (bit, ballots) in batches.into_iter().enumerate() {
-                        // Exactly the batches the mask names, so the tally
-                        // waits for exactly what gets posted. Every masked
-                        // batch is non-empty except in the one case the mask
-                        // is forced to 1: an area with no ballots at all,
-                        // which posts a single empty batch just as it did
-                        // before weighting existed. Without weighting the mask
-                        // is absent and batch 0 is always posted.
-                        let is_expected = weight_bit_mask
-                            .map(|mask| mask & (1u32 << bit) != 0)
-                            .unwrap_or(bit == 0);
-                        if !is_expected {
-                            continue;
-                        }
-                        event!(
-                            Level::INFO,
-                            "insertable_ballots len: {:?} for batch offset {}",
-                            ballots.len(),
-                            bit
-                        );
-                        area_batches.push((base_batch + bit as i64, ballots));
-                    }
-
-                    Ok(ExtractedContestArea {
-                        contest: updated_tally_session_contest,
-                        batches: area_batches,
+    let extraction = Arc::new(Extraction {
+        tenant_id: tenant_id.to_string(),
+        election_event_id: election_event_id.to_string(),
+        realm: get_event_realm(tenant_id, election_event_id),
+        identity_mode,
+        election_ids_alias,
+        sealed_boxes,
+        contest_encryption_policy,
+        weighted_voting_policy,
+        batch_anonymity_policy,
+        multiplicity_column,
+        other_sessions: OtherSessions::default(),
+    });
+    let build = Arc::new(build);
+    let areas = tally_session_contests
+        .into_iter()
+        .map(|tally_session_contest| {
+            let (extraction, build) = (Arc::clone(&extraction), Arc::clone(&build));
+            async move {
+                spawn_blocking(move || {
+                    Handle::current().block_on(async {
+                        build(extraction.contest_area(tally_session_contest).await?)
                     })
                 })
-            });
-            tasks.push(task);
-        }
-        sort_area_results(
-            futures::future::try_join_all(tasks).await?,
-            &mut extracted,
-            &mut refusals,
-        )?;
-    }
+                .await?
+            }
+        });
+    gather_areas(areas, get_worker_threads()).await
+}
 
+/// Runs the extractions of `areas`, at most `limit` at once, and returns the
+/// areas in the same order. An area whose sealed ballots are refused doesn't
+/// stop the others: the tally session fails with the refusals, so its one
+/// failure names every area an operator has to look at rather than one per
+/// new session. Any other error does, to be retried.
+async fn gather_areas<T, F>(areas: impl IntoIterator<Item = F>, limit: usize) -> Result<Vec<T>>
+where
+    F: Future<Output = Result<T>>,
+{
+    let areas = areas.into_iter().map(|area| async move {
+        match area.await {
+            Ok(area) => Ok(Ok(area)),
+            Err(error) => match SealedBallotsRefused::of(&error) {
+                Some(refusal) => Ok(Err(refusal.clone())),
+                None => Err(error),
+            },
+        }
+    });
+    let mut extracted = Vec::new();
+    let mut refusals = Vec::new();
+    for area in run_in_order_bounded(areas, limit).await? {
+        match area {
+            Ok(area) => extracted.push(area),
+            Err(refusal) => refusals.push(refusal),
+        }
+    }
     match SealedBallotsRefused::joined(refusals) {
         Some(refused) => Err(refused.into()),
         None => Ok(extracted),
     }
 }
 
-/// Moves each area's extraction into `extracted` and each refusal of its
-/// sealed ballots into `refusals`; any other error is returned, to be
-/// retried. Refused areas don't stop the extraction: the tally session fails
-/// with them, so its one failure names every area an operator has to look
-/// at rather than one per new session.
-fn sort_area_results<T>(
-    results: Vec<Result<T>>,
-    extracted: &mut Vec<T>,
-    refusals: &mut Vec<SealedBallotsRefused>,
-) -> Result<()> {
-    for result in results {
-        match result {
-            Ok(area) => extracted.push(area),
-            Err(error) => match SealedBallotsRefused::of(&error) {
-                Some(refusal) => refusals.push(refusal.clone()),
-                None => return Err(error),
-            },
+/// What the contest areas of one extraction share.
+struct Extraction {
+    tenant_id: String,
+    election_event_id: String,
+    realm: String,
+    identity_mode: BallotIdentity,
+    /// What voters are authorized for each election by, by election id.
+    election_ids_alias: HashMap<String, String>,
+    sealed_boxes: Option<SealedBoxes>,
+    contest_encryption_policy: ContestEncryptionPolicy,
+    weighted_voting_policy: WeightedVotingPolicy,
+    batch_anonymity_policy: BatchAnonymityPolicy,
+    multiplicity_column: VoterMultiplicityColumn,
+    other_sessions: OtherSessions,
+}
+
+impl Extraction {
+    /// One contest area's ballots, by batch, with the annotations it gets.
+    async fn contest_area(
+        &self,
+        tally_session_contest: TallySessionContest,
+    ) -> Result<ExtractedContestArea> {
+        event!(
+            Level::INFO,
+            "Extracting ballots for election {}, contest {}, area {} and batch num {}",
+            tally_session_contest.election_id,
+            tally_session_contest.contest_id.clone().unwrap_or_default(),
+            tally_session_contest.area_id,
+            tally_session_contest.session_id,
+        );
+        let is_voter_weighted =
+            self.weighted_voting_policy == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING;
+
+        let mut hasura_db_client: DbClient = get_hasura_pool()
+            .await
+            .get()
+            .await
+            .with_context(|| "Error acquiring hasura connection pool")?;
+        let hasura_transaction = hasura_db_client
+            .transaction()
+            .await
+            .with_context(|| "Error acquiring hasura transaction")?;
+
+        // Backstop for the tally-session guard: never extract
+        // ballots while this contest area has an unresolved vote.
+        let tenant_uuid =
+            parse_uuid_v4(&self.tenant_id).with_context(|| "Error parsing tenant_id")?;
+        let election_event_uuid = parse_uuid_v4(&self.election_event_id)
+            .with_context(|| "Error parsing election_event_id")?;
+        let election_uuid = parse_uuid_v4(&tally_session_contest.election_id)
+            .with_context(|| "Error parsing election_id")?;
+        let area_uuid = parse_uuid_v4(&tally_session_contest.area_id)
+            .with_context(|| "Error parsing area_id")?;
+        let unresolved_count = count_unresolved_votes(
+            &hasura_transaction,
+            &tenant_uuid,
+            &election_event_uuid,
+            &election_uuid,
+            &area_uuid,
+        )
+        .await?;
+        if unresolved_count > 0 {
+            return Err(anyhow!(
+                "Refusing to extract ballots for election {} area {}: \
+                 {unresolved_count} cast vote(s) have an unresolved Datafix outcome",
+                tally_session_contest.election_id,
+                tally_session_contest.area_id,
+            ));
         }
+
+        let sealed_boxes = self.sealed_boxes.as_ref().filter(|sealed_boxes| {
+            sealed_boxes
+                .election_ids
+                .contains(&tally_session_contest.election_id)
+        });
+        let (mut merge_result, ballot_box_seal_hash) = match sealed_boxes {
+            Some(sealed_boxes) => {
+                let election_name = sealed_boxes
+                    .election_names
+                    .get(&tally_session_contest.election_id)
+                    .unwrap_or(&tally_session_contest.election_id);
+                let area_name = sealed_boxes
+                    .area_names
+                    .get(&tally_session_contest.area_id)
+                    .unwrap_or(&tally_session_contest.area_id);
+                let sealed = sealed_box_ballots(
+                    &hasura_transaction,
+                    &sealed_boxes.log,
+                    &SealedBox {
+                        tenant_id: &self.tenant_id,
+                        election_event_id: &self.election_event_id,
+                        election_id: &tally_session_contest.election_id,
+                        area_id: &tally_session_contest.area_id,
+                        election_name,
+                        area_name,
+                        tally_session_id: &tally_session_contest.tally_session_id,
+                    },
+                    self.weighted_voting_policy.clone(),
+                )
+                .await?;
+                (sealed.merge_result, Some(sealed.seal_hash))
+            }
+            None => (
+                self.ballots_of_the_census(&hasura_transaction, &tally_session_contest)
+                    .await?,
+                None,
+            ),
+        };
+
+        let ballot_contents = std::mem::take(&mut merge_result.ballot_contents);
+        let ballot_count = ballot_contents.len();
+        let AreaBallots {
+            ballots: area_ballots,
+            repeated_by_channel,
+        } = area_ballots(
+            ballot_contents,
+            &self.contest_encryption_policy,
+            &tally_session_contest,
+        )?;
+        // The channel totals must add up to the ballots the tally
+        // counts, or Velvet refuses the area.
+        merge_result.casted_ballots_by_channel = counted_votes_by_channel(
+            std::mem::take(&mut merge_result.casted_ballots_by_channel),
+            &repeated_by_channel,
+        )?;
+        let repeated_ciphertexts = ballot_count - area_ballots.len();
+        if repeated_ciphertexts > 0 {
+            event!(
+                Level::WARN,
+                "{repeated_ciphertexts} ballot(s) for election {}, contest {}, area {} \
+                 repeat a ciphertext of another ballot; each ciphertext is counted once",
+                tally_session_contest.election_id,
+                tally_session_contest.contest_id.clone().unwrap_or_default(),
+                tally_session_contest.area_id,
+            );
+        }
+
+        // Checked before anything is posted, so a run that would
+        // be refused does not leave batches on an append-only
+        // board. Only weighting can inflate this beyond the ballot
+        // count, so the cap must not constrain an election that is
+        // not using it. Weighting no longer grows the mix batch --
+        // it grows the plaintexts the tally expands after mixing --
+        // so this bounds that expansion rather than the shuffle.
+        let total_weight: u64 = area_ballots
+            .iter()
+            .map(|(_, multiplicity)| *multiplicity)
+            .sum();
+        if is_voter_weighted && total_weight > MAX_TOTAL_VOTE_WEIGHT {
+            return Err(anyhow!(
+                "Refusing to tally a summed vote weight of \
+                 {total_weight} for election {} area {}: the maximum \
+                 is {MAX_TOTAL_VOTE_WEIGHT}. This bounds the votes \
+                 the tally expands after mixing, not the mix itself. \
+                 It cannot be resolved without rescaling the weights \
+                 of the voters in this area, which changes the result",
+                tally_session_contest.election_id,
+                tally_session_contest.area_id,
+            ));
+        }
+
+        // Which of this area's batches will exist. A weight sets
+        // the bits of the batches its voter's ciphertext goes into,
+        // so the union over voters is exactly the set of non-empty
+        // batches.
+        let weight_bit_mask: Option<u32> = if is_voter_weighted {
+            let union = area_ballots
+                .iter()
+                .try_fold(0u64, |acc, (_, weight)| -> Result<u64> {
+                    // Same refusal the split makes, so the mask can
+                    // never claim a batch the split would not fill.
+                    let bits = weight_batch_offsets(*weight)?
+                        .map(|bit| 1u64 << bit)
+                        .sum::<u64>();
+                    Ok(acc | bits)
+                })?;
+            // No ballots at all: keep the single empty batch this
+            // area would have had without weighting, so the tally
+            // still has something to wait for.
+            let computed = if union == 0 { 1 } else { union as u32 };
+            Some(computed)
+        } else {
+            // Absent for every other policy, which leaves the stored
+            // annotations byte-identical to what they were before
+            // weighting existed.
+            None
+        };
+
+        let annotations = contest_annotations(&merge_result, weight_bit_mask, ballot_box_seal_hash);
+
+        // One vector per batch this area owns. Under weighting a
+        // voter contributes at most one ciphertext to each, so no
+        // batch is larger than the electorate however large the
+        // weights are; every other policy fills only the first.
+        let mut batches: Vec<Vec<BallotCiphertext>> =
+            vec![Vec::new(); VOTE_WEIGHT_BATCHES as usize];
+        let mut batch_voters = vec![0usize; VOTE_WEIGHT_BATCHES as usize];
+        for (ballot, multiplicity) in area_ballots {
+            if is_voter_weighted {
+                // The ciphertext appears once in the batch for
+                // each bit the weight sets, and the tally
+                // multiplies batch `bit` by 2^bit. Summing those
+                // multipliers over the set bits reconstructs the
+                // weight, so the count is exact -- and because no
+                // batch ever holds the same ciphertext twice, the
+                // board shows no repetition to read a weight off.
+                for bit in weight_batch_offsets(multiplicity)? {
+                    batches[bit as usize].push(ballot.clone());
+                    batch_voters[bit as usize] += 1;
+                }
+            } else {
+                // Delegated voting still repeats within the one
+                // batch, exactly as it did before weighting.
+                batches[0].extend(std::iter::repeat_n(ballot, multiplicity as usize));
+                batch_voters[0] += 1;
+            }
+        }
+
+        let mut anonymity_issues: Vec<_> = batch_voters
+            .iter()
+            .enumerate()
+            .filter_map(|(bit, voters)| small_batch(bit as u32, *voters))
+            .collect();
+        let posted = posted_by_other_sessions(
+            &hasura_transaction,
+            &tally_session_contest,
+            &self.other_sessions,
+        )
+        .await?;
+        if !posted.is_empty() {
+            let ciphertexts: Vec<Vec<_>> = batches
+                .iter()
+                .map(|batch| {
+                    batch
+                        .iter()
+                        .map(|ballot| ballot.ciphertext.clone())
+                        .collect()
+                })
+                .collect();
+            anonymity_issues.extend(session_divergences(&ciphertexts, &posted));
+        }
+        enforce_batch_anonymity(
+            &self.batch_anonymity_policy,
+            &tally_session_contest.election_id,
+            &tally_session_contest.area_id,
+            &anonymity_issues,
+        )?;
+
+        let base_batch = i64::from(tally_session_contest.session_id);
+        let mut area_batches = Vec::new();
+        for (bit, ballots) in batches.into_iter().enumerate() {
+            // Exactly the batches the mask names, so the tally
+            // waits for exactly what gets posted. Every masked
+            // batch is non-empty except in the one case the mask
+            // is forced to 1: an area with no ballots at all,
+            // which posts a single empty batch just as it did
+            // before weighting existed. Without weighting the mask
+            // is absent and batch 0 is always posted.
+            let is_expected = weight_bit_mask
+                .map(|mask| mask & (1u32 << bit) != 0)
+                .unwrap_or(bit == 0);
+            if !is_expected {
+                continue;
+            }
+            event!(
+                Level::INFO,
+                "insertable_ballots len: {:?} for batch offset {}",
+                ballots.len(),
+                bit
+            );
+            area_batches.push((base_batch + bit as i64, ballots));
+        }
+
+        Ok(ExtractedContestArea {
+            contest: TallySessionContest {
+                annotations: Some(serde_json::to_value(&annotations)?),
+                ..tally_session_contest
+            },
+            batches: area_batches,
+        })
     }
-    Ok(())
+
+    /// The last valid ballot of every eligible voter of the contest area.
+    async fn ballots_of_the_census(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        tally_session_contest: &TallySessionContest,
+    ) -> Result<MergeJoinResult> {
+        // Create a temporary file (auto-deleted when dropped)
+        let ballots_temp_file = NamedTempFile::new()
+            .map_err(|error| anyhow!("Failed to create temp file {}", error))?;
+        event!(
+            Level::INFO,
+            "Creating temporary file for ballots with path {:?}",
+            ballots_temp_file.path()
+        );
+
+        find_area_ballots(
+            hasura_transaction,
+            &self.tenant_id,
+            &self.election_event_id,
+            &tally_session_contest.area_id,
+            &tally_session_contest.election_id,
+            &ballots_temp_file.path().to_path_buf(),
+        )
+        .await?;
+
+        // A delegator's own valid ballot replaces their delegation.
+        let voters_with_valid_ballot = voters_replacing_their_delegation(
+            self.multiplicity_column,
+            &ballots_temp_file.reopen()?,
+        )?;
+        let store =
+            crate::services::electoral_log_board::get_event_store(&self.election_event_id).await?;
+        let voters_with_valid_ballot = census_voters_from_ballot_identities(
+            &store,
+            &self.election_event_id,
+            &voters_with_valid_ballot,
+        )
+        .await?;
+        let census_identity = match self.identity_mode {
+            BallotIdentity::Pseudonym => CensusIdentity::Pseudonym {
+                store: &store,
+                event: &self.election_event_id,
+            },
+            BallotIdentity::VoterId => CensusIdentity::VoterId,
+        };
+
+        let ballots_temp_file = ballots_temp_file.reopen()?;
+
+        // Create a temporary file (auto-deleted when dropped)
+        let users_temp_file = NamedTempFile::new()
+            .map_err(|error| anyhow!("Failed to create temp file: {}", error))?;
+        event!(
+            Level::INFO,
+            "Creating temporary file for users with path {:?}",
+            users_temp_file.path()
+        );
+
+        let election_alias = self
+            .election_ids_alias
+            .get(&tally_session_contest.election_id)
+            .map(String::as_str)
+            .unwrap_or_default();
+        self.list_voters(
+            &tally_session_contest.area_id,
+            election_alias,
+            users_temp_file.path(),
+            &voters_with_valid_ballot,
+            census_identity,
+        )
+        .await?;
+
+        let users_temp_file = users_temp_file.reopen()?;
+
+        // Use a join function to filter and extract the ballot content
+        let ballots_output_index = 1;
+        let ballots_channel_index = 2;
+        let ballots_join_indexes = 0;
+        let users_join_idexes = 0;
+
+        // At most one multiplicity column is emitted by the voter
+        // dump, always at index 1.
+        let multiplicity_source = match self.multiplicity_column {
+            VoterMultiplicityColumn::DelegateCount => Some(MultiplicitySource::DelegateCount(1)),
+            VoterMultiplicityColumn::VoteWeight => Some(MultiplicitySource::VoteWeight(1)),
+            VoterMultiplicityColumn::None => None,
+        };
+
+        merge_join_csv(
+            &ballots_temp_file,
+            &users_temp_file,
+            ballots_join_indexes,
+            users_join_idexes,
+            ballots_output_index,
+            Some(ballots_channel_index),
+            multiplicity_source,
+        )
+    }
+
+    /// Writes the eligible voters of an area to `output_file`. The Keycloak
+    /// connection is only held meanwhile: joining the ballots, parsing them and
+    /// reading other sessions' boards take longer and don't need it.
+    async fn list_voters(
+        &self,
+        area_id: &str,
+        election_alias: &str,
+        output_file: &Path,
+        voters_with_valid_ballot: &[String],
+        census_identity: CensusIdentity<'_>,
+    ) -> Result<()> {
+        let mut keycloak_db_client: DbClient = get_keycloak_pool()
+            .await
+            .get()
+            .await
+            .with_context(|| "Error acquiring keycloak connection pool")?;
+        let keycloak_transaction = keycloak_db_client
+            .transaction()
+            .await
+            .with_context(|| "Error acquiring keycloak transaction")?;
+        list_keycloak_enabled_users_with_identity(
+            &keycloak_transaction,
+            &self.realm,
+            area_id,
+            election_alias,
+            &output_file.to_path_buf(),
+            self.multiplicity_column,
+            voters_with_valid_ballot,
+            census_identity,
+        )
+        .await
+    }
+}
+
+/// Signs the tally boards of a session's contest areas: what every one of its
+/// `Ballots` messages has in common.
+pub struct TallyBoardSigner {
+    pub tally_session_id: Uuid,
+    pub dkg: DkgBoard,
+    pub public_key_hash: HashHex,
+    pub quorum: Quorum,
+    pub manager: BoardManager,
+}
+
+/// One contest area with its tally boards, not recorded yet.
+pub struct SignedContestArea {
+    /// The contest area, with the annotations the extraction recorded.
+    pub contest: TallySessionContest,
+    /// A board per batch the area owns, by batch number.
+    pub boards: Vec<NewTallyBoard>,
+}
+
+impl TallyBoardSigner {
+    /// Signs one `Ballots` message per batch of `area`, each for a database
+    /// row of its own.
+    pub fn sign(&self, area: ExtractedContestArea) -> Result<SignedContestArea> {
+        let boards = area
+            .batches
+            .into_iter()
+            .map(|(batch, ballots)| {
+                let row_id = Uuid::new_v4();
+                let board = TallyBoard::new(
+                    &row_id,
+                    &self.tally_session_id,
+                    batch,
+                    &self.dkg,
+                    &self.public_key_hash,
+                    &self.quorum,
+                    &self.manager,
+                    ballots,
+                )?;
+                Ok(NewTallyBoard {
+                    id: row_id,
+                    batch,
+                    name: board.name,
+                    manager_message: board.input.to_bytes(),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(SignedContestArea {
+            contest: area.contest,
+            boards,
+        })
+    }
 }
 
 fn voters_replacing_their_delegation(
@@ -1127,52 +1243,145 @@ fn voters_replacing_their_delegation(
     }
 }
 
+/// A contest area as every tally session of the event knows it: its election,
+/// its area and its contest, or none when it stands for all of the election's.
+type ContestAreaKey = (String, String, Option<String>);
+
+fn contest_area_key(contest: &TallySessionContest) -> ContestAreaKey {
+    (
+        contest.election_id.clone(),
+        contest.area_id.clone(),
+        contest.contest_id.clone(),
+    )
+}
+
+/// A contest area of a tally session that has recorded its boards.
+struct RecordedContestArea {
+    /// The first of the batches the contest area owns.
+    first_batch: i64,
+    /// The batches it has boards for, or why its row can't tell. Only the same
+    /// contest area of another session has to care.
+    batches: std::result::Result<Vec<i64>, String>,
+}
+
+/// The contest areas of one tally session.
+type RecordedContestAreas = HashMap<ContestAreaKey, Vec<RecordedContestArea>>;
+
+/// What the event's other tally sessions have posted, as the contest areas of
+/// one extraction need it.
+#[derive(Default)]
+struct OtherSessions {
+    /// The contest areas of each session, by its id. Those of a session are
+    /// read together, the first time one of them is needed.
+    contest_areas: Mutex<HashMap<String, Arc<RecordedContestAreas>>>,
+    /// Where their boards are, once there is one to read.
+    board_service: OnceCell<BoardService>,
+}
+
+impl OtherSessions {
+    async fn board(&self, name: BoardName) -> Result<BoardHandle> {
+        let service = self
+            .board_service
+            .get_or_try_init(|| async { board_service() })
+            .await?;
+        Ok(service.board(name))
+    }
+
+    /// The contest areas of a session that has recorded its boards. What each
+    /// of them says about its batches is recorded together with the boards, so
+    /// it doesn't change any more.
+    async fn contest_areas(
+        &self,
+        transaction: &Transaction<'_>,
+        tenant_id: &str,
+        election_event_id: &str,
+        tally_session_id: &str,
+    ) -> Result<Arc<RecordedContestAreas>> {
+        let mut sessions = self.contest_areas.lock().await;
+        if let Some(contest_areas) = sessions.get(tally_session_id) {
+            return Ok(Arc::clone(contest_areas));
+        }
+        let mut contest_areas = RecordedContestAreas::new();
+        for contest in
+            get_tally_session_contests(transaction, tenant_id, election_event_id, tally_session_id)
+                .await?
+        {
+            let batches = contest_weight_batches(&contest)
+                .map(|batches| batches.into_iter().map(|(batch, _)| batch).collect())
+                .map_err(|error| format!("{error:#}"));
+            contest_areas
+                .entry(contest_area_key(&contest))
+                .or_default()
+                .push(RecordedContestArea {
+                    first_batch: i64::from(contest.session_id),
+                    batches,
+                });
+        }
+        let contest_areas = Arc::new(contest_areas);
+        sessions.insert(tally_session_id.to_string(), Arc::clone(&contest_areas));
+        Ok(contest_areas)
+    }
+}
+
+/// The batches other tally sessions have posted for the same election, area
+/// and contest as `contest`.
 async fn posted_by_other_sessions(
     transaction: &Transaction<'_>,
     contest: &TallySessionContest,
+    other_sessions: &OtherSessions,
 ) -> Result<Vec<PostedBatch>> {
-    use crate::postgres::protocol_board::{
-        get_dkg_board_by_keys_ceremony, get_tally_boards_by_session,
-    };
-    use crate::postgres::tally_session_contest::get_other_sessions_tally_session_contests;
-    use crate::services::weight_batches::contest_weight_batches;
+    let (tenant_id, election_event_id) = (&contest.tenant_id, &contest.election_event_id);
+    let key = contest_area_key(contest);
     let mut posted = Vec::new();
-    for other in get_other_sessions_tally_session_contests(transaction, contest).await? {
-        let boards = get_tally_boards_by_session(
-            transaction,
-            &other.tenant_id,
-            &other.election_event_id,
-            &other.tally_session_id,
-        )
-        .await?;
-        for (batch, _) in contest_weight_batches(&other)? {
-            let Some(row) = boards.iter().find(|row| row.batch == Some(batch)) else {
-                continue;
-            };
-            let parent = get_dkg_board_by_keys_ceremony(
+    for tally_session_id in get_other_sessions_with_tally_boards(
+        transaction,
+        tenant_id,
+        election_event_id,
+        &contest.tally_session_id,
+    )
+    .await?
+    {
+        let contest_areas = other_sessions
+            .contest_areas(transaction, tenant_id, election_event_id, &tally_session_id)
+            .await?;
+        for other in contest_areas.get(&key).into_iter().flatten() {
+            let batches = other.batches.as_ref().map_err(|error| anyhow!("{error}"))?;
+            let boards = get_tally_boards_by_batches(
                 transaction,
-                &other.tenant_id,
-                &other.election_event_id,
-                &row.keys_ceremony_id,
+                tenant_id,
+                election_event_id,
+                &tally_session_id,
+                batches,
             )
-            .await?
-            .context("tally board has no DKG parent")?;
-            let configuration =
-                protocol_board::SignedConfiguration::parse(&parent.manager_message)?;
-            let ballots =
-                protocol_board::SignedBallots::parse(&row.manager_message, &configuration)?;
-            let board_name = protocol_board::BoardName::parse(&row.name)?;
-            let messages = crate::services::protocol_board::board_handle(&board_name)?
-                .export_messages()
-                .await?;
-            if !messages.contains(&ballots.to_bytes()) {
-                continue;
+            .await?;
+            for row in boards {
+                let batch = row
+                    .batch
+                    .with_context(|| format!("board {} has no batch", row.name))?;
+                let parent = get_dkg_board_by_keys_ceremony(
+                    transaction,
+                    tenant_id,
+                    election_event_id,
+                    &row.keys_ceremony_id,
+                )
+                .await?
+                .context("tally board has no DKG parent")?;
+                let configuration = SignedConfiguration::parse(&parent.manager_message)?;
+                let ballots = SignedBallots::parse(&row.manager_message, &configuration)?;
+                let messages = other_sessions
+                    .board(BoardName::parse(&row.name)?)
+                    .await?
+                    .export_messages()
+                    .await?;
+                if !messages.contains(&ballots.to_bytes()) {
+                    continue;
+                }
+                posted.push(PostedBatch {
+                    tally_session_id: tally_session_id.clone(),
+                    offset: u32::try_from(batch - other.first_batch)?,
+                    ciphertexts: ballots.ciphertexts()?,
+                });
             }
-            posted.push(PostedBatch {
-                tally_session_id: other.tally_session_id.clone(),
-                offset: u32::try_from(batch - i64::from(other.session_id))?,
-                ciphertexts: ballots.ciphertexts()?,
-            });
         }
     }
     Ok(posted)
@@ -1181,9 +1390,9 @@ async fn posted_by_other_sessions(
 #[cfg(test)]
 mod tests {
     use super::{
-        election_areas, election_voter_authorization_aliases, electorate_counts,
+        election_areas, election_voter_authorization_aliases, electorate_counts, gather_areas,
         published_for_session, recorded_election_areas, recorded_election_electorates,
-        sort_area_results, voters_replacing_their_delegation, ElectionElectorates, ElectorateCount,
+        voters_replacing_their_delegation, ElectionElectorates, ElectorateCount,
         ELECTION_AREAS_ANNOTATION, ELECTION_ELECTORATES_ANNOTATION,
     };
     use crate::services::cast_vote_seal::SealedBallotsRefused;
@@ -1832,41 +2041,35 @@ mod tests {
         })));
         assert!(recorded_election_areas(&imported).is_err());
     }
-    #[test]
-    fn refused_areas_are_gathered_and_any_other_error_stops_the_extraction() {
+
+    #[tokio::test]
+    async fn refused_areas_are_gathered_and_any_other_error_stops_the_extraction() {
         let refused = |area: &str| -> anyhow::Result<u32> {
             Err(
                 anyhow::Error::new(SealedBallotsRefused(format!("{area} refused")))
                     .context("extracting an area"),
             )
         };
-        let mut extracted = Vec::new();
-        let mut refusals = Vec::new();
-        sort_area_results(
-            vec![Ok(1), refused("area 2"), Ok(3), refused("area 4")],
-            &mut extracted,
-            &mut refusals,
-        )
-        .unwrap();
-        assert_eq!(extracted, vec![1, 3]);
+
+        let areas = [Ok(1), refused("area 2"), Ok(3), refused("area 4")];
+        let error = gather_areas(areas.map(std::future::ready), 1)
+            .await
+            .unwrap_err();
         assert_eq!(
-            refusals,
-            vec![
-                SealedBallotsRefused("area 2 refused".into()),
-                SealedBallotsRefused("area 4 refused".into())
-            ]
+            SealedBallotsRefused::of(&error),
+            Some(&SealedBallotsRefused(
+                "area 2 refused; area 4 refused".into()
+            ))
         );
 
-        let error = sort_area_results(
-            vec![
-                refused("area 5"),
-                Err(anyhow::anyhow!("the HSM does not answer")),
-                Ok(6),
-            ],
-            &mut extracted,
-            &mut refusals,
-        )
-        .unwrap_err();
+        let areas = [
+            refused("area 5"),
+            Err(anyhow::anyhow!("the HSM does not answer")),
+            Ok(6),
+        ];
+        let error = gather_areas(areas.map(std::future::ready), 1)
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), "the HSM does not answer");
         assert_eq!(SealedBallotsRefused::of(&error), None);
     }

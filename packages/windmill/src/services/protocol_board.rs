@@ -10,8 +10,8 @@ use anyhow::{anyhow, Context as _, Result};
 use deadpool_postgres::Transaction;
 use protocol_board::{
     encode_manager_key, parse_manager_key, tally_transition, transition, BoardHandle, BoardManager,
-    BoardName, CeremonyState, DkgBoard, PlatformEvent, SignedBallots, SignedConfiguration,
-    TallyBoard, TallyEvent, TallySessionState, Timestamps,
+    BoardName, BoardService, CeremonyState, DkgBoard, PlatformEvent, SignedBallots,
+    SignedConfiguration, TallyEvent, TallySessionState, Timestamps,
 };
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::date::{get_now_utc_unix_ms, ISO8601};
@@ -24,8 +24,7 @@ use crate::postgres::keys_ceremony::{
     get_keys_ceremony_by_id_for_update, update_keys_ceremony_status,
 };
 use crate::postgres::protocol_board::{
-    get_dkg_board_by_keys_ceremony, get_tally_boards_by_session, insert_protocol_board,
-    NewProtocolBoard,
+    get_dkg_board_by_keys_ceremony, get_tally_boards_by_session,
 };
 use crate::postgres::tally_session::{
     get_tally_session_by_id_for_update, update_tally_session_status,
@@ -36,13 +35,19 @@ use crate::postgres::tally_session_execution::{
 use crate::services::ceremonies::tally_ceremony::get_tally_ceremony_status;
 use crate::services::vault;
 
-pub fn board_handle(board: &BoardName) -> Result<BoardHandle> {
+/// The board service, for the boards of one run of a task to share its
+/// connections.
+pub fn board_service() -> Result<BoardService> {
     let base_url = std::env::var("WBRAID_B4_URL")
         .ok()
         .filter(|url| !url.trim().is_empty())
         // An unset address would otherwise look like an outage.
         .ok_or_else(|| anyhow!("WBRAID_B4_URL must be set to the board service URL"))?;
-    Ok(BoardHandle::new(base_url.trim(), board.clone()))
+    Ok(BoardService::new(base_url.trim()))
+}
+
+pub fn board_handle(board: &BoardName) -> Result<BoardHandle> {
+    Ok(board_service()?.board(board.clone()))
 }
 
 /// The current time, in the two forms a ceremony records it.
@@ -222,40 +227,6 @@ pub async fn load_tally_boards(
         Ok((row, ballots))
     })
     .collect()
-}
-
-/// Record a tally board of `parent`, the DKG board of the session's keys
-/// ceremony, in row `row_id`, the id its `Ballots` message was signed with.
-///
-/// The caller should commit `hasura_transaction` before the board is
-/// published: what is published is what the row stores.
-#[instrument(err, skip(hasura_transaction, parent, board), fields(board = %board.name))]
-pub async fn insert_tally_board(
-    hasura_transaction: &Transaction<'_>,
-    parent: &ProtocolBoard,
-    row_id: &Uuid,
-    tally_session_id: &str,
-    batch: i64,
-    board: &TallyBoard,
-) -> Result<()> {
-    insert_protocol_board(
-        hasura_transaction,
-        &NewProtocolBoard {
-            id: Some(row_id.to_string()),
-            tenant_id: parent.tenant_id.clone(),
-            election_event_id: parent.election_event_id.clone(),
-            parent_id: Some(parent.id.clone()),
-            keys_ceremony_id: parent.keys_ceremony_id.clone(),
-            tally_session_id: Some(tally_session_id.to_string()),
-            batch: Some(batch),
-            name: board.name.as_str().to_string(),
-            // TODO(tally follow-up): the stored Ballots grow with the electorate
-            // and likely should be nulled once the board serves the message.
-            manager_message: board.input.to_bytes(),
-        },
-    )
-    .await
-    .with_context(|| format!("couldn't record tally board {}", board.name))
 }
 
 /// Apply one event to a tally session, inside `hasura_transaction`.

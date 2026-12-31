@@ -114,6 +114,119 @@ pub async fn insert_protocol_board(
     Ok(())
 }
 
+/// A tally board to record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTallyBoard {
+    /// The id its `Ballots` message was signed with.
+    pub id: Uuid,
+    pub batch: i64,
+    pub name: BoardName,
+    /// The signed `Ballots` message.
+    // TODO(tally follow-up): the stored Ballots grow with the electorate and
+    // likely should be nulled once the board serves the message.
+    pub manager_message: Vec<u8>,
+}
+
+/// The most boards one statement inserts.
+const MAX_INSERTED_BOARDS: usize = 500;
+/// The most bytes of `Ballots` messages one statement inserts, except for a
+/// board that has more on its own.
+const MAX_INSERTED_BYTES: usize = 8 * 1024 * 1024;
+
+/// `boards` in consecutive groups that one statement each can insert.
+fn insertable_groups(boards: &[NewTallyBoard]) -> Vec<&[NewTallyBoard]> {
+    let mut groups = Vec::new();
+    let mut rest = boards;
+    while !rest.is_empty() {
+        let mut bytes = 0;
+        let fitting = rest
+            .iter()
+            .take(MAX_INSERTED_BOARDS)
+            .take_while(|board| {
+                bytes += board.manager_message.len();
+                bytes <= MAX_INSERTED_BYTES
+            })
+            .count();
+        let (group, others) = rest.split_at(fitting.max(1));
+        groups.push(group);
+        rest = others;
+    }
+    groups
+}
+
+/// Records the tally boards of `tally_session_id`, children of `parent`, the
+/// DKG board of the session's keys ceremony.
+///
+/// The caller should commit `hasura_transaction` before the boards are
+/// published: what is published is what the rows store.
+#[instrument(skip_all, fields(%tally_session_id, boards = boards.len()), err)]
+pub async fn insert_tally_boards(
+    hasura_transaction: &Transaction<'_>,
+    parent: &ProtocolBoard,
+    tally_session_id: &str,
+    boards: &[NewTallyBoard],
+) -> Result<()> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                INSERT INTO
+                    sequent_backend.protocol_board
+                (id, tenant_id, election_event_id, parent_id, keys_ceremony_id, tally_session_id, batch, name, manager_message)
+                SELECT
+                    board.id, $1, $2, $3, $4, $5, board.batch, board.name, board.manager_message
+                FROM
+                    unnest($6::uuid[], $7::int[], $8::text[], $9::bytea[])
+                    AS board (id, batch, name, manager_message);
+            "#,
+        )
+        .await?;
+    let tenant_id = parse_uuid_v4(&parent.tenant_id)?;
+    let election_event_id = parse_uuid_v4(&parent.election_event_id)?;
+    let parent_id = parse_uuid_v4(&parent.id)?;
+    let keys_ceremony_id = parse_uuid_v4(&parent.keys_ceremony_id)?;
+    let tally_session_id = parse_uuid_v4(tally_session_id)?;
+    for group in insertable_groups(boards) {
+        let ids: Vec<Uuid> = group.iter().map(|board| board.id).collect();
+        let batches: Vec<i32> = group
+            .iter()
+            .map(|board| {
+                i32::try_from(board.batch).with_context(|| {
+                    format!("board {} has a batch number out of range", board.name)
+                })
+            })
+            .collect::<Result<_>>()?;
+        let names: Vec<&str> = group.iter().map(|board| board.name.as_str()).collect();
+        let messages: Vec<&[u8]> = group
+            .iter()
+            .map(|board| board.manager_message.as_slice())
+            .collect();
+        hasura_transaction
+            .execute(
+                &statement,
+                &[
+                    &tenant_id,
+                    &election_event_id,
+                    &parent_id,
+                    &keys_ceremony_id,
+                    &tally_session_id,
+                    &ids,
+                    &batches,
+                    &names,
+                    &messages,
+                ],
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "couldn't record {} tally boards, the first of them {}",
+                    names.len(),
+                    names[0]
+                )
+            })?;
+    }
+    Ok(())
+}
+
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_dkg_board_by_keys_ceremony(
     hasura_transaction: &Transaction<'_>,
@@ -189,6 +302,114 @@ pub async fn get_tally_boards_by_session(
         .await
         .map_err(|err| {
             anyhow!("Error listing the boards of tally session {tally_session_id}: {err}")
+        })?;
+
+    rows.into_iter()
+        .map(|row| row.try_into().map(|res: ProtocolBoardWrapper| res.0))
+        .collect()
+}
+
+/// The event's tally sessions that have recorded their boards, oldest first,
+/// without `tally_session_id`.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_other_sessions_with_tally_boards(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Vec<String>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    tally_session.id
+                FROM
+                    sequent_backend.tally_session AS tally_session
+                WHERE
+                    tally_session.tenant_id = $1 AND
+                    tally_session.election_event_id = $2 AND
+                    tally_session.id <> $3 AND
+                    EXISTS (
+                        SELECT
+                            1
+                        FROM
+                            sequent_backend.protocol_board AS board
+                        WHERE
+                            board.tally_session_id = tally_session.id
+                    )
+                ORDER BY
+                    tally_session.created_at,
+                    tally_session.id;
+            "#,
+        )
+        .await?;
+    let rows = hasura_transaction
+        .query(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(tally_session_id)?,
+            ],
+        )
+        .await
+        .with_context(|| {
+            format!("Error listing the tally sessions with boards besides {tally_session_id}")
+        })?;
+
+    rows.iter()
+        .map(|row| Ok(row.try_get::<_, Uuid>(0)?.to_string()))
+        .collect()
+}
+
+/// The tally boards of tally session `tally_session_id` whose batch is one of
+/// `batches`, by batch.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_boards_by_batches(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+    batches: &[i64],
+) -> Result<Vec<ProtocolBoard>> {
+    let batches: Vec<i32> = batches
+        .iter()
+        .map(|batch| {
+            i32::try_from(*batch).with_context(|| {
+                format!("batch {batch} of tally session {tally_session_id} is out of range")
+            })
+        })
+        .collect::<Result<_>>()?;
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    *
+                FROM
+                    sequent_backend.protocol_board
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    tally_session_id = $3 AND
+                    batch = ANY($4)
+                ORDER BY
+                    batch;
+            "#,
+        )
+        .await?;
+    let rows: Vec<Row> = hasura_transaction
+        .query(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(tally_session_id)?,
+                &batches,
+            ],
+        )
+        .await
+        .with_context(|| {
+            format!("Error reading boards {batches:?} of tally session {tally_session_id}")
         })?;
 
     rows.into_iter()
@@ -444,4 +665,68 @@ pub async fn delete_event_protocol_metadata(
         transaction.execute("DELETE FROM sequent_backend.protocol_board WHERE tenant_id=$1::text::uuid AND election_event_id=$2::text::uuid AND (parent_id IS NOT NULL)=$3", &[&tenant_id, &event_id, &child]).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn board(batch: i64, bytes: usize) -> NewTallyBoard {
+        NewTallyBoard {
+            id: Uuid::from_u128(batch as u128),
+            batch,
+            name: BoardName::for_tally(&Uuid::nil(), batch),
+            manager_message: vec![0; bytes],
+        }
+    }
+
+    fn batches(groups: &[&[NewTallyBoard]]) -> Vec<Vec<i64>> {
+        groups
+            .iter()
+            .map(|group| group.iter().map(|board| board.batch).collect())
+            .collect()
+    }
+
+    #[test]
+    fn boards_are_inserted_a_limited_number_at_a_time() {
+        let boards: Vec<NewTallyBoard> = (0..1_001).map(|batch| board(batch, 1)).collect();
+        assert_eq!(
+            batches(&insertable_groups(&boards)),
+            [
+                (0..500).collect::<Vec<i64>>(),
+                (500..1_000).collect(),
+                vec![1_000]
+            ]
+        );
+        assert!(insertable_groups(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_group_stops_before_its_messages_exceed_the_limit() {
+        const HALF: usize = MAX_INSERTED_BYTES / 2;
+        let boards = [
+            board(0, HALF),
+            board(1, HALF),
+            board(2, 1),
+            board(3, HALF),
+            board(4, HALF),
+        ];
+        assert_eq!(
+            batches(&insertable_groups(&boards)),
+            [vec![0, 1], vec![2, 3], vec![4]]
+        );
+    }
+
+    #[test]
+    fn a_board_above_the_limit_is_inserted_on_its_own() {
+        let boards = [
+            board(0, MAX_INSERTED_BYTES + 1),
+            board(1, MAX_INSERTED_BYTES + 1),
+            board(2, 1),
+        ];
+        assert_eq!(
+            batches(&insertable_groups(&boards)),
+            [vec![0], vec![1], vec![2]]
+        );
+    }
 }

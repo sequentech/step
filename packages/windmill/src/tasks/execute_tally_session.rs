@@ -9,6 +9,7 @@ use crate::postgres::area::get_event_areas;
 use crate::postgres::election::set_election_initialization_report_generated;
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
 use crate::postgres::keys_ceremony::get_keys_ceremony_by_id;
+use crate::postgres::protocol_board::{insert_tally_boards, NewTallyBoard};
 use crate::postgres::reports::get_template_alias_for_report;
 use crate::postgres::reports::ReportType;
 use crate::postgres::results_event::insert_results_event;
@@ -32,7 +33,7 @@ use crate::services::ceremonies::tally_ballot_styles::{
 };
 use crate::services::ceremonies::tally_boards::{
     extract_tally_boards, record_election_electorates, recorded_election_electorates,
-    ElectionElectorates,
+    ElectionElectorates, TallyBoardSigner,
 };
 use crate::services::ceremonies::tally_ceremony::find_last_tally_session_execution_and_all_related_data;
 use crate::services::ceremonies::tally_ceremony::{
@@ -60,8 +61,7 @@ use crate::services::pg_lock::{
     run_while_held, LeaseKeeper, LeaseOutcome, PgLock, DEFAULT_LEASE_SECONDS,
 };
 use crate::services::protocol_board::{
-    apply_tally_event, board_handle, insert_tally_board, load_dkg_board_row, load_manager,
-    load_tally_boards,
+    apply_tally_event, board_handle, load_dkg_board_row, load_manager, load_tally_boards,
 };
 use crate::services::reports::electoral_results::ElectoralResults;
 use crate::services::reports::initialization::InitializationTemplate;
@@ -90,7 +90,7 @@ use chrono::{DateTime, Duration, Utc};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
 use protocol_board::{
-    BoardName, DkgBoard, ElementPayload, HashHex, Quorum, TallyBoard, TallyBoardRef, TallyEvent,
+    BoardName, DkgBoard, ElementPayload, HashHex, Quorum, TallyBoardRef, TallyEvent,
     TallySessionState, TallyView,
 };
 use rand::rngs::StdRng;
@@ -843,8 +843,16 @@ async fn create_tally_boards(
     let tally_session_uuid = Uuid::parse_str(&tally_session.id)
         .with_context(|| format!("tally session {} has an unreadable id", tally_session.id))?;
 
+    let signer = TallyBoardSigner {
+        tally_session_id: tally_session_uuid,
+        dkg: dkg.clone(),
+        public_key_hash,
+        quorum,
+        manager,
+    };
+
     let configuration = tally_session.configuration.clone().unwrap_or_default();
-    let extracted = extract_tally_boards(
+    let areas = extract_tally_boards(
         hasura_transaction,
         tenant_id,
         election_event_id,
@@ -854,47 +862,33 @@ async fn create_tally_boards(
         configuration.get_delegated_voting_policy(),
         configuration.get_weighted_voting_policy(),
         configuration.get_batch_anonymity_policy(),
+        move |area| {
+            check_automated_report_has_no_ballots(
+                automatic_hsm_report,
+                std::iter::once(area.batches.as_slice()),
+            )?;
+            signer.sign(area)
+        },
     )
     .await?;
 
-    check_automated_report_has_no_ballots(
-        automatic_hsm_report,
-        extracted.iter().map(|area| area.batches.as_slice()),
-    )?;
-    let mut boards: Vec<TallyBoardRef> = vec![];
-    let mut annotated_contests: Vec<TallySessionContest> = Vec::with_capacity(extracted.len());
-    for area in extracted {
-        for (batch, ballots) in area.batches {
-            let row_id = Uuid::new_v4();
-            let board = TallyBoard::new(
-                &row_id,
-                &tally_session_uuid,
-                batch,
-                dkg,
-                &public_key_hash,
-                &quorum,
-                &manager,
-                ballots,
-            )?;
-            insert_tally_board(
-                hasura_transaction,
-                dkg_row,
-                &row_id,
-                &tally_session.id,
-                batch,
-                &board,
-            )
-            .await?;
+    let mut boards: Vec<TallyBoardRef> = Vec::with_capacity(areas.len());
+    let mut new_boards: Vec<NewTallyBoard> = Vec::with_capacity(areas.len());
+    let mut annotated_contests: Vec<TallySessionContest> = Vec::with_capacity(areas.len());
+    for area in areas {
+        for board in area.boards {
             boards.push(TallyBoardRef {
-                name: board.name,
+                name: board.name.clone(),
                 election_id: area.contest.election_id.clone(),
                 area_id: area.contest.area_id.clone(),
                 contest_id: area.contest.contest_id.clone(),
-                batch,
+                batch: board.batch,
             });
+            new_boards.push(board);
         }
         annotated_contests.push(area.contest);
     }
+    insert_tally_boards(hasura_transaction, dkg_row, &tally_session.id, &new_boards).await?;
     update_tally_session_contests_annotations(hasura_transaction, &annotated_contests).await?;
     let electorates =
         record_election_electorates(hasura_transaction, tally_session, &annotated_contests).await?;

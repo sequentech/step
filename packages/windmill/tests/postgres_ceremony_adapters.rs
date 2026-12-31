@@ -2676,6 +2676,64 @@ async fn update_tally_session_contests_annotations_replaces_the_annotations_of_l
     tx.rollback().await.unwrap();
 }
 
+/// More contests than one statement updates, each with annotations of its own.
+#[tokio::test]
+async fn update_tally_session_contests_annotations_gives_each_of_many_contests_its_own() {
+    const CONTESTS: u32 = 2_001;
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let (a, b, c, d) = (w.id(10), w.id(11), w.id(12), w.id(13));
+    let rows = session_contest_parents(&tx, &w.tenant, &w.event, [&a, &b, &c, &d]).await;
+    let contests: Vec<TallySessionContest> = (0..CONTESTS)
+        .map(|n| session_contest(&rows, &w.id(100 + n), json!({"casted_ballots": n})))
+        .collect();
+    let without_annotations = contests
+        .iter()
+        .cloned()
+        .map(|contest| TallySessionContest {
+            annotations: None,
+            ..contest
+        })
+        .collect();
+    tally_session_contest::insert_many_tally_session_contests(&tx, without_annotations)
+        .await
+        .unwrap();
+    let stored_annotations = || async {
+        tx.query(
+            "SELECT id::text, annotations FROM sequent_backend.tally_session_contest
+             WHERE tally_session_id = $1::text::uuid ORDER BY id",
+            &[&d],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect::<Vec<(String, Option<Value>)>>()
+    };
+    let annotations_of = |contests: &[TallySessionContest]| -> Vec<(String, Option<Value>)> {
+        contests
+            .iter()
+            .map(|contest| (contest.id.clone(), contest.annotations.clone()))
+            .collect()
+    };
+
+    tally_session_contest::update_tally_session_contests_annotations(&tx, &contests)
+        .await
+        .unwrap();
+    assert!(stored_annotations().await == annotations_of(&contests));
+
+    // Contests without annotations lose the ones they had.
+    let mut contests = contests;
+    contests[1].annotations = None;
+    contests[2_000].annotations = None;
+    tally_session_contest::update_tally_session_contests_annotations(&tx, &contests)
+        .await
+        .unwrap();
+    assert!(stored_annotations().await == annotations_of(&contests));
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn update_tally_session_contests_annotations_skips_contests_without_a_matching_row() {
     let mut client = schema::pool().await.get().await.unwrap();
