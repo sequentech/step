@@ -22,8 +22,7 @@ use uuid::Uuid;
 use windmill::postgres::results_area_contest::{
     get_event_results_area_contest, get_results_area_contest, get_results_area_contest_ids,
     insert_many_results_area_contests, insert_results_area_contests,
-    update_results_area_contest_documents, update_results_area_contest_documents_by_id,
-    RESULTS_DOCUMENTS_BATCH_ROWS,
+    update_results_area_contest_documents_by_id, RESULTS_DOCUMENTS_BATCH_ROWS,
 };
 use windmill::postgres::results_area_contest_candidate::{
     get_event_results_area_contest_candidates, get_results_area_contest_candidates,
@@ -31,8 +30,7 @@ use windmill::postgres::results_area_contest_candidate::{
 };
 use windmill::postgres::results_contest::{
     get_event_results_contest, get_results_contest, get_results_contest_ids,
-    insert_many_results_contests, insert_results_contests, update_results_contest_documents,
-    update_results_contest_documents_by_id,
+    insert_many_results_contests, insert_results_contests, update_results_contest_documents_by_id,
 };
 use windmill::postgres::results_contest_candidate::{
     get_event_results_contest_candidates, insert_many_results_contest_candidates,
@@ -643,126 +641,6 @@ async fn a_contest_result_without_percentages_is_stored_but_cannot_be_read_back(
     transaction.rollback().await.unwrap();
 }
 
-#[tokio::test]
-async fn contest_result_documents_are_replaced_on_the_matching_row_only() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    away(&transaction).await;
-    stranger(&transaction).await;
-    store_contest_result(&transaction, STORED).await;
-    for row in [
-        Stored {
-            id: ROW_2,
-            results: OTHER_RESULTS,
-            ..STORED
-        },
-        Stored {
-            id: ROW_3,
-            contest: OTHER_CONTEST,
-            ..STORED
-        },
-        Stored {
-            id: ROW_4,
-            event: OTHER_EVENT,
-            ..STORED
-        },
-        Stored {
-            id: ROW_5,
-            tenant: OTHER_TENANT,
-            ..STORED
-        },
-    ] {
-        store_contest_result(&transaction, row).await;
-    }
-
-    update_results_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        &documents(),
-    )
-    .await
-    .unwrap();
-    let replaced = serde_json::to_value(documents()).unwrap();
-    assert_eq!(
-        documents_by_row(&transaction, "results_contest").await,
-        [
-            (ROW_1.to_string(), Some(replaced)),
-            (ROW_2.to_string(), None),
-            (ROW_3.to_string(), None),
-            (ROW_4.to_string(), None),
-            (ROW_5.to_string(), None),
-        ]
-    );
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn replacing_the_documents_of_a_missing_contest_result_fails() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-
-    let error = update_results_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.to_string(), "Rows not found in table results_contest");
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn replacing_the_documents_of_a_repeated_contest_result_updates_every_copy_and_fails() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    store_contest_result(&transaction, STORED).await;
-    store_contest_result(
-        &transaction,
-        Stored {
-            id: ROW_2,
-            ..STORED
-        },
-    )
-    .await;
-
-    let error = update_results_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Too many affected rows in table results_contest: 2"
-    );
-    let replaced = Some(serde_json::to_value(documents()).unwrap());
-    assert_eq!(
-        documents_by_row(&transaction, "results_contest").await,
-        [
-            (ROW_1.to_string(), replaced.clone()),
-            (ROW_2.to_string(), replaced),
-        ]
-    );
-    transaction.rollback().await.unwrap();
-}
-
 /// ROW_1 and ROW_2 share CONTEST in RESULTS; the other rows are of another
 /// contest, results event, election event and tenant.
 async fn store_contest_results_around_one_results_event(tx: &Transaction<'_>) {
@@ -1242,140 +1120,6 @@ async fn an_area_contest_result_without_percentages_is_stored_but_cannot_be_read
         "{error:?}"
     );
     assert_eq!(count(&transaction, "results_area_contest").await, 1);
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn area_contest_result_documents_are_replaced_on_the_matching_row_only() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    away(&transaction).await;
-    stranger(&transaction).await;
-    store_area_contest_result(&transaction, STORED).await;
-    for row in [
-        Stored {
-            id: ROW_2,
-            area: OTHER_AREA,
-            ..STORED
-        },
-        Stored {
-            id: ROW_3,
-            results: OTHER_RESULTS,
-            ..STORED
-        },
-        Stored {
-            id: ROW_4,
-            event: OTHER_EVENT,
-            ..STORED
-        },
-        Stored {
-            id: ROW_5,
-            tenant: OTHER_TENANT,
-            ..STORED
-        },
-    ] {
-        store_area_contest_result(&transaction, row).await;
-    }
-
-    update_results_area_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        AREA,
-        &documents(),
-    )
-    .await
-    .unwrap();
-    let replaced = serde_json::to_value(documents()).unwrap();
-    assert_eq!(
-        documents_by_row(&transaction, "results_area_contest").await,
-        [
-            (ROW_1.to_string(), Some(replaced)),
-            (ROW_2.to_string(), None),
-            (ROW_3.to_string(), None),
-            (ROW_4.to_string(), None),
-            (ROW_5.to_string(), None),
-        ]
-    );
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn replacing_the_documents_of_a_missing_area_contest_result_fails() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    store_area_contest_result(
-        &transaction,
-        Stored {
-            area: OTHER_AREA,
-            ..STORED
-        },
-    )
-    .await;
-
-    let error = update_results_area_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        AREA,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Rows not found in table results_area_contest"
-    );
-    transaction.rollback().await.unwrap();
-}
-
-#[tokio::test]
-async fn replacing_the_documents_of_a_repeated_area_contest_result_updates_every_copy_and_fails() {
-    let mut client = schema::pool().await.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    home(&transaction).await;
-    store_area_contest_result(&transaction, STORED).await;
-    store_area_contest_result(
-        &transaction,
-        Stored {
-            id: ROW_2,
-            ..STORED
-        },
-    )
-    .await;
-
-    let error = update_results_area_contest_documents(
-        &transaction,
-        TENANT,
-        RESULTS,
-        EVENT,
-        ELECTION,
-        CONTEST,
-        AREA,
-        &documents(),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Too many affected rows in table results_area_contest: 2"
-    );
-    let replaced = Some(serde_json::to_value(documents()).unwrap());
-    assert_eq!(
-        documents_by_row(&transaction, "results_area_contest").await,
-        [
-            (ROW_1.to_string(), replaced.clone()),
-            (ROW_2.to_string(), replaced),
-        ]
-    );
     transaction.rollback().await.unwrap();
 }
 
