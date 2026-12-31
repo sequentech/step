@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">X.509 Certificate Voter Authentication | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5072/docs/developers/tutorials/x509_voter_certificate_authentication"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="X.509 Certificate Voter Authentication | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5072/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5072/docs/developers/tutorials/x509_voter_certificate_authentication"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5072/docs/developers/tutorials/x509_voter_certificate_authentication" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5072/docs/developers/tutorials/x509_voter_certificate_authentication" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"X.509 Certificate Voter Authentication","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5072/docs/developers/tutorials/x509_voter_certificate_authentication"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5072/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5072/assets/js/runtime~main.e82ea2c4.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5072/assets/js/runtime~main.e163e452.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5072/assets/js/main.8bf8aae2.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -110,8 +110,9 @@ creating a flow from scratch — this is the recommended starting point.</p>
 <p>The <code>url-truststore-provider</code> (<code>packages/keycloak-extensions/url-truststore-provider/</code>)
 replaces Keycloak&#x27;s built-in <code>file</code> truststore provider with a <code>url</code> provider that:</p>
 <ol>
-<li class="">Constructs a per-realm CA bundle URL from <code>HARVEST_DOMAIN</code> and the election
-event ID extracted from the realm name (<code>tenant-{UUID}-event-{UUID}</code>).</li>
+<li class="">Constructs a per-realm CA bundle URL from the harvest base URL
+(<code>HARVEST_INTERNAL_URL</code>, or <code>http://&lt;HARVEST_DOMAIN&gt;</code> when it is not set) and the
+election event ID extracted from the realm name (<code>tenant-{UUID}-event-{UUID}</code>).</li>
 <li class="">Fetches the PEM bundle from Harvest at first use and caches it by realm ID.</li>
 <li class="">Refreshes the cached bundle in the background at a configurable interval
 (<code>KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS</code>).</li>
