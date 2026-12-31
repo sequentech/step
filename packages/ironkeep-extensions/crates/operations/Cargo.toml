@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "sequent-operations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+ironkeep.workspace = true
+sequent-common.workspace = true
+sequent-messaging.workspace = true
+futures-util.workspace = true
+http.workspace = true
+jiff.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+ik-testkit.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

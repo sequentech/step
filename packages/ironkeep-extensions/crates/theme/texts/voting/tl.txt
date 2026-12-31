@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+## Pages of the voting portal, where they say something else
+errorTitle=Paumanhin...
+doLogIn=Mag-sign in
+loginAccountTitle=Mag-sign in sa iyong account
+loginTitle=Mag-sign in sa {0}
+usernameOrEmail=Username o email
+password=Password
+expiredActionMessage=Paso na ang aksyon. Magpatuloy na sa pag-login.
+accessDenied=Nabigo ang pagpapatunay: Hindi wastong sertipiko, tinanggihan ang access
+userNotFound=Nabigo ang pagpapatunay: Natukoy ang wastong sertipiko, ngunit walang nahanap na katugmang botante o gumagamit
+certNotProvided=Nabigo ang pagpapatunay: Walang sertipikong ibinigay
+digitalCertificateButton=DIGITAL NA SERTIPIKO
+oid4vpLoginTitle=MAG-SIGN IN GAMIT ANG WALLET
+oid4vpOpenWalletApp=BUKSAN ANG WALLET APP
+oid4vpScanWithPhone=O I-SCAN GAMIT ANG IYONG TELEPONO:
+oid4vpScanWithWalletApp=I-SCAN GAMIT ANG IYONG WALLET APP:
+oid4vpQrCodeAlt=QR Code para sa wallet login
+oid4vpAlternativeMethods=O MAG-SIGN IN GAMIT ANG IBANG PARAAN:

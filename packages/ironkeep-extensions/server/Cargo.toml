@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "sequent-ironkeep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ironkeep.workspace = true
+sequent-messaging.workspace = true
+sequent-otp.workspace = true
+sequent-recovery.workspace = true
+sequent-links.workspace = true
+sequent-enrollment.workspace = true
+sequent-scan.workspace = true
+sequent-conditions.workspace = true
+sequent-operations.workspace = true
+sequent-theme.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+ik-testkit.workspace = true
+# Makes the certificates of authorities and of those that they vouch for.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+regex.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "net"] }

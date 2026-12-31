@@ -1,0 +1,77 @@
+Authenticator	add-user-attribute				User Attribute - add	REQUIRED|DISABLED
+Authenticator	add-user-attribute	userAttribute	String			
+Authenticator	add-user-attribute	userAttributeValue	String			
+Authenticator	conditional-auth-note				Condition - Auth Note	REQUIRED|DISABLED
+Authenticator	conditional-auth-note	conditional-auth-note-key	String			
+Authenticator	conditional-auth-note	conditional-auth-note-value	String			
+Authenticator	conditional-auth-note	value-is-regex	boolean	false		
+Authenticator	conditional-auth-note	negate	boolean	false		
+Authenticator	conditional-client				Condition - Client Id	REQUIRED|DISABLED
+Authenticator	conditional-client	conditional-client	String			
+Authenticator	conditional-client	negate	boolean	false		
+Authenticator	conditional-email-verified				Condition - User Email Verified	REQUIRED|DISABLED
+Authenticator	conditional-email-verified	negate	boolean	false		
+Authenticator	conditional-user-attr				Condition - Has User Attribute	REQUIRED|DISABLED
+Authenticator	conditional-user-attr	userAttribute	String			
+Authenticator	conditional-user-attr	negate	boolean	false		
+Authenticator	manual-verification-config				Manual Verification Config	REQUIRED|DISABLED
+Authenticator	manual-verification-config	telUserAttribute	String	sequent.read-only.mobile-number		
+Authenticator	manual-verification-config	auto-2fa	boolean	false		
+Authenticator	manual-verification-config	messageCourierAttribute	List	NONE		BOTH|SMS|EMAIL|NONE|CHOSEN
+Authenticator	redirect-to-register				Redirect to Registration	REQUIRED|DISABLED
+Authenticator	remove-user-attribute				User Attribute - remove	REQUIRED|DISABLED
+Authenticator	remove-user-attribute	userAttribute	String			
+Authenticator	require-passkey-registration				Require passkey registration	REQUIRED|DISABLED
+Authenticator	security-question-authenticator				Security Question Authentication	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	security-question-authenticator	user-attribute	String	read-only.mobile-number		
+Authenticator	security-question-authenticator	num-last-chars	String	4		
+RequiredAction	security-question-ra	max_auth_age	String	300		
+Authenticator	x509-cert-classifier				X509 Certificate Classifier	REQUIRED|DISABLED
+Authenticator	x509-cert-classifier	cert-header-name	String	ssl-client-cert		
+Authenticator	x509-cert-classifier	cert-header-trust-policy	List	ANY_REQUEST		ANY_REQUEST|REQUIRE_PROXY_SECRET
+Authenticator	x509-cert-classifier	cert-proxy-secret	Password		secret	
+Authenticator	x509-user-resolution				X509 Certificate Authentication with User Resolution	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	x509-user-resolution	x509-cert-auth.mapping-source-selection	List	Match SubjectDN using regular expression		Match SubjectDN using regular expression|Subject's e-mail|Subject's Alternative Name E-mail|Subject's Alternative Name otherName (UPN)|Subject's Common Name|Match IssuerDN using regular expression|Issuer's Common Name|Certificate Serial Number|Certificate Serial Number and IssuerDN|SHA-256 Thumbprint|Full Certificate in PEM format
+Authenticator	x509-user-resolution	x509-cert-auth.regular-expression	String	(.*?)(?:$)		
+Authenticator	x509-user-resolution	x509-cert-auth.mapper-selection	List	Custom Attribute Mapper		Custom Attribute Mapper|Username or Email
+Authenticator	x509-user-resolution	x509-cert-auth.mapper-selection.user-attribute-name	MultivaluedString	usercertificate		
+Authenticator	x509-user-resolution	x509-cert-auth.keyusage	String			
+Authenticator	x509-user-resolution	x509-cert-auth.extendedkeyusage	String			
+Authenticator	x509-user-resolution	x509-cert-auth.confirmation-page-disallowed	boolean			
+Authenticator	x509-user-resolution	x509-cert-auth.revalidate-certificate-enabled	boolean			
+Authenticator	x509-user-resolution	x509-cert-auth.canonical-dn-enabled	boolean	false		
+Authenticator	x509-user-resolution	x509-cert-auth.serialnumber-hex-enabled	boolean	false		
+Authenticator	x509-user-resolution	x509-cert-auth.timestamp-validation-enabled	boolean	true		
+Authenticator	x509-user-resolution	x509-cert-auth.crl-checking-enabled	boolean		unsupported	
+Authenticator	x509-user-resolution	x509-cert-auth.crldp-checking-enabled	boolean	false	unsupported	
+Authenticator	x509-user-resolution	x509-cert-auth.crl-relative-path	MultivaluedString	crl.pem		
+Authenticator	x509-user-resolution	x509-cert-auth-crl-abort-if-non-updated	boolean	true		
+Authenticator	x509-user-resolution	x509-cert-auth.ocsp-checking-enabled	boolean		unsupported	
+Authenticator	x509-user-resolution	x509-cert-auth.ocsp-fail-open	boolean	false		
+Authenticator	x509-user-resolution	x509-cert-auth.ocsp-responder-uri	String			
+Authenticator	x509-user-resolution	x509-cert-auth.ocsp-responder-certificate	Text			
+Authenticator	x509-user-resolution	x509-cert-auth.certificate-policy	String			
+Authenticator	x509-user-resolution	x509-cert-auth.certificate-policy-mode	List	All		All|Any
+Authenticator	x509-user-resolution	cert-header-trust-policy	List	ANY_REQUEST		ANY_REQUEST|REQUIRE_PROXY_SECRET
+Authenticator	x509-user-resolution	cert-proxy-secret	Password		secret	
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper				Authorized Election User Attribute	
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	user.attribute	UserProfileAttributeList			
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	claim.name	String		required	
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	jsonType.label	List			String|long|int|boolean|JSON
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	id.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	access.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	lightweight.claim	boolean	false		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	userinfo.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	introspection.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	multivalued	boolean			
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	aggregate.attrs	boolean			
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	use.array.attrs	boolean			
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper				Hasura Multivalue User Attribute	
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	user.attribute	UserProfileAttributeList			
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	claim.name	String		required	
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	jsonType.label	List			String|long|int|boolean|JSON
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	id.token.claim	boolean	true		
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	access.token.claim	boolean	true		
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	lightweight.claim	boolean	false		
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	userinfo.token.claim	boolean	true		
+ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	introspection.token.claim	boolean	true		

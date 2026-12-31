@@ -1,0 +1,97 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* What the elements share. The page's own tokens decide, and what follows them is for pages without any. */
+.sequent-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ik-space-4, 1rem);
+}
+.sequent-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.sequent-icon {
+    width: 1.5em;
+    height: 1.5em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.sequent-label {
+    display: block;
+    margin-bottom: calc(var(--ik-space-1, 0.25rem) * 1.5);
+    font-weight: var(--ik-weight-medium, 500);
+}
+.sequent-error {
+    margin: calc(var(--ik-space-1, 0.25rem) * 1.5) 0 0;
+    color: var(--ik-danger-text, #a3122e);
+    font-size: var(--ik-text-small, 0.875rem);
+}
+.sequent-control {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: var(--ik-control, 2.75rem);
+    padding: 0 var(--ik-control-pad, 0.875rem);
+    border: 1px solid var(--ik-line-control, #8a8580);
+    border-radius: var(--ik-radius, 6px);
+    background: var(--ik-surface, Field);
+    color: var(--ik-text, FieldText);
+    font: inherit;
+    /* Phones zoom into a page whose fields are smaller. */
+    font-size: max(16px, var(--ik-text-base, 1rem));
+}
+.sequent-control:focus-visible,
+.sequent-button:focus-visible {
+    outline: 2px solid var(--ik-focus, Highlight);
+    outline-offset: 2px;
+}
+.sequent-control[aria-invalid="true"] {
+    border-color: var(--ik-danger-text, #a3122e);
+}
+.sequent-button {
+    width: 100%;
+    min-height: var(--ik-control, 2.75rem);
+    padding: var(--ik-space-1, 0.25rem) var(--ik-control-pad, 0.875rem);
+    border: 1px solid var(--ik-line-control, #8a8580);
+    border-radius: var(--ik-radius, 6px);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: var(--ik-weight-medium, 500);
+    cursor: pointer;
+}
+.sequent-button:hover {
+    background: var(--ik-hover, rgb(0 0 0 / 5%));
+}
+.sequent-button.primary {
+    border-color: transparent;
+    background: var(--ik-accent, #0d796a);
+    color: var(--ik-on-accent, #fff);
+}
+.sequent-button.primary:hover {
+    background: var(--ik-accent-hover, #0b6a5d);
+}
+.sequent-button.quiet {
+    border-color: transparent;
+}
+.sequent-button:disabled {
+    color: var(--ik-text-muted, GrayText);
+    cursor: not-allowed;
+}
+@media (forced-colors: active) {
+    .sequent-button.primary {
+        border-color: Highlight;
+        background: Highlight;
+        color: HighlightText;
+        forced-color-adjust: none;
+    }
+}

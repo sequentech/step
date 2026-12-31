@@ -1,0 +1,20 @@
+Authenticator	scanovate-authenticator				Scanovate Identity Verification	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	scanovate-authenticator	ocr-types	Text	{"default": "passport"}		
+Authenticator	scanovate-authenticator	liveness-url	String			
+Authenticator	scanovate-authenticator	liveness-secret	Password		secret	
+Authenticator	scanovate-authenticator	liveness-result-wait-seconds	String	15		
+Authenticator	scanovate-authenticator	page-languages	String			
+Authenticator	scanovate-authenticator	face-match-url	String			
+Authenticator	scanovate-authenticator	face-match-min-similarity	Text	{"default": 0.67}		
+Authenticator	scanovate-authenticator	document-liveness-url	String			
+Authenticator	scanovate-authenticator	document-liveness-pipelines	String	default-sr,default-pc,default-ps,default-dm		
+Authenticator	scanovate-authenticator	document-liveness-calibration	List	REGULAR		REGULAR|SOFT|HARD
+Authenticator	scanovate-authenticator	document-liveness-min-probability	String	0.4		
+Authenticator	scanovate-authenticator	document-camera	List	REAR		REAR|FRONT
+Authenticator	scanovate-authenticator	holding-photo	List	REQUIRED		REQUIRED|NONE
+Authenticator	scanovate-authenticator	video-seconds	String	5		
+Authenticator	scanovate-authenticator	doc-id-type	String	sequent.read-only.id-card-type		
+Authenticator	scanovate-authenticator	user-status	String	sequent.read-only.id-card-number-validated		
+Authenticator	scanovate-authenticator	attributes-to-validate	Text	{"default": [{"type": "isBeforeDateValue", "isBeforeDateValue": "now", "process": "ocr", "attributePath": "/date_of_expiry", "sourceDateFormat": "yyyy-MM-dd", "errorMsg": "scanovateAttributesError"}]}		
+Authenticator	scanovate-authenticator	attributes-to-store	Text	{"default": [{"UserAttribute": "firstName", "process": "ocr", "attributePath": "/first_name_english", "type": "text"}, {"UserAttribute": "lastName", "process": "ocr", "attributePath": "/last_name_english", "type": "text"}, {"UserAttribute": "dateOfBirth", "process": "ocr", "attributePath": "/date_of_birth", "type": "date", "sourceDateFormat": "yyyy-MM-dd", "storeDateFormat": "yyyy-MM-dd"}]}		
+Authenticator	scanovate-authenticator	max-attempts	String	3		

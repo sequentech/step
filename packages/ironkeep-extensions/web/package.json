@@ -1,0 +1,23 @@
+{
+    "name": "@sequentech/ironkeep-web",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Custom elements for the login pages that Ironkeep draws",
+    "license": "AGPL-3.0-only",
+    "type": "module",
+    "scripts": {
+        "typecheck": "tsc --noEmit",
+        "build": "tsc --noEmit && node build.ts",
+        "test": "vitest run",
+        "prettify": "prettier --check src *.ts *.json README.md",
+        "prettify:fix": "prettier --write src *.ts *.json README.md"
+    },
+    "devDependencies": {
+        "@types/node": "^24.3.3",
+        "@vitest/browser-playwright": "4.1.11",
+        "prettier": "^3.6.2",
+        "typescript": "^5.9.2",
+        "vite": "^7.3.5",
+        "vitest": "4.1.11"
+    }
+}

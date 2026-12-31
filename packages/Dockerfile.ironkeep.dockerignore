@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Only what the program is made of. The source of the server comes with a build context of its own.
+*
+!ironkeep-extensions
+ironkeep-extensions/ironkeep
+ironkeep-extensions/target
+ironkeep-extensions/e2e
+ironkeep-extensions/rust-toolchain.toml
+**/node_modules
+**/tests

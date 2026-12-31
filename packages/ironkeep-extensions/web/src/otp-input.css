@@ -1,0 +1,51 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* The field lies over the boxes, and its text is not seen: they show it. */
+.sequent-otp {
+    position: relative;
+    max-width: 24rem;
+}
+.sequent-otp-boxes {
+    display: flex;
+    gap: clamp(2px, 2%, var(--ik-space-2, 0.5rem));
+}
+.sequent-otp-box {
+    box-sizing: border-box;
+    display: grid;
+    flex: 1 1 0;
+    place-items: center;
+    min-width: 0;
+    height: calc(var(--ik-control, 2.75rem) * 1.2);
+    border: 1px solid var(--ik-line-control, #8a8580);
+    border-radius: var(--ik-radius, 6px);
+    background: var(--ik-surface, Field);
+    color: var(--ik-text, FieldText);
+    font-family: var(--ik-font-mono, monospace);
+    font-size: calc(var(--ik-rem, 1rem) * 1.375);
+}
+.sequent-otp-box[data-current] {
+    outline: 2px solid var(--ik-focus, Highlight);
+    outline-offset: 1px;
+}
+.sequent-otp:has([aria-invalid="true"]) .sequent-otp-box {
+    border-color: var(--ik-danger-text, #a3122e);
+}
+.sequent-otp-field {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    /* Phones zoom into a page whose fields are smaller. */
+    font-size: 16px;
+}
+.sequent-otp-resend {
+    font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,10 @@
+Authenticator	lookup-and-update-user				Find the voter of an application and update them	REQUIRED|DISABLED
+Authenticator	lookup-and-update-user	search-attributes	String			
+Authenticator	lookup-and-update-user	unset-attributes	String			
+Authenticator	lookup-and-update-user	update-attributes	String			
+Authenticator	lookup-and-update-user	auto-login	boolean	false		
+Authenticator	lookup-and-update-user	telUserAttribute	String	sequent.read-only.mobile-number		
+Authenticator	lookup-and-update-user	auto-2fa	boolean	false		
+Authenticator	lookup-and-update-user	reply-by-hours	String			
+Authenticator	lookup-and-update-user	messageCourierAttribute	List	NONE		BOTH|SMS|EMAIL|NONE|CHOSEN
+Authenticator	lookup-and-update-user	no-matching-voter-policy	List	REJECT		REJECT|PENDING_APPROVAL

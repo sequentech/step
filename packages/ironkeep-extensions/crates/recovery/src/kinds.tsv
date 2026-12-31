@@ -1,0 +1,50 @@
+Authenticator	forgot-password-choose-user				Choose User by Username and email	REQUIRED
+Authenticator	forgot-password-choose-user	recaptchaSiteKey	String			
+Authenticator	forgot-password-choose-user	siteSecret	String		secret	
+Authenticator	forgot-password-choose-user	recaptchaMinScore	String	0.5		
+Authenticator	forgot-password-choose-user	recaptchaActionName	String	login		
+Authenticator	forgot-password-choose-user	recaptchaEnabled	boolean	false		
+Authenticator	forgot-password-send-new-password				Send Forgot Password Email	REQUIRED
+Authenticator	forgot-password-send-new-password	passwordChars	String	ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-!¡?¿*:;&()=@#$%		
+Authenticator	forgot-password-send-new-password	passwordLength	String	12		
+Authenticator	forgot-password-send-new-password	passwordExpiration	String	7200		
+Authenticator	forgot-password-send-new-password	passwordExpirationUserAttribute	String	sequent.read-only.expirationDate		
+Authenticator	forgot-password-send-new-password	neutral-response-ms	String	3000		
+Authenticator	reset-credential-notification				Send Reset Notification (contact channel)	REQUIRED
+Authenticator	expiry-username-password-form				Username Password Form - allowing password expiration	REQUIRED
+Authenticator	expiry-username-password-form	usernameAttributes	MultivaluedString	username		
+Authenticator	expiry-username-password-form	passwordExpirationUserAttribute	String	sequent.read-only.expirationDate		
+Authenticator	expiry-username-password-form	disablePassword	boolean	false		
+Authenticator	expiry-username-password-form	hideUserNotFound	boolean	false		
+Authenticator	expiry-username-password-form	recaptchaSiteKey	String			
+Authenticator	expiry-username-password-form	siteSecret	String		secret	
+Authenticator	expiry-username-password-form	recaptchaMinScore	String	0.5		
+Authenticator	expiry-username-password-form	recaptchaActionName	String	login		
+Authenticator	expiry-username-password-form	recaptchaEnabled	boolean	false		
+Authenticator	multi-attribute-password-form				Multi-Attribute + Password Form	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	multi-attribute-password-form	credentialPolicy	List	PASSWORD		PASSWORD|SECRET_ATTRIBUTE
+Authenticator	multi-attribute-password-form	credentialSecretAttribute	String			
+Authenticator	multi-attribute-password-form	matchAttributes	MultivaluedString			
+Authenticator	multi-attribute-password-form	maxCandidates	String	10		
+Authenticator	multi-attribute-password-form	tupleMaxFailures	String	10		
+Authenticator	multi-attribute-password-form	tupleFailureWindowSeconds	String	60		
+Authenticator	multi-attribute-password-form	maxAttributeLookupResults	String	5000		
+Authenticator	multi-attribute-password-form	sharedCandidateFailurePolicy	List	CHARGE_VIABLE_CANDIDATES		CHARGE_VIABLE_CANDIDATES|TUPLE_ONLY
+Authenticator	multi-attribute-password-form	matchPolicy	List	REJECT_AMBIGUOUS		REJECT_AMBIGUOUS|FIRST_MATCH
+Authenticator	multi-attribute-password-form	existingUserSessionPolicy	List	KEEP		KEEP|TERMINATE_BEFORE_LOGIN
+Authenticator	multi-attribute-password-form	honorUserProfileRequired	boolean	false		
+Authenticator	multi-attribute-password-direct				Multi-Attribute + Password (Direct Grant)	REQUIRED
+Authenticator	multi-attribute-password-direct	credentialPolicy	List	PASSWORD		PASSWORD|SECRET_ATTRIBUTE
+Authenticator	multi-attribute-password-direct	credentialSecretAttribute	String			
+Authenticator	multi-attribute-password-direct	field	MultivaluedString			
+Authenticator	multi-attribute-password-direct	max_digits	MultivaluedString			
+Authenticator	multi-attribute-password-direct	kind	MultivaluedString			
+Authenticator	multi-attribute-password-direct	maps_to	MultivaluedString			
+Authenticator	multi-attribute-password-direct	prompt_key	MultivaluedString			
+Authenticator	multi-attribute-password-direct	date_format	MultivaluedString			
+Authenticator	multi-attribute-password-direct	maxCandidates	String	10		
+Authenticator	multi-attribute-password-direct	tupleMaxFailures	String	10		
+Authenticator	multi-attribute-password-direct	tupleFailureWindowSeconds	String	60		
+Authenticator	multi-attribute-password-direct	maxAttributeLookupResults	String	5000		
+Authenticator	multi-attribute-password-direct	sharedCandidateFailurePolicy	List	CHARGE_VIABLE_CANDIDATES		CHARGE_VIABLE_CANDIDATES|TUPLE_ONLY
+Authenticator	multi-attribute-password-direct	matchPolicy	List	REJECT_AMBIGUOUS		REJECT_AMBIGUOUS|FIRST_MATCH

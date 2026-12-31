@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "sequent-conditions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ironkeep.workspace = true
+sequent-common.workspace = true
+sequent-links.workspace = true
+sequent-messaging.workspace = true
+sequent-otp.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+http.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+# Ironkeep reads certificates with it too, but tells nothing of their policies, addresses and types of text.
+x509-parser = "0.18"
+
+[dev-dependencies]
+base64.workspace = true
+ik-testkit.workspace = true
+# Makes the certificates of an authority and of those that it vouches for.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+reqwest.workspace = true
