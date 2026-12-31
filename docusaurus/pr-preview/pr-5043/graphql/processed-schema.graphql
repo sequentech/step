@@ -1169,6 +1169,20 @@ type VoteNotificationReconciliationOutput {
   document: String!
 }
 
+type VoteNotificationSettingsOutput {
+  keys: [VoteNotificationPublicKey!]!
+  settings: jsonb
+}
+
+type VoteNotificationStatusOutput {
+  delivered: Int!
+  expired: Int!
+  failed: Int!
+  not_due: Int!
+  oldest_pending: String
+  pending: Int!
+}
+
 type VoterInformationLetterOutput {
   document_id: String!
   pdf_password: String!
@@ -2722,6 +2736,7 @@ type mutation_root {
   review_tally_sheet_import(decision: String!, election_event_id: String!, import_id: String!): TallySheetImportActionOutput
   """Revoke an active results website publication"""
   revokeResultsPublication(election_event_id: String!, publication_id: String!): RevokeResultsPublicationOutput!
+  save_vote_notification_settings(settings: jsonb!): VoteNotificationSettingsOutput
   send_transmission_package(area_id: uuid!, election_id: uuid!, tally_session_id: uuid!): OptionalId
   set_custom_urls(dns_prefix: String!, election_id: String!, key: String!, origin: String!, redirect_to: String!): SetCustomUrlsOutput
   set_role_permission(permission_name: String!, role_id: String!, tenant_id: String!): SetRolePermissionOutput
@@ -6750,6 +6765,8 @@ type query_root {
   """
   sequent_backend_trustee_by_pk(id: uuid!): trustee
   vote_notification_reconciliation(election_event_id: uuid!): VoteNotificationReconciliationOutput
+  vote_notification_settings: VoteNotificationSettingsOutput
+  vote_notification_status(election_event_id: uuid!): VoteNotificationStatusOutput
 }
 
 """
@@ -8917,6 +8934,7 @@ type cast_vote {
     path: String
   ): jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
   notification_next_attempt_at: timestamptz
   notification_status: String
   status: String!
@@ -8968,6 +8986,7 @@ input cast_vote_bool_exp {
   id: uuid_comparison_exp
   labels: jsonb_comparison_exp
   last_updated_at: timestamptz_comparison_exp
+  notification_id: uuid_comparison_exp
   notification_next_attempt_at: timestamptz_comparison_exp
   notification_status: String_comparison_exp
   status: String_comparison_exp
@@ -9027,6 +9046,7 @@ input cast_vote_insert_input {
   id: uuid
   labels: jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
   notification_next_attempt_at: timestamptz
   notification_status: String
   status: String
@@ -9045,6 +9065,7 @@ type cast_vote_max_fields {
   election_id: uuid
   id: uuid
   last_updated_at: timestamptz
+  notification_id: uuid
   notification_next_attempt_at: timestamptz
   notification_status: String
   status: String
@@ -9063,6 +9084,7 @@ type cast_vote_min_fields {
   election_id: uuid
   id: uuid
   last_updated_at: timestamptz
+  notification_id: uuid
   notification_next_attempt_at: timestamptz
   notification_status: String
   status: String
@@ -9105,6 +9127,7 @@ input cast_vote_order_by {
   id: order_by
   labels: order_by
   last_updated_at: order_by
+  notification_id: order_by
   notification_next_attempt_at: order_by
   notification_status: order_by
   status: order_by
@@ -9154,6 +9177,8 @@ enum cast_vote_select_column {
   """column name"""
   last_updated_at
   """column name"""
+  notification_id
+  """column name"""
   notification_next_attempt_at
   """column name"""
   notification_status
@@ -9181,6 +9206,7 @@ input cast_vote_set_input {
   id: uuid
   labels: jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
   notification_next_attempt_at: timestamptz
   notification_status: String
   status: String
@@ -9212,6 +9238,7 @@ input cast_vote_stream_cursor_value_input {
   id: uuid
   labels: jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
   notification_next_attempt_at: timestamptz
   notification_status: String
   status: String
@@ -9247,6 +9274,8 @@ enum cast_vote_update_column {
   labels
   """column name"""
   last_updated_at
+  """column name"""
+  notification_id
   """column name"""
   notification_next_attempt_at
   """column name"""
