@@ -49,6 +49,8 @@ use crate::tally_view::TallyView;
 use crate::view::DkgStatus;
 use crate::{Ctx, Element};
 
+#[path = "board_fetch_tests.rs"]
+mod board_fetch_tests;
 #[path = "verification_tests.rs"]
 mod verification_tests;
 

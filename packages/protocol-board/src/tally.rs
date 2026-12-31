@@ -950,7 +950,7 @@ mod tests {
         let boards: Vec<TallyBoardRef> = (0..BOARDS)
             .map(|batch| TallyBoardRef {
                 name: board(batch as i64),
-                election_id: format!("municipality{:04}", batch % ELECTIONS),
+                election_id: format!("election{:04}", batch % ELECTIONS),
                 area_id: format!("area{batch}"),
                 contest_id: None,
                 batch: batch as i64,
