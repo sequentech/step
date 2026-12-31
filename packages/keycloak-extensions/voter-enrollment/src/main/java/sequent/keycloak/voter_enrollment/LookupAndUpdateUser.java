@@ -206,6 +206,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     String tenantId = getTenantId(context.getSession(), realmId);
     String sessionId = context.getAuthenticationSession().getParentSession().getId();
 
+    // The form action already sent its own event with applicant details.
+    context.newEvent().event(EventType.REGISTER);
     String verifyApplicationUrl;
     String accessToken;
     try {
@@ -213,7 +215,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       accessToken =
           tokenClient.fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenantId));
     } catch (IOException | IllegalStateException e) {
-      log.errorv("authenticate(): could not prepare the harvest request: {0}", e.getMessage());
+      log.errorv(
+          "authenticate(): could not prepare the harvest request ({0})",
+          e.getClass().getSimpleName());
+      context.getEvent().error("harvest_request_preparation_failed");
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
           context
@@ -259,9 +264,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     UserModel user = null;
     String verificationStatus = null;
 
-    // Build a new event for this authenticator
     Utils.buildEventDetails(
-        context.newEvent().event(EventType.REGISTER),
+        context.getEvent(),
         context.getAuthenticationSession(),
         user,
         context.getSession(),
@@ -378,8 +382,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       log.infov("Stored fields_match in auth session: {0}", fieldsMatch);
 
     } catch (IOException | InterruptedException e) {
-      e.printStackTrace();
-      context.getEvent().error("Error generating approval: " + e.getMessage());
+      log.errorv("authenticate(): harvest request failed ({0})", e.getClass().getSimpleName());
+      context.getEvent().error("harvest_request_failed");
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
           context
