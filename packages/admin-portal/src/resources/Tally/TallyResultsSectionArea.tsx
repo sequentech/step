@@ -2,13 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useMemo} from "react"
-import {useRecordContext} from "react-admin"
-import {
-    Sequent_Backend_Candidate,
-    Sequent_Backend_Results_Area_Contest,
-    Sequent_Backend_Results_Area_Contest_Candidate,
-    Sequent_Backend_Election_Event,
-} from "../../gql/graphql"
+import {Box, Fade} from "@mui/material"
+import {useRecordContext, useTranslate} from "react-admin"
+import {Sequent_Backend_Candidate, Sequent_Backend_Election_Event} from "../../gql/graphql"
 import {useTranslation} from "react-i18next"
 import {Sequent_Backend_Candidate_Extended, RunoffStatus} from "./types"
 import {useAtomValue} from "jotai"
@@ -23,6 +19,7 @@ import {
     VotingStatusChannel,
 } from "@sequentech/ui-core"
 import {parseProcessResults, parseResultAnnotations} from "./utils"
+import {useAreaCandidates, useAreaContest} from "./areaResults"
 import {LoadingResults} from "./TallyElectionsResults"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {useDefaultElectionLang} from "@/hooks/useDefaultElectionLang"
@@ -44,6 +41,15 @@ interface TallyResultsCandidatesProps {
     counting_algorithm: ICountingAlgorithm
 }
 
+/** Waits before it shows, because the figures often arrive so soon that it would only flash. */
+const LateLoader: React.FC = () => (
+    <Fade in style={{transitionDelay: "300ms"}}>
+        <Box sx={{position: "absolute", width: "100%"}}>
+            <LoadingResults />
+        </Box>
+    </Fade>
+)
+
 export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (props) => {
     const {
         areaId,
@@ -55,6 +61,7 @@ export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (p
         counting_algorithm,
     } = props
     const {t} = useTranslation()
+    const translate = useTranslate()
     const tallyData = useAtomValue(tallyQueryData)
     const aliasRenderer = useAliasRenderer()
     const defaultElectionLang = useDefaultElectionLang(electionId, electionEventId)
@@ -74,30 +81,21 @@ export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (p
         [tallyData?.sequent_backend_candidate, contestId]
     )
 
-    const general: Array<Sequent_Backend_Results_Area_Contest> | undefined = useMemo(
-        () =>
-            tallyData?.sequent_backend_results_area_contest?.filter(
-                (areaContest) =>
-                    contestId === areaContest.contest_id &&
-                    electionId === areaContest.election_id &&
-                    areaId === areaContest.area_id
-            ),
-        [tallyData?.sequent_backend_results_area_contest, contestId, electionId, areaId]
-    )
-
-    const results: Array<Sequent_Backend_Results_Area_Contest_Candidate> | undefined = useMemo(
-        () =>
-            tallyData?.sequent_backend_results_area_contest_candidate?.filter(
-                (areaContestCandidate) =>
-                    contestId === areaContestCandidate.contest_id &&
-                    electionId === areaContestCandidate.election_id &&
-                    areaId === areaContestCandidate.area_id
-            ),
-        [tallyData?.sequent_backend_results_area_contest_candidate, contestId, electionId, areaId]
-    )
+    const areaContest = {areaId, contestId, electionId, resultsEventId}
+    const {
+        data: general,
+        isReady: isGeneralReady,
+        error: generalError,
+    } = useAreaContest(areaContest)
+    const {
+        data: results,
+        isReady: areResultsReady,
+        error: resultsError,
+    } = useAreaCandidates(areaContest)
+    const isReady = isGeneralReady && areResultsReady
 
     const resultsData = useMemo<Array<Sequent_Backend_Candidate_Extended>>(() => {
-        if (!results || !candidates) return []
+        if (!candidates) return []
 
         return candidates.map((candidate, index): Sequent_Backend_Candidate_Extended => {
             const candidateResult = results.find((r) => r.candidate_id === candidate.id)
@@ -273,21 +271,34 @@ export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (p
         <>
             {!isTallyDataMatchCurrentResults ? (
                 <LoadingResults />
+            ) : generalError || resultsError ? (
+                <div role="alert">{translate("ra.message.error")}</div>
             ) : (
-                <ResultsAndParticipation
-                    summary={summary}
-                    candidates={resultRows}
-                    chartName={getChartName()}
-                    labels={labels}
-                    showWeight={weightedVotingForAreas}
-                    processResults={
-                        counting_algorithm === ICountingAlgorithm.INSTANT_RUNOFF
-                            ? (processResults as PreferentialProcessResults | null)
-                            : null
-                    }
-                    preferential={counting_algorithm === ICountingAlgorithm.INSTANT_RUNOFF}
-                    acclaimed={Boolean(contest?.is_acclaimed)}
-                />
+                <Box sx={{position: "relative", minHeight: isReady ? 0 : "100vh"}}>
+                    {isReady ? null : <LateLoader />}
+                    {/* The figures of the earlier area keep their place, hidden, until these
+                        arrive. So the page doesn't scroll and the charts aren't drawn again. */}
+                    {isReady || summary ? (
+                        <Box sx={{visibility: isReady ? "visible" : "hidden"}}>
+                            <ResultsAndParticipation
+                                summary={summary}
+                                candidates={resultRows}
+                                chartName={getChartName()}
+                                labels={labels}
+                                showWeight={weightedVotingForAreas}
+                                processResults={
+                                    counting_algorithm === ICountingAlgorithm.INSTANT_RUNOFF
+                                        ? (processResults as PreferentialProcessResults | null)
+                                        : null
+                                }
+                                preferential={
+                                    counting_algorithm === ICountingAlgorithm.INSTANT_RUNOFF
+                                }
+                                acclaimed={Boolean(contest?.is_acclaimed)}
+                            />
+                        </Box>
+                    ) : null}
+                </Box>
             )}
         </>
     )

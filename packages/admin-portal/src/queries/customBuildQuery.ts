@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {buildQuery, buildVariables} from "ra-data-hasura"
-import {IntrospectionObjectType, IntrospectionOutputTypeRef} from "graphql"
+import {DocumentNode, IntrospectionObjectType, IntrospectionOutputTypeRef, visit} from "graphql"
 import {getPgauditVariables, getPgAudit} from "./ListPgAudit"
 import {getElectoralLogVariables, getElectoralLog} from "./ListElectoralLog"
 import {LIST_USERS, customBuildGetUsersVariables} from "./GetUsers"
@@ -99,6 +99,18 @@ function applyIntFilters(
         })
     )
 }
+
+const LARGE_PUBLICATION_COLUMNS = ["contest_publication_state", "documents", "manifest"]
+
+/**
+ * These columns have an entry for each contest or area, and ra-data-hasura
+ * takes seconds to go through them in a large event. The list of publications
+ * doesn't show any of them.
+ */
+const withoutLargePublicationColumns = (query: DocumentNode): DocumentNode =>
+    visit(query, {
+        Field: ({name}) => (LARGE_PUBLICATION_COLUMNS.includes(name.value) ? null : undefined),
+    })
 
 export const customBuildQuery =
     (introspectionResults: any) => (raFetchType: any, resourceName: any, params: any) => {
@@ -473,6 +485,12 @@ export const customBuildQuery =
                 ]
             }
             return ret
+        } else if (
+            resourceName === "sequent_backend_tally_results_publication" &&
+            raFetchType === "GET_LIST"
+        ) {
+            const ret = buildQuery(introspectionResults)(raFetchType, resourceName, params)
+            return {...ret, query: withoutLargePublicationColumns(ret.query)}
         } else if (resourceName === "sequent_backend_tally_sheet" && raFetchType === "GET_LIST") {
             applyJsonbTextSearchFilter(params.filter, "labels")
             applyJsonbTextSearchFilter(params.filter, "annotations")

@@ -8,6 +8,7 @@ jest.mock("ra-data-hasura", () => ({
     buildVariables: () => jest.fn(),
 }))
 
+import {parse, print} from "graphql"
 import {customBuildQuery} from "./customBuildQuery"
 import {Order_By} from "@/gql/graphql"
 
@@ -101,5 +102,33 @@ describe("customBuildQuery: latest tally session execution per session", () => {
         )
 
         expect(ret.variables).not.toHaveProperty("order_by")
+    })
+})
+
+describe("customBuildQuery: what the publications of the results carry", () => {
+    const PUBLICATION = "sequent_backend_tally_results_publication"
+
+    it("doesn't ask for what they have for each contest and area", () => {
+        mockBuildQuery.mockReturnValue({
+            query: parse(`{
+                items: ${PUBLICATION} {
+                    id version contest_publication_state documents manifest published_contest_ids
+                }
+                total: ${PUBLICATION}_aggregate {aggregate {count}}
+            }`),
+            variables: {limit: 50},
+        })
+
+        const {query, variables} = customBuildQuery({})("GET_LIST", PUBLICATION, buildParams())
+
+        expect(print(query)).toBe(
+            print(
+                parse(`{
+                    items: ${PUBLICATION} {id version published_contest_ids}
+                    total: ${PUBLICATION}_aggregate {aggregate {count}}
+                }`)
+            )
+        )
+        expect(variables).toEqual({limit: 50})
     })
 })
