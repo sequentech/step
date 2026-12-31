@@ -18,6 +18,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.common.util.Time;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.credential.hash.PasswordHashProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.PasswordPolicy;
@@ -26,7 +27,9 @@ import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserCredentialModel;
 import org.keycloak.models.UserLoginFailureModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.utils.LoginFailureUtils;
 import org.keycloak.services.managers.BruteForceProtector;
+import org.keycloak.services.managers.DefaultLockingBruteForceProtector;
 
 /**
  * Resolves a user from one or more configured attributes plus a password, without a username.
@@ -383,8 +386,9 @@ public final class MultiAttributeCredentialResolver {
     }
 
     // Keycloak's default brute-force protector holds every account a request asks it about until
-    // that request ends, so asking it about each candidate would make voters who share these
-    // attributes lock each other out of their own accounts whenever they log in at the same time.
+    // that request ends, and other requests for that account wait meanwhile. Asking it about each
+    // candidate would make voters who share these attributes queue behind each other, and two
+    // requests holding one account each while waiting for the other's would never finish.
     // With more than one candidate, screen them against the stored lockout state instead and
     // consult the protector only for the account that actually authenticates - see resolved().
     // src/test/integration/concurrent-shared-dob-login.py checks this against a running Keycloak.
@@ -610,26 +614,62 @@ public final class MultiAttributeCredentialResolver {
 
   /**
    * Lockout state as recorded in the store, without the side effects of {@link #lockoutStateOf}:
-   * Keycloak's default {@code DefaultBlockingBruteForceProtector} treats an account as disabled
-   * while another in-flight request is authenticating it, and reserves every account it is asked
-   * about. This mirrors {@code DefaultBruteForceProtector}'s own checks so candidates that are
-   * genuinely locked are still never hashed.
+   * Keycloak's default protector holds every account it is asked about until the request ends. This
+   * mirrors {@code DefaultBruteForceProtector}'s own checks so candidates that are genuinely locked
+   * are still never hashed.
    */
   private static LockoutState storedLockoutStateOf(
       KeycloakSession session, RealmModel realm, UserModel user) {
     if (!realm.isBruteForceProtected()) {
       return LockoutState.NONE;
     }
+    if (session.getProvider(BruteForceProtector.class)
+        instanceof DefaultLockingBruteForceProtector) {
+      return databaseLockoutStateOf(session, realm, user);
+    }
     UserLoginFailureModel failure =
         session.loginFailures().getUserLoginFailure(realm, user.getId());
     if (failure == null) {
       return LockoutState.NONE;
     }
-    if (realm.isPermanentLockout()
-        && failure.getNumTemporaryLockouts() > realm.getMaxTemporaryLockouts()) {
+    return lockoutState(
+        realm, failure.getNumTemporaryLockouts(), failure.getFailedLoginNotBefore());
+  }
+
+  /**
+   * {@link #storedLockoutStateOf} for failures kept in the database, the default since 26.8. {@code
+   * session.loginFailures()} remembers its first answer for an account, even "no failures", for the
+   * rest of the request. Asking it here would make the later check through the protector, once the
+   * account is held, miss failures recorded while waiting for it, so parallel guesses would get
+   * past the lockout. A query for plain values leaves nothing behind.
+   */
+  private static LockoutState databaseLockoutStateOf(
+      KeycloakSession session, RealmModel realm, UserModel user) {
+    long now = Time.currentTimeMillis();
+    long expired = LoginFailureUtils.computeExpirationCutOffTimestampMillis(realm, now);
+    return session
+        .getProvider(JpaConnectionProvider.class)
+        .getEntityManager()
+        .createQuery(
+            "select e.numTemporaryLockouts, e.failedLoginNotBefore from LoginFailureEntity e"
+                + " where e.realmId = :realmId and e.userId = :userId"
+                + " and e.lastFailure > 0 and e.lastFailure >= :expired",
+            Object[].class)
+        .setParameter("realmId", realm.getId())
+        .setParameter("userId", user.getId())
+        .setParameter("expired", expired)
+        .getResultStream()
+        .findFirst()
+        .map(row -> lockoutState(realm, (int) row[0], (long) row[1]))
+        .orElse(LockoutState.NONE);
+  }
+
+  private static LockoutState lockoutState(
+      RealmModel realm, int numTemporaryLockouts, long failedLoginNotBefore) {
+    if (realm.isPermanentLockout() && numTemporaryLockouts > realm.getMaxTemporaryLockouts()) {
       return LockoutState.PERMANENT;
     }
-    return Time.currentTimeMillis() / 1000 < failure.getFailedLoginNotBefore()
+    return Time.currentTimeMillis() / 1000 < failedLoginNotBefore
         ? LockoutState.TEMPORARY
         : LockoutState.NONE;
   }

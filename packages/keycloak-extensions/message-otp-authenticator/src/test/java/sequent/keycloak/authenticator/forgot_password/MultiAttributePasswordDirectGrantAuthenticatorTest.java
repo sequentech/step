@@ -39,6 +39,7 @@ import org.keycloak.models.SubjectCredentialManager;
 import org.keycloak.models.UserCredentialModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
+import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.services.managers.BruteForceProtector;
 import org.mockito.InOrder;
@@ -135,10 +136,11 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(user);
-    inOrder.verify(context).success();
+    inOrder.verify(context).success(PasswordCredentialModel.TYPE);
     verify(context, never()).failure(any());
+    // Since Keycloak 26.8.3 clearUser() restarts the flow, whose first step is this one: endlessly.
+    verify(context, never()).clearUser();
   }
 
   @Test
@@ -157,7 +159,7 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     verify(context).setUser(bob);
-    verify(context).success();
+    verify(context).success(PasswordCredentialModel.TYPE);
   }
 
   @Test
@@ -179,9 +181,9 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     // (DefaultAuthenticationFlow.processResult() -> AuthenticationProcessor.logFailure()) has no
     // user to attribute the failed attempt to, same as the stock ValidateUsername/ValidatePassword.
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(user);
     inOrder.verify(context).failure(any(), any());
+    verify(context, never()).success(any());
     verify(context, never()).success();
   }
 
@@ -293,6 +295,7 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     verify(context).setUser(user);
+    verify(context, never()).success(any());
     verify(context, never()).success();
     // Locked-out accounts use forceChallenge (matching the stock ValidateUsername authenticator's
     // brute-force handling), not failure() - the flow engine only logs another brute-force
@@ -344,7 +347,7 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     verify(context).setUser(user);
-    verify(context).success();
+    verify(context).success(PasswordCredentialModel.TYPE);
   }
 
   // ── DoS mitigation ────────────────────────────────────────────────────────
@@ -372,6 +375,7 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     verify(context, never()).setUser(any());
+    verify(context, never()).success(any());
     verify(context, never()).success();
     verify(alice.credentialManager(), never()).isValid(any(CredentialInput.class));
     verify(bob.credentialManager(), never()).isValid(any(CredentialInput.class));
@@ -431,7 +435,7 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     verify(context).setUser(user);
-    verify(context).success();
+    verify(context).success(PasswordCredentialModel.TYPE);
   }
 
   // ── MatchPolicy: FIRST_MATCH ─────────────────────────────────────────────
@@ -461,7 +465,7 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
 
     authenticator.authenticate(context);
 
-    verify(context).success();
+    verify(context).success(PasswordCredentialModel.TYPE);
     verify(context).setUser(argThat(user -> user == alice || user == bob));
   }
 
