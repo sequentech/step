@@ -7,7 +7,7 @@ use crate::postgres::ballot_box_seal::BallotBoxSealStatus;
 use sequent_core::ballot::{AllowTallyStatus, BallotBoxSealPolicy, ElectionStatus, InitReport};
 use sequent_core::types::ceremonies::TallyType;
 use sequent_core::types::hasura::core::{Election, VotingChannels};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub fn validate_tally_elections(
     elections: &[Election],
@@ -133,15 +133,21 @@ pub fn validate_ballot_boxes_sealed(
     {
         return Ok(());
     }
+    let statuses: HashMap<(&str, &str), BallotBoxSealStatus> = seals
+        .iter()
+        .map(|seal| {
+            (
+                (seal.election_id.as_str(), seal.area_id.as_str()),
+                seal.status,
+            )
+        })
+        .collect();
     // Election name, then area name, so the refusal reads the same each time.
     let mut not_ready: BTreeMap<(&str, &str), Vec<(&str, &str, &str)>> = BTreeMap::new();
     for expected in expected_boxes {
-        let status = seals
-            .iter()
-            .find(|seal| {
-                seal.election_id == expected.election_id && seal.area_id == expected.area_id
-            })
-            .map(|seal| seal.status);
+        let status = statuses
+            .get(&(expected.election_id.as_str(), expected.area_id.as_str()))
+            .copied();
         if let Some(reason) = not_ready_reason(status) {
             not_ready
                 .entry((

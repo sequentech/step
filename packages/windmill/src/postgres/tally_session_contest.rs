@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -101,71 +101,82 @@ pub async fn update_tally_session_contests_annotations(
     Ok(())
 }
 
-#[instrument(skip(hasura_transaction), err)]
-pub async fn insert_tally_session_contest(
+/// How many contest areas one statement inserts.
+const MAX_INSERTED_CONTESTS: usize = 5_000;
+
+/// A contest area to insert in a tally session.
+pub struct NewTallySessionContest<'a> {
+    pub election_id: &'a str,
+    pub area_id: &'a str,
+    pub contest_id: Option<&'a str>,
+    /// The first of its board batches.
+    pub session_id: i64,
+}
+
+/// Inserts the contest areas of a tally session. Every value is checked
+/// before the first is inserted.
+#[instrument(skip_all, fields(%tally_session_id, contests = contests.len()), err)]
+pub async fn insert_tally_session_contests(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-    area_id: &str,
-    contest_id: Option<String>,
-    session_id: i64,
     tally_session_id: &str,
-    election_id: &str,
-) -> Result<TallySessionContest> {
-    let session_id = i32::try_from(session_id)
-        .map_err(|_| anyhow!("Tally session batch number exceeds the database integer range"))?;
-    let contest_uuid = contest_id.map(|val| parse_uuid_v4(&val)).transpose()?;
-    let session_id = i32::try_from(session_id)
-        .with_context(|| format!("batch number {session_id} is out of range"))?;
+    contests: &[NewTallySessionContest<'_>],
+) -> Result<()> {
+    let tenant_id = parse_uuid_v4(tenant_id)?;
+    let election_event_id = parse_uuid_v4(election_event_id)?;
+    let tally_session_id = parse_uuid_v4(tally_session_id)?;
+    let rows = contests
+        .iter()
+        .map(|contest| {
+            let session_id = i32::try_from(contest.session_id).map_err(|_| {
+                anyhow!("Tally session batch number exceeds the database integer range")
+            })?;
+            Ok((
+                parse_uuid_v4(contest.election_id)?,
+                parse_uuid_v4(contest.area_id)?,
+                contest.contest_id.map(parse_uuid_v4).transpose()?,
+                session_id,
+            ))
+        })
+        .collect::<Result<Vec<(Uuid, Uuid, Option<Uuid>, i32)>>>()?;
 
     let statement = hasura_transaction
         .prepare(
             r#"
                 INSERT INTO
                     sequent_backend.tally_session_contest
-                (tenant_id, election_event_id, area_id, contest_id, session_id, tally_session_id, election_id)
-                VALUES(
-                    $1,
-                    $2,
-                    $3,
-                    $4,
-                    $5,
-                    $6,
-                    $7
-                )
-                RETURNING
-                    *;
+                (tenant_id, election_event_id, tally_session_id, election_id, area_id, contest_id, session_id)
+                SELECT
+                    $1, $2, $3, contest.*
+                FROM
+                    unnest($4::uuid[], $5::uuid[], $6::uuid[], $7::int4[])
+                    AS contest (election_id, area_id, contest_id, session_id);
             "#,
         )
         .await?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(
-            &statement,
-            &[
-                &parse_uuid_v4(tenant_id)?,
-                &parse_uuid_v4(election_event_id)?,
-                &parse_uuid_v4(area_id)?,
-                &contest_uuid,
-                &session_id,
-                &parse_uuid_v4(tally_session_id)?,
-                &parse_uuid_v4(election_id)?,
-            ],
-        )
-        .await
-        .map_err(|err| anyhow!("Error inserting row: {}", err))?;
-
-    let values: Vec<TallySessionContest> = rows
-        .into_iter()
-        .map(|row| -> Result<TallySessionContest> {
-            row.try_into()
-                .map(|res: TallySessionContestWrapper| -> TallySessionContest { res.0 })
-        })
-        .collect::<Result<Vec<TallySessionContest>>>()?;
-
-    let Some(value) = values.first() else {
-        return Err(anyhow!("Error inserting row"));
-    };
-    Ok(value.clone())
+    for rows in rows.chunks(MAX_INSERTED_CONTESTS) {
+        let election_ids: Vec<Uuid> = rows.iter().map(|row| row.0).collect();
+        let area_ids: Vec<Uuid> = rows.iter().map(|row| row.1).collect();
+        let contest_ids: Vec<Option<Uuid>> = rows.iter().map(|row| row.2).collect();
+        let session_ids: Vec<i32> = rows.iter().map(|row| row.3).collect();
+        hasura_transaction
+            .execute(
+                &statement,
+                &[
+                    &tenant_id,
+                    &election_event_id,
+                    &tally_session_id,
+                    &election_ids,
+                    &area_ids,
+                    &contest_ids,
+                    &session_ids,
+                ],
+            )
+            .await
+            .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
+    }
+    Ok(())
 }
 
 #[instrument(skip(hasura_transaction), err)]

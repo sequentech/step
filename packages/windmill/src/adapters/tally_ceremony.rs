@@ -11,7 +11,7 @@ use crate::ports::tally_ceremony::{
 use crate::postgres::area::get_event_areas;
 use crate::postgres::area_contest::export_area_contests;
 use crate::postgres::ballot_box_seal::list_for_elections;
-use crate::postgres::ballot_style::get_ballot_styles_by_elections;
+use crate::postgres::ballot_style::PublishedBallotStylePages;
 use crate::postgres::contest::export_contests;
 use crate::postgres::election::{export_elections, get_elections_by_ids};
 use crate::postgres::election_event::get_election_event_by_id;
@@ -21,7 +21,7 @@ use crate::postgres::tally_session::{
     set_tally_session_completed, update_tally_session_status,
 };
 use crate::postgres::tally_session_contest::{
-    get_tally_session_highest_batch, insert_tally_session_contest,
+    get_tally_session_highest_batch, insert_tally_session_contests, NewTallySessionContest,
 };
 use crate::postgres::tally_session_execution::{
     get_last_tally_session_execution, insert_tally_session_execution,
@@ -32,7 +32,7 @@ use crate::services::ceremonies::tally_ceremony::find_last_tally_session_executi
 use crate::services::electoral_log::ElectoralLog;
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
-use futures::try_join;
+use futures::{stream, try_join, Stream, TryStreamExt};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::ceremonies::BatchNumber;
 use sequent_core::types::ceremonies::{TallyCeremonyStatus, TallyExecutionStatus, TallyRunReason};
@@ -42,6 +42,9 @@ use sequent_core::types::hasura::core::{
 };
 
 const ELECTORAL_LOG_POST_FAILED: &str = "error posting to the electoral log";
+
+/// How many published ballot styles are read from the database at a time.
+const BALLOT_STYLES_PAGE_SIZE: i32 = 64;
 
 pub struct PgTallySessions<'a> {
     transaction: &'a Transaction<'a>,
@@ -220,28 +223,34 @@ impl TallySessions for PgTallySessions<'_> {
         )
     }
 
-    async fn insert_contest(
+    async fn insert_contests(
         &self,
         tenant_id: &str,
         election_event_id: &str,
         tally_session_id: &str,
-        (election_id, area_id, contest_id): &DecryptionSet,
-        batch: BatchNumber,
+        contests: &[(DecryptionSet, BatchNumber)],
     ) -> Result<()> {
-        insert_tally_session_contest(
+        let contests = contests
+            .iter()
+            .map(|((election_id, area_id, contest_id), batch)| {
+                Ok(NewTallySessionContest {
+                    election_id,
+                    area_id,
+                    contest_id: contest_id.as_deref(),
+                    session_id: (*batch)
+                        .try_into()
+                        .context("tally batch exceeds database range")?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        insert_tally_session_contests(
             self.transaction,
             tenant_id,
             election_event_id,
-            area_id,
-            contest_id.clone(),
-            batch
-                .try_into()
-                .context("tally batch exceeds database range")?,
             tally_session_id,
-            election_id,
+            &contests,
         )
-        .await?;
-        Ok(())
+        .await
     }
 }
 
@@ -317,14 +326,21 @@ impl TallyCreationReader for PgTallyCreationReader<'_> {
         tenant_id: &str,
         election_event_id: &str,
         election_ids: &[String],
-    ) -> Result<Vec<BallotStyle>> {
-        get_ballot_styles_by_elections(
+    ) -> Result<impl Stream<Item = Result<BallotStyle>> + Send> {
+        let pages = PublishedBallotStylePages::open(
             self.transaction,
             tenant_id,
             election_event_id,
-            &election_ids.to_vec(),
+            election_ids,
+            BALLOT_STYLES_PAGE_SIZE,
         )
-        .await
+        .await?;
+        let transaction = self.transaction;
+        Ok(stream::try_unfold(pages, move |mut pages| async move {
+            let page = pages.next_page(transaction).await?;
+            anyhow::Ok(page.map(|page| (stream::iter(page.into_iter().map(Ok)), pages)))
+        })
+        .try_flatten())
     }
 
     async fn approved_tally_sheets(

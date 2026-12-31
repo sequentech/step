@@ -48,7 +48,9 @@ use windmill::postgres::ballot_box_seal::{
     PublishedFields, SealLogRecord, SealedFields,
 };
 use windmill::postgres::tally_session::get_tally_session_by_id;
-use windmill::postgres::tally_session_contest::insert_tally_session_contest;
+use windmill::postgres::tally_session_contest::{
+    insert_tally_session_contests, NewTallySessionContest,
+};
 use windmill::services::ballot_box_seal::is_ballot_box_sealed;
 use windmill::services::ballot_box_seal::seal::seal_delivery_id;
 use windmill::services::ceremonies::sealed_box_ballots::{
@@ -757,6 +759,24 @@ async fn create_session(tx: &Transaction<'_>, w: &World) -> String {
     session.to_string()
 }
 
+/// Adds the area of `w` to the tally session, its contests all together.
+async fn add_session_contest(tx: &Transaction<'_>, w: &World, session: &str) {
+    insert_tally_session_contests(
+        tx,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        session,
+        &[NewTallySessionContest {
+            election_id: &w.election.to_string(),
+            area_id: &w.area.to_string(),
+            contest_id: None,
+            session_id: 1,
+        }],
+    )
+    .await
+    .unwrap();
+}
+
 #[test]
 fn an_execution_whose_contest_was_removed_after_creation_is_refused() {
     event_database::run(async {
@@ -782,18 +802,7 @@ fn an_execution_whose_contest_was_removed_after_creation_is_refused() {
             .await
             .unwrap();
         let session = create_session(&tx, &w).await;
-        let contest = insert_tally_session_contest(
-            &tx,
-            &tenant,
-            &event,
-            &w.area.to_string(),
-            None,
-            1,
-            &session,
-            &w.election.to_string(),
-        )
-        .await
-        .unwrap();
+        add_session_contest(&tx, &w, &session).await;
         let elections = get_election_event_elections(&tx, &tenant, &event)
             .await
             .unwrap();
@@ -810,8 +819,8 @@ fn an_execution_whose_contest_was_removed_after_creation_is_refused() {
         // The contest goes away before the execution: the execution is refused
         // instead of leaving the box's ballots out.
         tx.execute(
-            "DELETE FROM sequent_backend.tally_session_contest WHERE id = $1",
-            &[&Uuid::parse_str(&contest.id).unwrap()],
+            "DELETE FROM sequent_backend.tally_session_contest WHERE tally_session_id = $1",
+            &[&Uuid::parse_str(&session).unwrap()],
         )
         .await
         .unwrap();
@@ -877,9 +886,7 @@ fn a_sealed_box_with_ballots_outside_the_tally_is_refused() {
         "The sealed ballot box of Mayor, North is not in this tally: its area no longer has the \
          election's contests."
     );
-        insert_tally_session_contest(&tx, &tenant, &event, &area, None, 1, &session, &election)
-            .await
-            .unwrap();
+        add_session_contest(&tx, &w, &session).await;
         check().await.unwrap();
         w.finish().await;
     })

@@ -18,7 +18,9 @@ use std::cell::Cell;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{FromSql, ToSql};
 use uuid::Uuid;
+use windmill::adapters::tally_ceremony::PgTallyCreationReader;
 use windmill::domain::publication_files::{PublishedBallotStyle, FILES_ANNOTATION};
+use windmill::ports::tally_ceremony::TallyCreationReader;
 use windmill::postgres::ballot_style::PublishedBallotStylePages;
 use windmill::postgres::{ballot_publication, ballot_style, publication_files};
 use windmill::services::ballot_styles::ballot_publication::prepare_ballot_publication;
@@ -2543,6 +2545,45 @@ async fn published_ballot_style_pages_are_the_rows_read_at_once() {
                 .map(|_| ()),
         );
     }
+    tx.rollback().await.unwrap();
+}
+
+/// The port hands over one style at a time, in the same order whatever page it
+/// was read with.
+#[tokio::test]
+async fn a_tally_ceremony_reads_every_published_ballot_style() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let election = f.election(a).await;
+    let live = f.publication(a, served(1)).await;
+    // More than two pages of the adapter.
+    for _ in 0..130 {
+        let area = f.area(a).await;
+        f.style(a, live, election, area).await;
+    }
+    let (tenant, event, elections) = (a.tenant_id(), a.event_id(), strings(&[election]));
+    let at_once = ballot_style::get_ballot_styles_by_elections(&tx, &tenant, &event, &elections)
+        .await
+        .unwrap();
+    assert_eq!(at_once.len(), 130);
+
+    let reader = PgTallyCreationReader::new(&tx);
+    let read: Vec<_> = reader
+        .published_ballot_styles(&tenant, &event, &elections)
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(read, at_once);
+    assert_invalid_uuid(
+        reader
+            .published_ballot_styles(&tenant, &event, &[BAD_UUID.to_string()])
+            .await
+            .map(|_| ()),
+    );
     tx.rollback().await.unwrap();
 }
 

@@ -2164,6 +2164,7 @@ async fn unknown_legacy_countries_do_not_waive_required_country_initialization()
 
 #[tokio::test]
 async fn raw_draft_styles_do_not_prove_retained_membership_or_report_material() {
+    use futures::TryStreamExt;
     use windmill::adapters::tally_ceremony::PgTallyCreationReader;
     use windmill::ports::tally_ceremony::TallyCreationReader;
     use windmill::services::scheduled_outcome::{lifecycle_snapshots, write_publication_snapshot};
@@ -2182,12 +2183,15 @@ async fn raw_draft_styles_do_not_prove_retained_membership_or_report_material() 
     .await
     .unwrap();
     let reader = PgTallyCreationReader::new(&tx);
-    let styles = reader
+    let styles: Vec<_> = reader
         .published_ballot_styles(
             &w.tenant.to_string(),
             &w.event.to_string(),
             &[w.p1.to_string()],
         )
+        .await
+        .unwrap()
+        .try_collect()
         .await
         .unwrap();
     assert!(
@@ -2200,12 +2204,15 @@ async fn raw_draft_styles_do_not_prove_retained_membership_or_report_material() 
         .get("initialization_countries")
         .is_none());
     execute(&tx, "UPDATE sequent_backend.ballot_publication SET is_generated = true, election_ids = $3 WHERE tenant_id = $1 AND id = $2", &[&w.tenant, &w.event, &vec![w.p1, w.p2]]).await;
-    let generated_only = reader
+    let generated_only: Vec<_> = reader
         .published_ballot_styles(
             &w.tenant.to_string(),
             &w.event.to_string(),
             &[w.p1.to_string()],
         )
+        .await
+        .unwrap()
+        .try_collect()
         .await
         .unwrap();
     assert!(
@@ -2225,6 +2232,9 @@ async fn raw_draft_styles_do_not_prove_retained_membership_or_report_material() 
                 &w.event.to_string(),
                 &[w.p1.to_string()]
             )
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
             .await
             .unwrap()
             .len(),

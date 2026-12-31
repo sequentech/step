@@ -85,6 +85,7 @@ fn closed_event(presentation: Value) -> InMemoryTallyCeremony {
     ceremony.add_election(
         serde_json::from_value(json!({
             "id": ELECTION, "tenant_id": TENANT, "election_event_id": EVENT,
+            "presentation": {"i18n": {"en": {"name": "Council"}}},
             "status": {"is_published": true, "voting_status": "CLOSED",
                        "allow_tally": "allowed", "init_report": "allowed"},
             "keys_ceremony_id": KEYS_CEREMONY,
@@ -261,6 +262,26 @@ async fn results_are_refused_while_a_box_is_not_published() {
 }
 
 #[tokio::test]
+async fn a_refusal_shows_the_names_of_the_election_and_the_area() {
+    let ceremony = closed_event(seal_at_close());
+    ceremony.add_area(
+        serde_json::from_value(json!({
+            "id": "east", "tenant_id": TENANT, "election_event_id": EVENT, "name": "East Side",
+        }))
+        .unwrap(),
+    );
+    ceremony.add_ballot_style(published("east"));
+    for area_id in AREAS {
+        add_seal(&ceremony, area_id, Published);
+    }
+    assert_eq!(
+        refusal(create(&ceremony, ELECTORAL_RESULTS).await.unwrap_err()),
+        "Every ballot box must be sealed and its seal on the bulletin board before tallying. \
+         Not ready: Council: East Side (not sealed yet)."
+    );
+}
+
+#[tokio::test]
 async fn a_seal_row_outside_the_published_styles_must_be_published_too() {
     let ceremony = closed_event(seal_at_close());
     for area_id in AREAS {
@@ -295,6 +316,18 @@ async fn an_event_that_does_not_seal_reads_only_the_event_to_start() {
     }
     start(&ceremony, None).await.unwrap();
     assert_eq!(stored_status(&ceremony), Some("IN_PROGRESS".into()));
+}
+
+#[tokio::test]
+async fn a_tally_does_not_start_when_its_ballot_styles_cannot_all_be_read() {
+    let ceremony = closed_event(seal_at_close());
+    for area_id in AREAS {
+        add_seal(&ceremony, area_id, Published);
+    }
+    ceremony.fail(TallyCall::NextPublishedBallotStyle, "connection lost");
+    let error = start(&ceremony, None).await.unwrap_err();
+    assert_eq!(error.to_string(), "connection lost");
+    assert_eq!(stored_status(&ceremony), Some("CONNECTED".into()));
 }
 
 #[tokio::test]

@@ -9,6 +9,7 @@ use crate::domain::readiness::{
     RehearsalComparison,
 };
 use crate::domain::readiness_rehearsal::{evaluate_rehearsal, RehearsalReport};
+use crate::domain::tally_creation::PublishedStyleSummary;
 use crate::postgres::{
     area, ballot_box_seal, ballot_publication, ballot_style, configuration_packages, election,
     election_event, signing, voter_import,
@@ -444,10 +445,12 @@ async fn tested_publication_evidence(
             }
             None => all_styles_available = false,
         }
-        let styles: Vec<BallotStyle> = rows
+        let styles: Vec<PublishedStyleSummary> = rows
             .iter()
             .filter_map(|row| row.ballot_eml.as_deref())
-            .map(serde_json::from_str)
+            .map(|ballot_eml| {
+                serde_json::from_str::<BallotStyle>(ballot_eml).map(|style| (&style).into())
+            })
             .collect::<std::result::Result<_, _>>()?;
         expected_boxes.extend(expected_ballot_boxes(&styles));
         publication_ids.push(id);
