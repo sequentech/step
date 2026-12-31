@@ -628,6 +628,9 @@ features = []
 limitations = ["Native in-memory DKG, mixing, decryption and custody protocols."]
 issue = "https://github.com/sequentech/meta/issues/12886"
 
+[profiles.protocol-board.excluded_files]
+"src/tests/board_fetch_tests.rs" = "Standalone unit-test module under cfg(test); reading the keys ceremony board of a tally board remains measured."
+
 [profiles.protocol-board.scope_exceptions]
 
 [profiles.trustee]
