@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {parse, Root} from "postcss"
+import {isSelfContainedCss} from "./cssText"
 
 export interface PresentationCssScope {
     // Base URL that relative url() values resolve against (the page's base URI).
@@ -55,15 +56,20 @@ const PLAIN_MARKER_VALUES = new Set([
 ])
 const WHITESPACE = /\s+/
 
+// Where the browser reads no property name, it can read a rule and then new declarations.
+const PROPERTY_NAME = /^(?:--[\w-]|-?[a-z_])[\w-]*$/i
+const NOT_BLANK = /[^\s;]/
+
 const URL_FUNCTION = "url("
 const URL_ARGUMENT = /^\s*(?:(?:"([^"\n\r\f]*)"|'([^'\n\r\f]*)'|([^\s"'()]+))\s*)?\)/
-// Without escapes, block comments and control characters, the browser and the style
-// engine split strings and function names exactly where this scanner does.
+// Without these, the browser and the style engine split strings and function names exactly
+// where this scanner does.
 const FORBIDDEN_ANYWHERE = ["\\", "/*"]
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHARACTER = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
-// A line comment for the style engine, and the rules and functions that take a URL as a string.
-const FORBIDDEN_OUTSIDE_STRINGS = ["//", "@import", "image-set(", "image(", "src("]
+const FORBIDDEN_CHARACTER = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u2028\u2029]/
+// A line comment for the style engine, the HTML comment marks that the browser skips between
+// rules, and the rules and functions that take a URL as a string.
+const FORBIDDEN_OUTSIDE_STRINGS = ["//", "<!--", "-->", "@import", "image-set(", "image(", "src("]
 // Emotion appends the name in "label:<name>;" text to the generated class name.
 const EMOTION_LABEL = /label:\s*([^\s;{]+)\s*(;|$)/g
 const CLASS_NAME_PART = /^[\w-]+$/
@@ -111,7 +117,7 @@ const urlCheck = ({baseUrl, publicBucketUrl}: PresentationCssScope): UrlCheck =>
 // elsewhere or the text holds anything else that could load a resource.
 const rewriteUrls = (text: string, isAllowed: UrlCheck): string | null => {
     if (
-        CONTROL_CHARACTER.test(text) ||
+        FORBIDDEN_CHARACTER.test(text) ||
         FORBIDDEN_ANYWHERE.some((sequence) => text.includes(sequence))
     ) {
         return null
@@ -149,6 +155,13 @@ const rewriteUrls = (text: string, isAllowed: UrlCheck): string | null => {
     return result
 }
 
+// The selector, condition or value as it may reach the page, or null. The browser has to
+// read it as one piece.
+const sanitizePart = (text: string, isAllowed: UrlCheck): string | null => {
+    const rewritten = rewriteUrls(text, isAllowed)
+    return rewritten !== null && isSelfContainedCss(rewritten) ? rewritten : null
+}
+
 const changesClassName = (text: string): boolean =>
     Array.from(text.matchAll(EMOTION_LABEL)).some((match) => !CLASS_NAME_PART.test(match[1]))
 
@@ -181,7 +194,7 @@ export const sanitizePresentationCss = (css: string, scope: PresentationCssScope
         if (node.type === "comment") {
             node.remove()
         } else if (node.type === "atrule") {
-            const params = rewriteUrls(node.params, isAllowed)
+            const params = sanitizePart(node.params, isAllowed)
             if (!ALLOWED_AT_RULES.has(asciiLowerCase(node.name)) || params === null) {
                 node.remove()
                 return
@@ -191,7 +204,7 @@ export const sanitizePresentationCss = (css: string, scope: PresentationCssScope
             delete node.raws.afterName
             delete node.raws.between
         } else if (node.type === "rule") {
-            const selector = rewriteUrls(node.selector, isAllowed)
+            const selector = sanitizePart(node.selector, isAllowed)
             if (selector === null) {
                 node.remove()
                 return
@@ -200,13 +213,16 @@ export const sanitizePresentationCss = (css: string, scope: PresentationCssScope
             delete node.raws.selector
             delete node.raws.between
         } else {
-            const value = rewriteUrls(node.value, isAllowed)
+            const value = sanitizePart(node.value, isAllowed)
             if (
                 value === null ||
-                rewriteUrls(node.prop, isAllowed) === null ||
+                !PROPERTY_NAME.test(node.prop) ||
+                NOT_BLANK.test(node.raws.before ?? "") ||
                 showsText(node.prop, value) ||
                 changesClassName(`${node.prop}:${value};`)
             ) {
+                // Without the root's first node, the next one takes over the text before it.
+                node.raws.before = ""
                 node.remove()
                 return
             }

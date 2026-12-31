@@ -20,6 +20,9 @@ jest.mock("@sequentech/ui-essentials", () => ({
     Header: ({languagesList}: {languagesList: string[]}) => (
         <div data-testid="languages">{languagesList.join()}</div>
     ),
+    PresentationStyles: jest.requireActual(
+        "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+    ).default,
     PageBanner: ({children}: React.PropsWithChildren) => <main>{children}</main>,
 }))
 jest.mock("@sequentech/ui-essentials/public/Sequent_logo.svg", () => "logo")

@@ -4,7 +4,13 @@
 import React, {useContext, useEffect, useMemo, useState} from "react"
 import {Routes, Route, Navigate, useMatch} from "react-router-dom"
 import {styled} from "@mui/material/styles"
-import {Footer, Header, NotFoundScreen, PageBanner} from "@sequentech/ui-essentials"
+import {
+    Footer,
+    Header,
+    NotFoundScreen,
+    PageBanner,
+    PresentationStyles,
+} from "@sequentech/ui-essentials"
 import {
     applyConfigurationLanguagePolicy,
     ETranslationScope,
@@ -28,10 +34,6 @@ import {useAppSelector} from "./store/hooks"
 import {selectBallotStyleByElectionEventId} from "./store/ballotStyles/ballotStylesSlice"
 import SequentLogo from "@sequentech/ui-essentials/public/Sequent_logo.svg"
 import BlankLogoImg from "@sequentech/ui-essentials/public/blank_logo.svg"
-
-const StyledAppWrapper = styled(Stack)<{customCss: string}>`
-    ${({customCss}) => customCss}
-`
 
 const StyledApp = styled(Stack)`
     min-height: 100vh;
@@ -157,19 +159,23 @@ const App = () => {
         }
     }, [presentation])
 
+    const cssScope = useMemo(
+        () => ({baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}),
+        [globalSettings.PUBLIC_BUCKET_URL]
+    )
     const customCss = useMemo(
         () =>
             sanitizePresentationCss(
                 confirmationBallot?.election_config?.election_event_presentation?.css ??
                     ballotStyle?.ballot_eml?.election_event_presentation?.css ??
                     "",
-                {baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}
+                cssScope
             ),
-        [confirmationBallot, ballotStyle, globalSettings.PUBLIC_BUCKET_URL]
+        [confirmationBallot, ballotStyle, cssScope]
     )
 
     return (
-        <StyledAppWrapper customCss={customCss}>
+        <PresentationStyles customCss={customCss} cssScope={cssScope}>
             <StyledApp className="ballot-verifier app-root">
                 {globalSettings.DISABLE_AUTH ? <Header /> : <HeaderWithContext />}
                 <PageBanner marginBottom="auto" component="main" id="main-content" tabIndex={-1}>
@@ -235,7 +241,7 @@ const App = () => {
                 </PageBanner>
                 <Footer />
             </StyledApp>
-        </StyledAppWrapper>
+        </PresentationStyles>
     )
 }
 
