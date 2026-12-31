@@ -434,7 +434,7 @@ const galegoTranslation: TranslationType = {
                 resend: {
                     button: "Reenviar",
                     title: "Reenviar notificacións",
-                    help: "Envíanse as notificacións duns 6.000 votantes por minuto. O que se envía depende da política de notificacións de votos que teña agora o evento electoral. Cada unha reinténtase durante unha xanela de reintentos completa. As que xa se intentaran conservan o seu ID, para que o receptor saiba que son as mesmas.",
+                    help: "Prográmanse as notificacións duns 6.000 votantes para cada minuto. O que se envía depende da política de notificacións de votos que teña agora o evento electoral. Cada unha reinténtase durante unha xanela de reintentos completa. As que xa se intentaran conservan o seu ID, para que o receptor saiba que son as mesmas.",
                     failed: "O receptor rexeitounas, ou o votante non tiña nome de usuario.",
                     expired:
                         "Non se entregaron, ou non se confirmou o voto, dentro da xanela de reintentos.",

@@ -439,7 +439,7 @@ const frenchTranslation: TranslationType = {
                 resend: {
                     button: "Renvoyer",
                     title: "Renvoyer les notifications",
-                    help: "Les notifications d'environ 6 000 électeurs sont envoyées par minute. Ce qui est envoyé dépend de la politique de notifications de votes actuelle de l'événement électoral. Chacune est retentée pendant toute une fenêtre de nouvelles tentatives. Celles qui avaient déjà été tentées gardent leur ID, pour que le destinataire sache que ce sont les mêmes.",
+                    help: "Les notifications d'environ 6 000 électeurs sont programmées pour chaque minute. Ce qui est envoyé dépend de la politique de notifications de votes actuelle de l'événement électoral. Chacune est retentée pendant toute une fenêtre de nouvelles tentatives. Celles qui avaient déjà été tentées gardent leur ID, pour que le destinataire sache que ce sont les mêmes.",
                     failed: "Refusées par le destinataire, ou l'électeur n'avait pas de nom d'utilisateur.",
                     expired:
                         "Non livrées, ou vote non confirmé, pendant la fenêtre de nouvelles tentatives.",
