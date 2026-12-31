@@ -5,14 +5,12 @@
 
 import React, {useEffect, useContext, useMemo} from "react"
 import {Outlet, ScrollRestoration, useLocation, useParams} from "react-router-dom"
-import {styled} from "@mui/material/styles"
-import {Footer, Header, PageBanner} from "@sequentech/ui-essentials"
+import {Footer, Header, PageBanner, PresentationStyles} from "@sequentech/ui-essentials"
 import {
     EVotingPortalCountdownPolicy,
     IElectionEventPresentation,
     sanitizePresentationCss,
 } from "@sequentech/ui-core"
-import Stack from "@mui/material/Stack"
 import {useNavigate} from "react-router-dom"
 import {AuthContext} from "./providers/AuthContextProvider"
 import {SettingsContext} from "./providers/SettingsContextProvider"
@@ -30,11 +28,6 @@ import {selectElectionEventById} from "./store/electionEvents/electionEventsSlic
 import WatermarkBackground from "./components/WaterMark/Watermark"
 import SequentLogo from "@sequentech/ui-essentials/public/Sequent_logo.svg"
 import BlankLogoImg from "@sequentech/ui-essentials/public/blank_logo.svg"
-
-const StyledApp = styled(Stack)<{customCss: string}>`
-    min-height: 100vh;
-    ${({customCss}) => customCss}
-`
 
 const HeaderWithContext: React.FC = () => {
     const authContext = useContext(AuthContext)
@@ -102,14 +95,11 @@ const App = () => {
         return electionId ? selectBallotStyleByElectionId(String(electionId))(state) : undefined
     })
     const css = ballotStyle?.ballot_eml.election_event_presentation?.css ?? ""
-    const customCss = useMemo(
-        () =>
-            sanitizePresentationCss(css, {
-                baseUrl: document.baseURI,
-                publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL,
-            }),
-        [css, globalSettings.PUBLIC_BUCKET_URL]
+    const cssScope = useMemo(
+        () => ({baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}),
+        [globalSettings.PUBLIC_BUCKET_URL]
     )
+    const customCss = useMemo(() => sanitizePresentationCss(css, cssScope), [css, cssScope])
     useEffect(() => {
         if (location.pathname === "/") {
             throw new VotingPortalError(VotingPortalErrorType.NO_ELECTION_EVENT)
@@ -141,7 +131,12 @@ const App = () => {
     }, [tenantId, eventId, isAuthenticated, setTenantEvent, globalSettings.DISABLE_AUTH])
 
     return (
-        <StyledApp className="voting-portal app-root" customCss={customCss}>
+        <PresentationStyles
+            className="voting-portal app-root"
+            sx={{minHeight: "100vh"}}
+            customCss={customCss}
+            cssScope={cssScope}
+        >
             <ScrollRestoration />
             <ApolloWrapper>
                 <HeaderWithContext />
@@ -154,7 +149,7 @@ const App = () => {
                 </PageBanner>
             </ApolloWrapper>
             <Footer />
-        </StyledApp>
+        </PresentationStyles>
     )
 }
 
