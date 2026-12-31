@@ -594,6 +594,9 @@ pub async fn record_results_documents_provenance(
              {tally_session_id}"
         ));
     }
+    // `OFFSET 0` has each file looked up by its id. Without it PostgreSQL may
+    // plan these as joins, from statistics older than the rows this
+    // transaction wrote, and compare every file with every row.
     let statement = hasura_transaction
         .prepare(
             r#"
@@ -651,13 +654,18 @@ pub async fn record_results_documents_provenance(
                  kind, election_id)
             SELECT p.document_id, $1, $2, $3, p.kind, p.election_id
             FROM per_file p
-            JOIN sequent_backend.document o
-                ON o.tenant_id = $1 AND o.election_event_id = $2
-                AND o.id = p.document_id
+            CROSS JOIN LATERAL (
+                SELECT 1
+                FROM sequent_backend.document o
+                WHERE o.tenant_id = $1 AND o.election_event_id = $2
+                    AND o.id = p.document_id
+                OFFSET 0
+            ) o
             WHERE NOT EXISTS (
                 SELECT 1
                 FROM sequent_backend.tally_document_provenance d
                 WHERE d.document_id = p.document_id
+                OFFSET 0
             )
             "#,
         )

@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Result};
+use crate::postgres::batch_insert::insert_jsonb_in_chunks;
+use crate::postgres::results_area_contest::RESULTS_DOCUMENTS_BATCH_ROWS;
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use ordered_float::NotNan;
@@ -120,6 +122,96 @@ pub async fn insert_results_election_area_documents(
     Ok(())
 }
 
+/// One results_election_area row to insert with
+/// [`insert_results_election_areas_documents`].
+#[derive(Debug, Clone)]
+pub struct ResultsElectionAreaDocuments {
+    pub tenant_id: Uuid,
+    pub results_event_id: Uuid,
+    pub election_event_id: Uuid,
+    pub election_id: Uuid,
+    pub area_id: Uuid,
+    pub area_name: String,
+    /// None stores SQL NULL: the tally rendered no report for the area.
+    pub documents: Option<ResultDocuments>,
+    pub blank_ballots: Option<i32>,
+    pub blank_ballots_percent: Option<f64>,
+}
+
+/// Inserts results_election_area rows in batches.
+#[instrument(err, skip_all, fields(count = rows.len()))]
+pub async fn insert_results_election_areas_documents(
+    hasura_transaction: &Transaction<'_>,
+    rows: &[ResultsElectionAreaDocuments],
+) -> Result<()> {
+    for chunk in rows.chunks(RESULTS_DOCUMENTS_BATCH_ROWS) {
+        let documents = chunk
+            .iter()
+            .map(|row| row.documents.as_ref().map(serde_json::to_value).transpose())
+            .collect::<std::result::Result<Vec<Option<Value>>, _>>()?;
+        let tenant_ids: Vec<Uuid> = chunk.iter().map(|row| row.tenant_id).collect();
+        let results_event_ids: Vec<Uuid> = chunk.iter().map(|row| row.results_event_id).collect();
+        let election_event_ids: Vec<Uuid> = chunk.iter().map(|row| row.election_event_id).collect();
+        let election_ids: Vec<Uuid> = chunk.iter().map(|row| row.election_id).collect();
+        let area_ids: Vec<Uuid> = chunk.iter().map(|row| row.area_id).collect();
+        let names: Vec<&str> = chunk.iter().map(|row| row.area_name.as_str()).collect();
+        let blank_ballots: Vec<Option<i32>> = chunk.iter().map(|row| row.blank_ballots).collect();
+        // A `numeric` column: tokio-postgres only maps f64 to `float8`.
+        let blank_ballots_percent: Vec<Option<Decimal>> = chunk
+            .iter()
+            .map(|row| row.blank_ballots_percent.and_then(Decimal::from_f64_retain))
+            .collect();
+
+        let inserted = hasura_transaction
+            .execute(
+                r#"
+                    INSERT INTO sequent_backend.results_election_area (
+                        documents,
+                        tenant_id,
+                        results_event_id,
+                        election_event_id,
+                        election_id,
+                        area_id,
+                        name,
+                        blank_ballots,
+                        blank_ballots_percent
+                    )
+                    SELECT * FROM UNNEST(
+                        $1::jsonb[],
+                        $2::uuid[],
+                        $3::uuid[],
+                        $4::uuid[],
+                        $5::uuid[],
+                        $6::uuid[],
+                        $7::text[],
+                        $8::int4[],
+                        $9::numeric[]
+                    );
+                "#,
+                &[
+                    &documents,
+                    &tenant_ids,
+                    &results_event_ids,
+                    &election_event_ids,
+                    &election_ids,
+                    &area_ids,
+                    &names,
+                    &blank_ballots,
+                    &blank_ballots_percent,
+                ],
+            )
+            .await
+            .context("Error inserting the results_election_area rows")?;
+        if inserted != chunk.len() as u64 {
+            return Err(anyhow!(
+                "Inserted {inserted} rows in results_election_area instead of {}",
+                chunk.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[instrument(err)]
 pub async fn get_event_results_election_area(
     hasura_transaction: &Transaction<'_>,
@@ -183,34 +275,25 @@ struct InsertableResultsElectionArea {
 pub async fn insert_many_results_elections_areas(
     hasura_transaction: &Transaction<'_>,
     areas: Vec<ResultsElectionArea>,
-) -> Result<Vec<ResultsElectionArea>> {
-    if areas.is_empty() {
-        return Ok(vec![]);
-    }
+) -> Result<u64> {
+    let to_insert = |a: &ResultsElectionArea| {
+        let documents_json = a.documents.as_ref().map(serde_json::to_value).transpose()?;
 
-    let insertable: Vec<InsertableResultsElectionArea> = areas
-        .into_iter()
-        .map(|a| {
-            let documents_json = a.documents.map(|v| serde_json::to_value(&v)).transpose()?;
-
-            Ok(InsertableResultsElectionArea {
-                id: parse_uuid_v4(&a.id)?,
-                tenant_id: parse_uuid_v4(&a.tenant_id)?,
-                election_event_id: parse_uuid_v4(&a.election_event_id)?,
-                election_id: parse_uuid_v4(&a.election_id)?,
-                area_id: parse_uuid_v4(&a.area_id)?,
-                results_event_id: parse_uuid_v4(&a.results_event_id)?,
-                created_at: a.created_at,
-                last_updated_at: a.last_updated_at,
-                documents: documents_json,
-                name: a.name.clone(),
-                blank_ballots: a.blank_ballots,
-                blank_ballots_percent: a.blank_ballots_percent.map(|n| n.into_inner()),
-            })
+        Ok(InsertableResultsElectionArea {
+            id: parse_uuid_v4(&a.id)?,
+            tenant_id: parse_uuid_v4(&a.tenant_id)?,
+            election_event_id: parse_uuid_v4(&a.election_event_id)?,
+            election_id: parse_uuid_v4(&a.election_id)?,
+            area_id: parse_uuid_v4(&a.area_id)?,
+            results_event_id: parse_uuid_v4(&a.results_event_id)?,
+            created_at: a.created_at,
+            last_updated_at: a.last_updated_at,
+            documents: documents_json,
+            name: a.name.clone(),
+            blank_ballots: a.blank_ballots,
+            blank_ballots_percent: a.blank_ballots_percent.map(|n| n.into_inner()),
         })
-        .collect::<Result<_>>()?;
-
-    let json_data = serde_json::to_value(&insertable)?;
+    };
 
     let sql = r#"
         WITH data AS (
@@ -238,20 +321,15 @@ pub async fn insert_many_results_elections_areas(
             id, tenant_id, election_event_id, election_id,
             area_id, results_event_id, created_at, last_updated_at,
             documents, name, blank_ballots, blank_ballots_percent
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows = hasura_transaction.query(&statement, &[&json_data]).await?;
-
-    let inserted = rows
-        .into_iter()
-        .map(|row| {
-            let wrapper: ResultsElectionAreaWrapper = row.try_into()?;
-            Ok(wrapper.0)
-        })
-        .collect::<Result<Vec<ResultsElectionArea>>>()?;
-
-    Ok(inserted)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_election_area",
+        sql,
+        &areas,
+        to_insert,
+    )
+    .await
 }
