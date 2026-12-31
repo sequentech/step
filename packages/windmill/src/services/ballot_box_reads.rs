@@ -17,6 +17,7 @@ use electoral_log::adapters::postgres::{PostgresConnection, PostgresStore};
 use sequent_core::ballot::ReceiptsPolicy;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -120,6 +121,46 @@ pub async fn count_unresolved_votes(
         &area_id.to_string(),
     )
     .await
+}
+
+/// The number of ballots of each election and area of an event whose outcome
+/// is pending, as [`count_unresolved_votes`] counts them for one area. Those
+/// without any are left out. A single query, however many areas the event has.
+#[instrument(skip_all, fields(%election_event_id), err)]
+pub async fn count_unresolved_votes_by_area(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<HashMap<(Uuid, Uuid), i64>> {
+    let ballot_box = get_event_ballot_box(
+        hasura_transaction,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+    )
+    .await?;
+    pending_ballots_by_area(&ballot_box.store.client().await?, election_event_id).await
+}
+
+/// The number of pending ballots of each `(election, area)` that has any.
+async fn pending_ballots_by_area<C: deadpool_postgres::GenericClient>(
+    client: &C,
+    election_event_id: &Uuid,
+) -> Result<HashMap<(Uuid, Uuid), i64>> {
+    // The status is part of the text, because the partial index on pending
+    // ballots only serves queries whose plan knows it.
+    let query = format!(
+        "SELECT election_id, area_id, count(*) FROM ballot_box_ballot \
+         WHERE election_event_id = $1 AND status = '{}' \
+         GROUP BY election_id, area_id",
+        BallotStatus::Pending
+    );
+    let rows = client
+        .query(&query, &[election_event_id])
+        .await
+        .context("Error counting the event's ballots with a pending outcome")?;
+    rows.iter()
+        .map(|row| Ok(((row.try_get(0)?, row.try_get(1)?), row.try_get(2)?)))
+        .collect()
 }
 
 /// The status a stored ballot is shown with.
@@ -381,6 +422,57 @@ mod tests {
         assert!(in_scope(&scope, &ballot("a1", "e1")));
         assert!(!in_scope(&scope, &ballot("a2", "e1")));
         assert!(!in_scope(&scope, &ballot("a1", "e2")));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn pending_ballots_are_counted_for_every_area_at_once() -> Result<()> {
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        let event = "00000000-0000-4000-8000-0000000000e1";
+        let other_event = "00000000-0000-4000-8000-0000000000e2";
+        let [mayor, council] = [
+            "00000000-0000-4000-8000-0000000000a1",
+            "00000000-0000-4000-8000-0000000000a2",
+        ];
+        let [north, south, west] = [
+            "00000000-0000-4000-8000-0000000000b1",
+            "00000000-0000-4000-8000-0000000000b2",
+            "00000000-0000-4000-8000-0000000000b3",
+        ];
+        transaction
+            .batch_execute(&format!(
+                r#"
+                CREATE TEMP TABLE ballot_box_ballot (
+                    election_event_id UUID NOT NULL, election_id UUID NOT NULL,
+                    area_id UUID NOT NULL, status TEXT NOT NULL
+                ) ON COMMIT DROP;
+                INSERT INTO ballot_box_ballot VALUES
+                    ('{event}', '{mayor}', '{north}', 'pending'),
+                    ('{event}', '{mayor}', '{north}', 'pending'),
+                    ('{event}', '{mayor}', '{north}', 'valid'),
+                    ('{event}', '{council}', '{north}', 'pending'),
+                    ('{event}', '{mayor}', '{south}', 'valid'),
+                    ('{event}', '{council}', '{south}', 'rejected'),
+                    ('{other_event}', '{mayor}', '{west}', 'pending');
+                "#
+            ))
+            .await?;
+
+        assert_eq!(
+            pending_ballots_by_area(&transaction, &event.parse()?).await?,
+            HashMap::from([
+                ((mayor.parse()?, north.parse()?), 2),
+                ((council.parse()?, north.parse()?), 1),
+            ]),
+            "not the ballots with an outcome, nor another event's"
+        );
+        assert_eq!(
+            pending_ballots_by_area(&transaction, &Uuid::nil()).await?,
+            HashMap::new()
+        );
+        Ok(())
     }
 
     #[tokio::test]

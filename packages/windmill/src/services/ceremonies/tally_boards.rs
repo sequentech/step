@@ -173,23 +173,42 @@ pub fn electorate_counts(
     area_filter: Option<&[String]>,
     contests: &[TallySessionContest],
 ) -> Result<Vec<ElectorateCount>> {
+    let area_filter: Option<HashSet<&str>> =
+        area_filter.map(|areas| areas.iter().map(String::as_str).collect());
+    let mut published_areas: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for (election_id, area_id) in published {
+        let chosen = area_filter
+            .as_ref()
+            .is_none_or(|area_filter| area_filter.contains(area_id.as_str()));
+        if chosen {
+            published_areas
+                .entry(election_id)
+                .or_default()
+                .insert(area_id);
+        }
+    }
+    let mut election_contests: HashMap<&str, Vec<&TallySessionContest>> = HashMap::new();
+    for contest in contests {
+        election_contests
+            .entry(&contest.election_id)
+            .or_default()
+            .push(contest);
+    }
+
     election_ids
         .iter()
         .map(|election_id| {
-            let mut areas: BTreeSet<String> = published
-                .iter()
-                .filter(|(election, area)| {
-                    election == election_id
-                        && area_filter.map_or(true, |area_filter| area_filter.contains(area))
-                })
-                .map(|(_, area)| area.clone())
-                .collect();
-            let mut sealed: BTreeMap<String, u64> = BTreeMap::new();
-            for contest in contests
-                .iter()
-                .filter(|contest| &contest.election_id == election_id)
+            let mut areas = published_areas
+                .get(election_id.as_str())
+                .cloned()
+                .unwrap_or_default();
+            let mut sealed: BTreeMap<&str, u64> = BTreeMap::new();
+            for contest in election_contests
+                .get(election_id.as_str())
+                .into_iter()
+                .flatten()
             {
-                areas.insert(contest.area_id.clone());
+                areas.insert(&contest.area_id);
                 let Some(annotations) = contest.annotations.clone() else {
                     continue;
                 };
@@ -199,7 +218,7 @@ pub fn electorate_counts(
                     })?;
                 if annotations.ballot_box_seal_hash.is_some() {
                     // Every contest of an area reads the same seal.
-                    sealed.insert(contest.area_id.clone(), annotations.elegible_voters);
+                    sealed.insert(&contest.area_id, annotations.elegible_voters);
                 }
             }
             Ok(ElectorateCount {
@@ -207,9 +226,10 @@ pub fn electorate_counts(
                 counted_areas: areas
                     .into_iter()
                     .filter(|area| !sealed.contains_key(area))
+                    .map(str::to_string)
                     .collect(),
                 sealed_voters: sealed.values().sum(),
-                sealed_areas: sealed.into_keys().collect(),
+                sealed_areas: sealed.into_keys().map(str::to_string).collect(),
             })
         })
         .collect()
@@ -1572,6 +1592,72 @@ mod tests {
         .unwrap();
 
         assert_eq!(counts[0].counted_areas, ids(&["acclaimed-area", "north"]));
+    }
+
+    #[test]
+    fn elections_are_counted_in_the_order_given_each_area_once() {
+        let styles = published(&[
+            ("post", "south"),
+            ("other", "west"),
+            ("post", "north"),
+            ("post", "south"),
+        ]);
+        let contests = vec![
+            contest_area("post", "north", "c1", census(3, None)),
+            contest_area("other", "east", "c2", census(4, Some("seal-e"))),
+        ];
+        let post = ElectorateCount {
+            election_id: "post".into(),
+            counted_areas: ids(&["north", "south"]),
+            sealed_areas: vec![],
+            sealed_voters: 0,
+        };
+        let other = ElectorateCount {
+            election_id: "other".into(),
+            counted_areas: ids(&["west"]),
+            sealed_areas: ids(&["east"]),
+            sealed_voters: 4,
+        };
+
+        assert_eq!(
+            electorate_counts(&ids(&["post", "other", "post"]), &styles, None, &contests).unwrap(),
+            vec![post.clone(), other, post]
+        );
+    }
+
+    #[test]
+    fn an_electorate_only_reads_the_annotations_of_its_own_elections() {
+        let unreadable = Some(serde_json::json!({"elegible_voters": "many"}));
+        let contests = vec![
+            contest_area("other", "west", "c1", unreadable.clone()),
+            contest_area("post", "north", "c1", None),
+        ];
+        let counts = electorate_counts(&ids(&["post"]), &[], None, &contests).unwrap();
+        assert_eq!(counts[0].counted_areas, ids(&["north"]));
+
+        let contests = vec![contest_area("post", "north", "c1", unreadable)];
+        let error = electorate_counts(&ids(&["post"]), &[], None, &contests).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the annotations of tally session contest post-north-c1"
+        );
+    }
+
+    /// Looking every published area up in the session's areas one by one
+    /// would compare 200 million ids.
+    #[test]
+    fn an_electorate_of_many_areas_keeps_to_the_chosen_ones() {
+        const AREAS: usize = 20_000;
+        let area = |index: usize| format!("area-{index:05}");
+        let styles: Vec<_> = (0..AREAS)
+            .map(|index| ("post".to_string(), area(index)))
+            .collect();
+        // Every area but the first.
+        let area_filter: Vec<_> = (1..AREAS).map(area).collect();
+
+        let counts = electorate_counts(&ids(&["post"]), &styles, Some(&area_filter), &[]).unwrap();
+
+        assert_eq!(counts[0].counted_areas, area_filter);
     }
 
     fn session(annotations: Option<serde_json::Value>) -> TallySession {
