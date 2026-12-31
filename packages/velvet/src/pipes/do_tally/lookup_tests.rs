@@ -895,6 +895,54 @@ fn indexed_lookups_keep_every_output_file_identical() -> Result<()> {
     Ok(())
 }
 
+/// A ballots file that is there but can't be opened ends the run with an
+/// error. Passing over it as over a missing one would leave out the votes of
+/// its area and of every area not decoded yet, and still end well.
+#[test]
+fn a_ballots_file_that_cannot_be_opened_ends_the_run() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Neither gives the file away as missing, and the second also holds for
+    // root, whom permissions don't stop.
+    let forbid: fn(&Path) -> Result<()> = |ballots| {
+        Ok(fs::set_permissions(
+            ballots,
+            fs::Permissions::from_mode(0o000),
+        )?)
+    };
+    let replace_folder: fn(&Path) -> Result<()> = |ballots| {
+        let folder = ballots.parent().expect("an area's folder");
+        fs::remove_dir_all(folder)?;
+        Ok(fs::write(folder, "")?)
+    };
+    for encryption in [Encryption::MultipleContests, Encryption::SingleContest] {
+        for make_unreadable in [forbid, replace_folder] {
+            let root = tempfile::tempdir()?;
+            let input_dir = root.path().join("input-dir");
+            // Without votes by channel, which a tally that misses ballots
+            // wouldn't add up to.
+            let election = equivalence_elections().remove(1);
+            write_input(&input_dir, &[election], encryption)?;
+            let ballots = files_under(&input_dir)?
+                .into_iter()
+                .map(|(path, _)| input_dir.join(path))
+                .find(|path| path.ends_with(BALLOTS_FILE))
+                .expect("the election has ballots");
+            make_unreadable(&ballots)?;
+            if fs::File::open(&ballots).is_ok() {
+                continue;
+            }
+
+            let error = run_pipeline(root.path(), encryption).expect_err("unreadable ballots");
+            assert!(
+                error.to_string().contains(&*ballots.to_string_lossy()),
+                "{error}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The files under `dir`, by path relative to it.
 fn files_under(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     let mut files = vec![];

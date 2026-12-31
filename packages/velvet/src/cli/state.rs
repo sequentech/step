@@ -11,6 +11,7 @@ use crate::pipes::generate_reports::{ElectionReportDataComputed, GenerateReports
 use crate::pipes::pipe_inputs::PipeInputs;
 use crate::pipes::PipeManager;
 use crate::{config::Config, pipes::pipe_name::PipeName};
+use std::io::ErrorKind;
 use tracing::instrument;
 
 #[derive(Debug, Clone)]
@@ -86,14 +87,16 @@ impl State {
         let cli = self.cli.clone();
         let pm = PipeManager::get_pipe(cli, stage.clone())?.ok_or(Error::PipeNotFound)?;
 
-        let res = pm.exec();
-
-        if let Err(e) = res {
-            if let PipesError::FileAccess(file, _) = e {
+        match pm.exec() {
+            Ok(()) => {}
+            // Some inputs are optional, such as the ballots of an election
+            // that nobody voted in. A file that is there but can't be opened
+            // is no such case: the pipe stopped at it, and going on would
+            // publish results without what it had left to do.
+            Err(PipesError::FileAccess(file, error)) if error.kind() == ErrorKind::NotFound => {
                 println!("File not found: {} -- Not processed", file.display())
-            } else {
-                return Err(Error::FromPipe(e));
             }
+            Err(error) => return Err(Error::FromPipe(error)),
         }
 
         self.set_current_pipe(&stage_name, stage.next_pipe())?;
@@ -191,9 +194,14 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config, fixtures::TestFixture};
+    use crate::pipes::pipe_name::PipeNameOutputDir;
+    use crate::{
+        config,
+        fixtures::{get_config, TestFixture},
+    };
     use anyhow::Result;
-    use std::{collections::HashMap, path::PathBuf};
+    use std::{collections::HashMap, fs, path::PathBuf};
+    use uuid::Uuid;
 
     #[test]
     fn test_state_new() -> Result<()> {
@@ -318,6 +326,54 @@ mod tests {
         state.exec_next()?;
         assert_eq!(state.cli.pipe_id, "do-tally");
         assert_eq!(state.stages[0].current_pipe, None);
+
+        Ok(())
+    }
+
+    /// A pipe that misses an input is passed over, but one that can't open an
+    /// input that is there stops the run: the pipes after it would work with
+    /// what it had written so far.
+    #[test]
+    fn only_a_missing_file_lets_the_run_go_on() -> Result<()> {
+        let fixture = TestFixture::new()?;
+        let election_event_id = Uuid::new_v4();
+        let election = fixture.create_election_config(&election_event_id, vec![])?;
+        let contest =
+            fixture.create_contest_config(&election.tenant_id, &election_event_id, &election.id)?;
+        fixture.create_area_config(
+            &election.tenant_id,
+            &election_event_id,
+            &election.id,
+            &Uuid::parse_str(&contest.id)?,
+            100,
+            0,
+            None,
+            None,
+        )?;
+        let output_dir = fixture.root_dir.join("tests").join("output-dir");
+        let cli = CliRun {
+            stage: "main".to_string(),
+            pipe_id: "mark-winners".to_string(),
+            config: PathBuf::new(),
+            input_dir: fixture.root_dir.join("tests").join("input-dir"),
+            output_dir: output_dir.clone(),
+        };
+
+        // Nothing was tallied, so the contest has no result to read.
+        let mut state = State::new(&cli, &get_config()?)?;
+        state.exec_next()?;
+        assert_eq!(state.get_next(), Some(PipeName::GenerateReports));
+
+        // A file where the results' folder should be.
+        fs::create_dir_all(&output_dir)?;
+        fs::write(output_dir.join(PipeNameOutputDir::DoTally.as_ref()), "")?;
+        let mut state = State::new(&cli, &get_config()?)?;
+        let error = state.exec_next().expect_err("unreadable results");
+        assert!(
+            matches!(error, Error::FromPipe(PipesError::FileAccess(..))),
+            "{error}"
+        );
+        assert_eq!(state.get_next(), Some(PipeName::MarkWinners));
 
         Ok(())
     }
