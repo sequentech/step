@@ -10,6 +10,7 @@ pub mod result_documents;
 pub mod results;
 pub mod sealed_box_ballots;
 pub mod serialize_logs;
+pub mod tally_ballot_styles;
 pub mod tally_boards;
 pub mod tally_ceremony;
 pub mod tally_execution;
