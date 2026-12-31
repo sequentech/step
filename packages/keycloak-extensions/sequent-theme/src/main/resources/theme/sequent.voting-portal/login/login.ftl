@@ -7,7 +7,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 <#import "template.ftl" as layout>
 <#import "match-attributes.ftl" as matchAttributeFields>
 <#import "social-providers.ftl" as socialProviders>
-<#assign structuredCredential = ['structured', 'pattern']?seq_contains(realm.attributes['credential-input-policy']!'standard')>
+<#--  Set by authenticators that only identify the user (MultiAttributeIdentifyAuthenticator):
+      the credential is checked by a later step, so this page shows neither the credential
+      field nor the forgot-password link.  -->
+<#assign credentialShown = !(credentialHidden!false)>
+<#assign structuredCredential = credentialShown
+    && ['structured', 'pattern']?seq_contains(realm.attributes['credential-input-policy']!'standard')>
 <#--  SERVER_ONLY adds novalidate, so the browser stops adjudicating field formats and the
       authenticator is the only judge of a login attempt. The constraint attributes stay in the
       DOM: required still maps to aria-required, maxlength still caps typing, and max still bounds
@@ -95,7 +100,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                                 matchAttributes=matchAttributes profile=profile
                                 honorRequired=honorRequired showRequiredMarkers=showRequiredMarkers
                                 credentialFirst=credentialFirst fieldError=credentialFieldError>
-                                <#if credentialFirst><@credentialField autofocus=true/></#if>
+                                <#if credentialFirst && credentialShown><@credentialField autofocus=true/></#if>
                             </@matchAttributeFields.render>
 
                             <#if credentialFieldError && !structuredCredential>
@@ -123,7 +128,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                         </#if>
                     </#if>
 
-                    <#if !credentialFirst><@credentialField/></#if>
+                    <#if !credentialFirst && credentialShown><@credentialField/></#if>
 
                     <div class="${properties.kcFormGroupClass!} ${properties.kcFormSettingClass!}">
                         <div id="kc-form-options">
@@ -140,7 +145,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                             </#if>
                             </div>
                             <div class="${properties.kcFormOptionsWrapperClass!}">
-                                <#if realm.resetPasswordAllowed>
+                                <#if realm.resetPasswordAllowed && credentialShown>
                                     <span><a href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a></span>
                                 </#if>
                             </div>

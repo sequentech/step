@@ -23,7 +23,8 @@ class LoginTemplateTest {
 
     assertTrue(
         template.contains(
-            "<#assign structuredCredential = ['structured', 'pattern']?seq_contains(realm.attributes['credential-input-policy']!'standard')>"));
+            "<#assign structuredCredential = credentialShown\n"
+                + "    && ['structured', 'pattern']?seq_contains(realm.attributes['credential-input-policy']!'standard')>"));
     assertTrue(template.contains("data-structured-credential"));
     assertTrue(
         template.contains("realm.attributes['credential-input-pattern']!'dddd-dddd-dddd-dddd'"));

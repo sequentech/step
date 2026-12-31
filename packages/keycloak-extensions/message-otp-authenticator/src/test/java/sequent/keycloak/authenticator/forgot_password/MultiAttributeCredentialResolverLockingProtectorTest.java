@@ -48,6 +48,7 @@ import org.keycloak.models.UserProvider;
 import org.keycloak.services.managers.BruteForceProtector;
 import org.keycloak.services.managers.DefaultLockingBruteForceProtector;
 import org.keycloak.sessions.AuthenticationSessionModel;
+import sequent.keycloak.authenticator.forgot_password.MultiAttributeCredentialResolver.LockoutState;
 import sequent.keycloak.authenticator.forgot_password.MultiAttributeCredentialResolver.MatchPolicy;
 import sequent.keycloak.authenticator.forgot_password.MultiAttributeCredentialResolver.Resolution;
 
@@ -215,5 +216,38 @@ class MultiAttributeCredentialResolverLockingProtectorTest {
     rows.put("alice", new Object[] {1, Time.currentTimeMillis() / 1000 - 1});
 
     assertEquals(alice, logIn(request(alice, bob), "alice").authenticatedUser().orElse(null));
+  }
+
+  private Resolution identify(KeycloakSession session) {
+    return MultiAttributeCredentialResolver.resolveIdentifiedUser(
+        session,
+        realm,
+        List.of("dateOfBirth"),
+        DOB,
+        new MultiAttributeCredentialResolver.ThrottleConfig(10, 10, 60),
+        new MultiAttributeCredentialResolver.SourceThrottleConfig(0, 0),
+        null);
+  }
+
+  /** The credential may be checked later in the same request, which must see the current state. */
+  @Test
+  void identification_holdsNoAccountAndAsksNoProviderThatRemembersItsAnswer() {
+    KeycloakSession session = request(alice);
+    UserLoginFailureProvider loginFailures = session.loginFailures();
+
+    assertEquals(alice, identify(session).authenticatedUser().orElse(null));
+
+    assertTrue(userLocks.isEmpty());
+    verify(loginFailures, never()).getUserLoginFailure(any(), any());
+  }
+
+  @Test
+  void identification_lockedInTheDatabase_fails() {
+    rows.put("alice", new Object[] {1, Time.currentTimeMillis() / 1000 + 60});
+
+    Resolution result = identify(request(alice));
+
+    assertTrue(result.authenticatedUser().isEmpty());
+    assertEquals(LockoutState.TEMPORARY, result.lockoutState());
   }
 }
