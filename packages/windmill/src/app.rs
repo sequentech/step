@@ -12,6 +12,7 @@ use crate::services::celery_app::{self as celery_cfg, Queue};
 use crate::services::database::get_hasura_pool;
 use crate::services::monitoring::cadence;
 use crate::services::probe::{setup_probe, AppName};
+use crate::services::rayon_pools::WORKER_STACK_BYTES;
 use crate::services::task_queues::set_up_task_queue_database;
 use crate::services::tasks_semaphore::init_semaphore;
 use anyhow::Context;
@@ -174,7 +175,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rt = Builder::new_multi_thread()
         .enable_all()
         .worker_threads(worker_threads)
-        .thread_stack_size(8 * 1024 * 1024)
+        .thread_stack_size(WORKER_STACK_BYTES)
         .build()?;
 
     // 2) Run your async code on it
