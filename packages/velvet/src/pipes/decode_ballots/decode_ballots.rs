@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::pipes::error::{Error, Result};
-use crate::pipes::pipe_inputs::{PipeInputs, BALLOTS_FILE};
+use crate::pipes::pipe_inputs::{write_json, JsonLayout, PipeInputs, BALLOTS_FILE};
 use crate::pipes::Pipe;
 use num_bigint::BigUint;
 use sequent_core::ballot::Contest;
@@ -15,7 +15,8 @@ use std::io::BufRead;
 use std::path::Path;
 
 use std::str::FromStr;
-use tracing::{instrument, warn};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing::{info, instrument, trace, warn};
 
 use rayon::prelude::*;
 
@@ -94,6 +95,7 @@ impl Pipe for DecodeBallots {
             })
             .collect();
 
+        let areas_without_ballots = AtomicUsize::new(0);
         tasks.par_iter().try_for_each(
             |(election_input, contest_input, area_input)| -> Result<()> {
                 let path_ballots = PipeInputs::build_path(
@@ -104,45 +106,51 @@ impl Pipe for DecodeBallots {
                 )
                 .join(BALLOTS_FILE);
 
-                let res =
-                    DecodeBallots::decode_ballots(path_ballots.as_path(), &contest_input.contest);
-
-                match res {
-                    Ok(decoded_ballots) => {
-                        let mut output_path = PipeInputs::build_path(
-                            self.pipe_inputs
-                                .cli
-                                .output_dir
-                                .join(PipeNameOutputDir::DecodeBallots.as_ref())
-                                .as_path(),
-                            &election_input.id,
-                            Some(&contest_input.id),
-                            Some(&area_input.id),
-                        );
-
-                        fs::create_dir_all(&output_path)?;
-                        output_path.push(OUTPUT_DECODED_BALLOTS_FILE);
-                        let file = File::create(&output_path)
-                            .map_err(|e| Error::FileAccess(output_path.clone(), e))?;
-
-                        serde_json::to_writer(file, &decoded_ballots)?;
-                        Ok(())
-                    }
-                    Err(e) => {
-                        if let Error::FileAccess(file, _) = &e {
-                            warn!(
-                                "[{}] File not found: {} -- Not processed",
-                                PipeName::DecodeBallots.as_ref(),
-                                file.display()
-                            );
-                            Ok(())
-                        } else {
-                            Err(e)
-                        }
-                    }
+                let has_ballots = path_ballots
+                    .try_exists()
+                    .map_err(|e| Error::FileAccess(path_ballots.clone(), e))?;
+                if !has_ballots {
+                    areas_without_ballots.fetch_add(1, Ordering::Relaxed);
+                    trace!(
+                        "[{}] File not found: {} -- Not processed",
+                        PipeName::DecodeBallots.as_ref(),
+                        path_ballots.display()
+                    );
+                    return Ok(());
                 }
+
+                let decoded_ballots =
+                    DecodeBallots::decode_ballots(path_ballots.as_path(), &contest_input.contest)?;
+
+                let mut output_path = PipeInputs::build_path(
+                    self.pipe_inputs
+                        .cli
+                        .output_dir
+                        .join(PipeNameOutputDir::DecodeBallots.as_ref())
+                        .as_path(),
+                    &election_input.id,
+                    Some(&contest_input.id),
+                    Some(&area_input.id),
+                );
+
+                fs::create_dir_all(&output_path)?;
+                output_path.push(OUTPUT_DECODED_BALLOTS_FILE);
+                let file = File::create(&output_path)
+                    .map_err(|e| Error::FileAccess(output_path.clone(), e))?;
+
+                write_json(file, &decoded_ballots, JsonLayout::Compact)
             },
         )?;
+
+        let areas_without_ballots = areas_without_ballots.into_inner();
+        if areas_without_ballots > 0 {
+            info!(
+                "[{}] {} of {} area-contests have no ballots file -- Not processed",
+                PipeName::DecodeBallots.as_ref(),
+                areas_without_ballots,
+                tasks.len()
+            );
+        }
 
         Ok(())
     }

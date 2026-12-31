@@ -26,7 +26,7 @@ use std::cmp;
 use std::collections::HashMap;
 use std::{fs, path::PathBuf};
 use strum_macros::{Display, EnumString};
-use tracing::instrument;
+use tracing::{debug, instrument, trace};
 
 pub struct Tally {
     pub id: CountingAlgType,
@@ -79,6 +79,8 @@ impl Tally {
         let mut res = vec![];
 
         for (f, weight) in files {
+            #[cfg(test)]
+            read_log::record(&f);
             let f = fs::File::open(&f).map_err(|e| PipesError::FileAccess(f, e))?;
             let votes: Vec<DecodedVoteContest> = parse_file(f)?;
             let votes_with_weight: Vec<(DecodedVoteContest, Weight)> =
@@ -431,12 +433,25 @@ pub fn create_tally(
         return Ok(Box::new(Acclaimed::new(contest)));
     }
 
+    // An aggregate of the areas' results reads no ballots.
+    let ballots_files = if matches!(
+        scope_operation,
+        ScopeOperation::Contest(TallyOperation::AggregateResults)
+    ) {
+        vec![]
+    } else {
+        ballots_files
+    };
+
+    // Most areas of a large event have no ballots, so a missing file is
+    // expected and logged at trace level only.
+    let total_files = ballots_files.len();
     let ballots_files: Vec<(PathBuf, Weight)> = ballots_files
-        .iter()
+        .into_iter()
         .filter(|(f, _weight)| {
             let exist = f.exists();
             if !exist {
-                println!(
+                trace!(
                     "[{}] File not found: {} -- Not processed",
                     PipeName::DoTally.as_ref(),
                     f.display()
@@ -444,8 +459,15 @@ pub fn create_tally(
             }
             exist
         })
-        .map(|(p, weight)| (PathBuf::from(p.as_path()), weight.clone()))
         .collect();
+    if ballots_files.len() < total_files {
+        debug!(
+            "[{}] {} of {} ballots files not found -- Not processed",
+            PipeName::DoTally.as_ref(),
+            total_files - ballots_files.len(),
+            total_files
+        );
+    }
 
     let tally = Tally::new(
         contest,
@@ -463,6 +485,33 @@ pub fn create_tally(
         _ => Err(Box::new(Error::TallyTypeNotImplemented(
             tally.id.to_string(),
         ))),
+    }
+}
+
+/// The ballots files tallies read, for tests to count.
+#[cfg(test)]
+pub(crate) mod read_log {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static READS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(crate) fn record(path: &Path) {
+        READS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(path.to_path_buf());
+    }
+
+    /// Every read of a file below `root`, in no particular order.
+    pub(crate) fn reads_under(root: &Path) -> Vec<PathBuf> {
+        READS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|path| path.starts_with(root))
+            .cloned()
+            .collect()
     }
 }
 
