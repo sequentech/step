@@ -7,7 +7,7 @@ use crate::postgres::tally_provenance::{
     bound_tally, get_document_tally_bindings, LEGACY_TALLY_POLICY,
 };
 use crate::services::ceremonies::velvet_tally::generate_initial_state;
-use crate::services::compress::extract_archive_to_temp_dir;
+use crate::services::compress::extract_tar_entry_to_temp_dir;
 use crate::services::consolidation::create_transmission_package_service::download_results_event_tar_gz_to_file;
 use crate::services::database::get_hasura_pool;
 use crate::services::documents::{
@@ -31,9 +31,13 @@ use sequent_core::temp_path::write_into_named_temp_file;
 use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
 use sequent_core::util::path::change_file_extension;
 use std::io::{Read, Seek};
+use std::path::Path;
 use tracing::instrument;
 use velvet::config::generate_reports::PipeConfigGenerateReports;
 use velvet::pipes::pipe_name::PipeName;
+
+/// The velvet configuration in a tally's working folder and archive.
+const VELVET_CONFIG_FILE: &str = "velvet-config.json";
 
 /// The PDF options of the tally that created results event
 /// `results_event_id`, from that results event's own archive: never from a
@@ -53,13 +57,17 @@ pub async fn get_results_event_pdf_config(
     )
     .await?;
 
-    let tally_path = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+    // Only the velvet configuration is read: extract just that file rather
+    // than the whole tally, and remove both when done.
+    let tally_config_dir =
+        extract_tar_entry_to_temp_dir(tar_gz_file.path(), Path::new(VELVET_CONFIG_FILE))?;
+    drop(tar_gz_file);
 
-    tally_pdf_options(&tally_path.into_path())
+    tally_pdf_options(tally_config_dir.path())
 }
 
 /// The PDF options of the tally whose working folder is `tally_path`.
-pub fn tally_pdf_options(tally_path: &std::path::Path) -> Result<Option<PrintToPdfOptions>> {
+pub fn tally_pdf_options(tally_path: &Path) -> Result<Option<PrintToPdfOptions>> {
     let state = generate_initial_state(&tally_path.to_path_buf(), "decode-ballots")?;
 
     let pipe = state

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The task-execution adapters that open their own connection instead of
-//! taking a transaction, the maintenance task and the ballot box's entry
-//! points. They use the process-wide
+//! taking a transaction, the maintenance task, the ballot box's entry
+//! points and the post-tally task. They use the process-wide
 //! pools of `get_hasura_pool` and `get_keycloak_pool`, which read
 //! `HASURA_DB__*` and `KEYCLOAK_DB__*` once, on first use. This test binary
 //! points both at the fixture database before that first use, restores the
@@ -32,7 +32,9 @@ use windmill::postgres::{maintenance, tasks_execution};
 use windmill::services::cast_ballot::{try_cast_ballot, CastBallotInput};
 use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::insert_cast_vote::CastVoteError;
+use windmill::services::pg_lock::PgLock;
 use windmill::services::receive_ballot::{try_receive_ballot, ReceiveBallotInput};
+use windmill::tasks::post_tally::post_tally_task_impl;
 
 static FIXTURE: OnceCell<Pool> = OnceCell::const_new();
 
@@ -761,6 +763,309 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
         .await;
 
         assert!(matches!(refused, Err(CastVoteError::AreaNotFound)));
+    })
+}
+
+/// A committed tally session as the tally leaves it for post-tally: its
+/// recorded results event, that results event's SQLite and one execution.
+/// There is no object storage here, so a run that got to download or upload
+/// a file would fail.
+struct Tallied {
+    tenant: String,
+    event: String,
+    session: String,
+    results: String,
+    lock_key: String,
+}
+
+impl Tallied {
+    /// `configuration` and `annotations` are the session's; `run_reason` is
+    /// its execution's.
+    async fn new(ids: Ids, configuration: Value, annotations: Value, run_reason: &str) -> Tallied {
+        let tallied = Tallied {
+            tenant: ids.id(1),
+            event: ids.id(2),
+            session: ids.id(3),
+            results: ids.id(4),
+            lock_key: format!("post-tally-{}", ids.id(3)),
+        };
+        let (post, keys_ceremony, sqlite) = (ids.id(5), ids.id(6), ids.id(7));
+        let mut client = fixture().await.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        transaction
+            .batch_execute(&format!(
+                "INSERT INTO sequent_backend.tenant (id, slug) VALUES ('{tenant}', '{tenant}');
+                 INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol)
+                 VALUES ('{event}', '{tenant}', 'RSA256');
+                 INSERT INTO sequent_backend.keys_ceremony
+                     (id, tenant_id, election_event_id, trustee_ids, threshold)
+                 VALUES ('{keys_ceremony}', '{tenant}', '{event}', '{{}}', 1);
+                 INSERT INTO sequent_backend.results_event (id, tenant_id, election_event_id)
+                 VALUES ('{results}', '{tenant}', '{event}');
+                 INSERT INTO sequent_backend.tally_results_provenance
+                     (tenant_id, election_event_id, results_event_id, tally_session_id, election_ids)
+                 VALUES ('{tenant}', '{event}', '{results}', '{session}', '{{{post}}}');
+                 INSERT INTO sequent_backend.document (id, tenant_id, election_event_id, name)
+                 VALUES ('{sqlite}', '{tenant}', '{event}', 'results.db');
+                 INSERT INTO sequent_backend.tally_document_provenance
+                     (document_id, tenant_id, election_event_id, results_event_id, kind)
+                 VALUES ('{sqlite}', '{tenant}', '{event}', '{results}', 'sqlite');",
+                tenant = tallied.tenant,
+                event = tallied.event,
+                session = tallied.session,
+                results = tallied.results,
+            ))
+            .await
+            .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO sequent_backend.tally_session
+                     (id, tenant_id, election_event_id, keys_ceremony_id, threshold,
+                      configuration, annotations)
+                 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text::uuid, 1, $5, $6)",
+                &[
+                    &tallied.session,
+                    &tallied.tenant,
+                    &tallied.event,
+                    &keys_ceremony,
+                    &configuration,
+                    &annotations,
+                ],
+            )
+            .await
+            .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO sequent_backend.tally_session_execution
+                     (tenant_id, election_event_id, tally_session_id, results_event_id,
+                      current_message_id, run_reason)
+                 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text::uuid, 0, $5)",
+                &[
+                    &tallied.tenant,
+                    &tallied.event,
+                    &tallied.session,
+                    &tallied.results,
+                    &run_reason,
+                ],
+            )
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        tallied
+    }
+
+    async fn lock(&self) -> PgLock {
+        let a_minute_from_now = chrono::Local::now() + chrono::Duration::minutes(1);
+        PgLock::acquire(
+            self.lock_key.clone(),
+            "this run".to_string(),
+            a_minute_from_now,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Runs post-tally of `results_event_id` holding its lock.
+    async fn post_tally(&self, results_event_id: Option<String>) -> Result<(), String> {
+        let lock = self.lock().await;
+        let run = self.post_tally_with(results_event_id, lock.clone()).await;
+        lock.release().await.unwrap();
+        run
+    }
+
+    async fn post_tally_with(
+        &self,
+        results_event_id: Option<String>,
+        lock: PgLock,
+    ) -> Result<(), String> {
+        post_tally_task_impl(
+            self.tenant.clone(),
+            self.event.clone(),
+            self.session.clone(),
+            results_event_id,
+            lock,
+        )
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// The session's annotations, and how many executions and files its
+    /// event has.
+    async fn state(&self) -> (Value, i64, i64) {
+        let row = fixture()
+            .await
+            .get()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT s.annotations,
+                        (SELECT count(*) FROM sequent_backend.tally_session_execution e
+                         WHERE e.tally_session_id = s.id),
+                        (SELECT count(*) FROM sequent_backend.document d
+                         WHERE d.election_event_id = s.election_event_id)
+                 FROM sequent_backend.tally_session s WHERE s.id = $1::text::uuid",
+                &[&self.session],
+            )
+            .await
+            .unwrap();
+        (row.get(0), row.get(1), row.get(2))
+    }
+
+    async fn delete(self) {
+        fixture()
+            .await
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(&format!(
+                "DELETE FROM sequent_backend.tally_session_execution WHERE tenant_id = '{tenant}';
+                 DELETE FROM sequent_backend.tally_session WHERE tenant_id = '{tenant}';
+                 DELETE FROM sequent_backend.keys_ceremony WHERE tenant_id = '{tenant}';
+                 DELETE FROM sequent_backend.results_event WHERE tenant_id = '{tenant}';
+                 DELETE FROM sequent_backend.document WHERE tenant_id = '{tenant}';
+                 DELETE FROM sequent_backend.election_event WHERE tenant_id = '{tenant}';
+                 DELETE FROM sequent_backend.tenant WHERE id = '{tenant}';",
+                tenant = self.tenant,
+            ))
+            .await
+            .unwrap();
+    }
+}
+
+fn without_pdfs() -> Value {
+    json!({"tally_pdf_policy": "disabled"})
+}
+
+/// What the tally writes when it completes a session.
+fn pending() -> Value {
+    json!({"is_post_task_completed": false, "operator": "kept"})
+}
+
+#[test]
+fn post_tally_without_pdfs_only_completes_its_session() {
+    run(async {
+        let tallied = Tallied::new(ids!(), without_pdfs(), pending(), "NORMAL").await;
+
+        tallied
+            .post_tally(Some(tallied.results.clone()))
+            .await
+            .unwrap();
+
+        let completed = json!({"is_post_task_completed": true, "operator": "kept"});
+        assert_eq!(tallied.state().await, (completed, 1, 1));
+        tallied.delete().await;
+    })
+}
+
+#[test]
+fn post_tally_of_a_completed_session_does_nothing() {
+    run(async {
+        let completed = json!({"is_post_task_completed": true});
+        let tallied = Tallied::new(ids!(), json!({}), completed.clone(), "NORMAL").await;
+
+        tallied
+            .post_tally(Some(tallied.results.clone()))
+            .await
+            .unwrap();
+
+        assert_eq!(tallied.state().await, (completed, 1, 1));
+        tallied.delete().await;
+    })
+}
+
+#[test]
+fn post_tally_leaves_a_session_with_a_recount_pending() {
+    run(async {
+        let tallied = Tallied::new(ids!(), without_pdfs(), pending(), "RECOUNT").await;
+
+        tallied
+            .post_tally(Some(tallied.results.clone()))
+            .await
+            .unwrap();
+
+        assert_eq!(tallied.state().await, (pending(), 1, 1));
+        tallied.delete().await;
+    })
+}
+
+#[test]
+fn post_tally_commits_nothing_after_another_run_took_its_lock_over() {
+    run(async {
+        let tallied = Tallied::new(ids!(), without_pdfs(), pending(), "NORMAL").await;
+        let lock = tallied.lock().await;
+        fixture()
+            .await
+            .get()
+            .await
+            .unwrap()
+            .execute(
+                "UPDATE sequent_backend.lock SET value = 'another run' WHERE key = $1",
+                &[&tallied.lock_key],
+            )
+            .await
+            .unwrap();
+
+        let error = tallied
+            .post_tally_with(Some(tallied.results.clone()), lock)
+            .await
+            .unwrap_err();
+
+        assert!(
+            error.contains("is no longer held by this task; another run took it over"),
+            "{error}"
+        );
+        assert_eq!(tallied.state().await, (pending(), 1, 1));
+        tallied.delete().await;
+    })
+}
+
+#[test]
+fn post_tally_fails_for_a_task_that_names_no_results_event() {
+    run(async {
+        let tallied = Tallied::new(ids!(), without_pdfs(), pending(), "NORMAL").await;
+
+        let error = tallied.post_tally(None).await.unwrap_err();
+
+        assert!(
+            error.contains("Post-tally refused: the task names no results event"),
+            "{error}"
+        );
+        assert_eq!(tallied.state().await, (pending(), 1, 1));
+        tallied.delete().await;
+    })
+}
+
+#[test]
+fn post_tally_of_a_superseded_results_event_does_nothing() {
+    run(async {
+        let tallied = Tallied::new(ids!(), without_pdfs(), pending(), "NORMAL").await;
+        let older = tallied.results.replace("-4000-8000-", "-4000-9000-");
+        fixture()
+            .await
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(&format!(
+                "INSERT INTO sequent_backend.results_event (id, tenant_id, election_event_id)
+                 VALUES ('{older}', '{tenant}', '{event}');
+                 INSERT INTO sequent_backend.tally_results_provenance
+                     (tenant_id, election_event_id, results_event_id, tally_session_id,
+                      election_ids, created_at)
+                 SELECT tenant_id, election_event_id, '{older}', tally_session_id,
+                        election_ids, created_at - interval '1 hour'
+                 FROM sequent_backend.tally_results_provenance
+                 WHERE results_event_id = '{results}';",
+                tenant = tallied.tenant,
+                event = tallied.event,
+                results = tallied.results,
+            ))
+            .await
+            .unwrap();
+
+        tallied.post_tally(Some(older)).await.unwrap();
+
+        assert_eq!(tallied.state().await, (pending(), 1, 1));
+        tallied.delete().await;
     })
 }
 

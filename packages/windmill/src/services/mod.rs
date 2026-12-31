@@ -55,6 +55,7 @@ pub mod ess_xml_converter;
 pub mod event_list;
 pub mod export;
 pub mod external;
+pub mod file_content;
 pub mod folders;
 pub mod generate_preview_url;
 pub mod google_meet;

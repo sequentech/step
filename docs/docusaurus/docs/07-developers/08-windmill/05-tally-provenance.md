@@ -106,6 +106,11 @@ only:
   anything. Such tasks expire 15 seconds after they are queued, and the board queues the session
   again, now with its results event.
 
+Two more cases write no files. A task that starts after another one completed the session's
+post-tally is skipped. When the tally session's configuration disables PDFs (`TallyPdfPolicy`), the
+tally has already stored and recorded every file it made, so post-tally reads none, adds no archive
+and no execution, and only marks itself as completed in the session.
+
 A newer execution that admin-user inserts, or an edited one, never changes the results event or the
 SQLite post-tally reads: the execution rows are read only to skip a run whose execution head
 changed, and to copy their own editable fields into the execution post-tally adds.
