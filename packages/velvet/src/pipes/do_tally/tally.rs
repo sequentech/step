@@ -302,7 +302,7 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
     let blank_votes = BlankVotes::new(0, content.total_blank_votes.unwrap_or(0));
     let count_blank = blank_votes.total();
 
-    let candidate_results = content
+    let mut candidate_results = content
         .candidate_results
         .values()
         .map(|candidate| -> Result<CandidateResult> {
@@ -321,6 +321,14 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             })
         })
         .collect::<Result<Vec<CandidateResult>>>()?;
+    // The sheet's candidates come in the order of a hash map. The contest's
+    // order is the same on every run.
+    candidate_results.sort_by_cached_key(|candidate_result| {
+        contest
+            .candidates
+            .iter()
+            .position(|candidate| candidate.id == candidate_result.candidate.id)
+    });
 
     // Every candidate count is added up again when the results aggregate.
     checked_count_sum(
@@ -731,6 +739,46 @@ mod tests {
         let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
 
         assert_eq!(result.total_valid_votes, 3);
+    }
+
+    #[test]
+    fn process_tally_sheet_lists_candidates_in_the_order_of_the_contest() {
+        let ids: Vec<String> = (0..20)
+            .map(|number| format!("{}", number * 7 % 20))
+            .collect();
+        let contest = Contest {
+            id: "contest".to_string(),
+            candidates: ids
+                .iter()
+                .map(|id| Candidate {
+                    id: id.clone(),
+                    ..Candidate::default()
+                })
+                .collect(),
+            ..Contest::default()
+        };
+        let mut sheet = tally_sheet(20, 0);
+        sheet.content.as_mut().unwrap().candidate_results = ids
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    CandidateResults {
+                        candidate_id: id.clone(),
+                        total_votes: Some(1),
+                    },
+                )
+            })
+            .collect();
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        let listed: Vec<String> = result
+            .candidate_result
+            .into_iter()
+            .map(|candidate_result| candidate_result.candidate.id)
+            .collect();
+        assert_eq!(listed, ids);
     }
 
     #[test]
