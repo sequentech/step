@@ -43,6 +43,7 @@ class InterpolateHtmlPlugin {
 }
 
 module.exports = function (env, argv) {
+    const isProduction = argv.mode === "production"
     return withPortalDevelopment(__dirname, {
         mode: argv.mode,
         entry: {
@@ -57,7 +58,16 @@ module.exports = function (env, argv) {
             ),
         },
         output: {
-            filename: "[name].js",
+            // Production files carry a content hash and live under assets/,
+            // so nginx can mark them immutable (see ../default.conf) and a
+            // deploy can never be served a stale cached bundle. The worker
+            // entries keep their name: they are loaded by a fixed URL.
+            filename: (pathData) =>
+                isProduction && pathData.chunk.name === "index"
+                    ? "assets/[name].[contenthash].js"
+                    : "[name].js",
+            chunkFilename: isProduction ? "assets/[name].[contenthash].js" : "[name].chunk.js",
+            assetModuleFilename: "assets/[hash][ext][query]",
             path: path.resolve(__dirname, "dist"),
             publicPath: "/", // Set to empty string to ensure correct base path
             clean: true,
