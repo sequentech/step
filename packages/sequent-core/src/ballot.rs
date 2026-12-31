@@ -1385,6 +1385,27 @@ pub struct ElectionEventPresentation {
     pub voting_portal_datetime_format: Option<VotingPortalDateTimeFormat>,
     #[borsh(skip)]
     pub batch_anonymity_policy: Option<BatchAnonymityPolicy>,
+    /// Whether the tally converts its reports to PDF; missing means it does,
+    /// as before this field existed. Skipped in Borsh so that published ballot
+    /// styles keep their hashes, and not written when unset, so re-serialized
+    /// events don't gain the key.
+    #[borsh(skip)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_tally_pdf_policy"
+    )]
+    pub tally_pdf_policy: Option<TallyPdfPolicy>,
+    /// Which reports the tally renders; missing means all of them, as before
+    /// this field existed. Skipped in Borsh and when unset, as
+    /// `tally_pdf_policy` is.
+    #[borsh(skip)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_tally_reports_policy"
+    )]
+    pub tally_reports_policy: Option<TallyReportsPolicy>,
     /// Skipped by Borsh for the reason `Contest::is_acclaimed` is: one more
     /// positional field would change `ballot_style_hash` for every election.
     #[borsh(skip)]
@@ -3655,6 +3676,88 @@ pub enum DelegatedVotingPolicy {
     ENABLED,
 }
 
+/// Whether the tally converts its HTML reports to PDF once it finishes.
+/// Events with many areas produce one report per area and contest, and
+/// rendering each one in a browser can take longer than the tally itself.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum TallyPdfPolicy {
+    #[default]
+    #[strum(serialize = "enabled")]
+    #[serde(rename = "enabled")]
+    ENABLED,
+    #[strum(serialize = "disabled")]
+    #[serde(rename = "disabled")]
+    DISABLED,
+}
+
+/// Reads the policy without failing the whole presentation or tally
+/// configuration: a value this version doesn't know uses the default.
+pub fn deserialize_lenient_tally_pdf_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyPdfPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// Which reports the tally renders. Events with many areas produce one
+/// report per area and contest, plus one per area, and rendering and
+/// storing them all can take longer than the tally itself.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum TallyReportsPolicy {
+    #[default]
+    #[strum(serialize = "all")]
+    #[serde(rename = "all")]
+    ALL,
+    /// Only the per-contest and per-election reports; no report for any
+    /// area, contest within an area, or all areas together.
+    #[strum(serialize = "no-area-reports")]
+    #[serde(rename = "no-area-reports")]
+    NO_AREA_REPORTS,
+}
+
+/// Reads the policy without failing the whole presentation: a value this
+/// version doesn't know uses the default.
+pub fn deserialize_lenient_tally_reports_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyReportsPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
 /// What extracting the ballots for a tally does with a contest area batch
 /// whose decrypted votes would not stay hidden among others: one holding the
 /// ballots of fewer than `MIN_WEIGHT_BATCH_ANONYMITY` voters, or one that
@@ -4154,6 +4257,117 @@ mod presentation_borsh_compat_tests {
             ..ElectionEventPresentation::default()
         };
         assert_eq!(borsh::to_vec(&event_with_policy).unwrap(), event_bytes);
+    }
+}
+
+#[cfg(test)]
+mod tally_pdf_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_tally_pdf_policy() {
+        for (code, policy) in [
+            ("enabled", TallyPdfPolicy::ENABLED),
+            ("disabled", TallyPdfPolicy::DISABLED),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({ "tally_pdf_policy": code }))
+                    .unwrap();
+            assert_eq!(presentation.tally_pdf_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_pdf_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_pdf_policy": null}),
+            json!({"tally_pdf_policy": "a-newer-policy"}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_pdf_policy, None);
+        }
+    }
+
+    #[test]
+    fn pdfs_are_converted_by_default() {
+        assert_eq!(TallyPdfPolicy::default(), TallyPdfPolicy::ENABLED);
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_pdf_policy: Some(TallyPdfPolicy::DISABLED),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tally_reports_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_tally_reports_policy() {
+        for (code, policy) in [
+            ("all", TallyReportsPolicy::ALL),
+            ("no-area-reports", TallyReportsPolicy::NO_AREA_REPORTS),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({ "tally_reports_policy": code }))
+                    .unwrap();
+            assert_eq!(presentation.tally_reports_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_reports_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_reports_policy": null}),
+            json!({"tally_reports_policy": "a-newer-policy"}),
+            json!({"tally_reports_policy": 1}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_reports_policy, None);
+        }
+    }
+
+    #[test]
+    fn all_reports_are_rendered_by_default() {
+        assert_eq!(TallyReportsPolicy::default(), TallyReportsPolicy::ALL);
+    }
+
+    #[test]
+    fn the_policy_reads_from_its_code() {
+        assert_eq!(
+            "no-area-reports".parse::<TallyReportsPolicy>().unwrap(),
+            TallyReportsPolicy::NO_AREA_REPORTS
+        );
+        assert_eq!(TallyReportsPolicy::ALL.to_string(), "all");
+        assert!("none".parse::<TallyReportsPolicy>().is_err());
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_reports_policy: Some(TallyReportsPolicy::NO_AREA_REPORTS),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
     }
 }
 

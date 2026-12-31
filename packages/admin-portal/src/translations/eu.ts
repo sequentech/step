@@ -1920,6 +1920,17 @@ const basqueTranslation: TranslationType = {
                         public: "Gertaeraren identifikatzaileak dituen edonork deskarga dezake, saioa hasi gabe; boto bakoitza nola zenbatu den erakusten du.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Zenbaketaren txostenak PDF bihurtu",
+                    options: {enabled: "Bihurtu", disabled: "Ez bihurtu"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Zenbaketaren txostenak",
+                    options: {
+                        "all": "Txosten guztiak",
+                        "no-area-reports": "Eremuko txostenik gabe",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Deskodetutako boto-paperak emaitzen datu-basean sartu",
                     options: {"included": "Sartu", "not-included": "Ez sartu"},

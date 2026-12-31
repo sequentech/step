@@ -291,6 +291,8 @@ test("saves ballot design, channel, language and advanced policy choices in one 
     await page.getByRole("button", {name: "Advanced Configurations", exact: true}).click()
     await choose(page, /^Contest encryption policy/, "Multiple Contests")
     await choose(page, /^Include decoded ballots/, "Include")
+    await choose(page, /^Convert tally reports to PDF/, "Don't convert")
+    await choose(page, /^Tally reports/, "Without area reports")
     await choose(page, /^Keys\/Tally Ceremonies Policy/, "Allow Automatic Ceremonies")
     await choose(page, /^Weighted Voting Policy/, "Weighted Voting for Areas")
     await choose(page, /^Delegated Voting Policy/, "Enabled")
@@ -338,6 +340,8 @@ test("saves ballot design, channel, language and advanced policy choices in one 
                 automatic_recount_policy: "enabled",
                 contest_encryption_policy: "multiple-contests",
                 decoded_ballot_inclusion_policy: "included",
+                tally_pdf_policy: "disabled",
+                tally_reports_policy: "no-area-reports",
                 ceremonies_policy: "automated-ceremonies",
                 weighted_voting_policy: "areas-weighted-voting",
                 delegated_voting_policy: "enabled",

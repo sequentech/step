@@ -7,7 +7,7 @@ use crate::adapters::memory::clock::SequentialIds;
 use crate::adapters::memory::tally_ceremony::{InMemoryTallyCeremony, TallyAuditEntry, TallyCall};
 use sequent_core::ballot::{
     BatchAnonymityPolicy, Contest as SequentContest, DecodedBallotsInclusionPolicy,
-    DelegatedVotingPolicy,
+    DelegatedVotingPolicy, TallyPdfPolicy, TallyReportsPolicy,
 };
 use sequent_core::types::hasura::core::{Area, TallySessionContest, TallySheet};
 use sequent_core::types::tally_sheets::TallySheetStatus;
@@ -371,6 +371,8 @@ async fn the_session_configuration_takes_its_policies_from_the_event() {
         "decoded_ballot_inclusion_policy": "included",
         "delegated_voting_policy": "enabled",
         "weighted_voting_policy": "areas-weighted-voting",
+        "tally_pdf_policy": "disabled",
+        "tally_reports_policy": "no-area-reports",
     }));
     let permission_labels = vec![];
     create_tally_ceremony_with(
@@ -408,6 +410,8 @@ async fn the_session_configuration_takes_its_policies_from_the_event() {
             consolidated_report_policy: None,
             weighted_voting_policy: Some(WeightedVotingPolicy::AREAS_WEIGHTED_VOTING),
             batch_anonymity_policy: Some(BatchAnonymityPolicy::WARN),
+            tally_pdf_policy: Some(TallyPdfPolicy::DISABLED),
+            tally_reports_policy: Some(TallyReportsPolicy::NO_AREA_REPORTS),
         })
     );
 }

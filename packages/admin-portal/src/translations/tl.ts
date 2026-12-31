@@ -1946,6 +1946,17 @@ const tagalogTranslation: TranslationType = {
                         public: "Sinumang may mga id ng event ay makakapag-download nito nang hindi nagsa-sign in; ipinapakita nito kung paano binilang ang bawat balota.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "I-convert sa PDF ang mga ulat ng bilangan",
+                    options: {enabled: "I-convert", disabled: "Huwag i-convert"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Mga ulat ng tally",
+                    options: {
+                        "all": "Lahat ng ulat",
+                        "no-area-reports": "Walang ulat bawat area",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Isama ang mga na-decode na balota sa database ng mga resulta",
                     options: {"included": "Isama", "not-included": "Huwag isama"},

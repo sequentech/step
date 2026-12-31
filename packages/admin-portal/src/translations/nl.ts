@@ -1937,6 +1937,17 @@ const dutchTranslation: TranslationType = {
                         public: "Iedereen met de id's van het evenement kan het downloaden, zonder in te loggen; het toont hoe elk stembiljet is geteld.",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Telrapporten naar PDF omzetten",
+                    options: {enabled: "Omzetten", disabled: "Niet omzetten"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Telrapporten",
+                    options: {
+                        "all": "Alle rapporten",
+                        "no-area-reports": "Zonder rapporten per gebied",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Gedecodeerde stembiljetten opnemen in de resultaten database",
                     options: {"included": "Opnemen", "not-included": "Niet opnemen"},

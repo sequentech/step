@@ -103,6 +103,16 @@ export enum EElectionEventDecodedBallots {
     NOT_INCLUDED = "not-included",
 }
 
+export enum EElectionEventTallyPdfPolicy {
+    ENABLED = "enabled",
+    DISABLED = "disabled",
+}
+
+export enum EElectionEventTallyReportsPolicy {
+    ALL = "all",
+    NO_AREA_REPORTS = "no-area-reports",
+}
+
 export enum EElectionEventContestEncryptionPolicy {
     MULTIPLE_CONTESTS = "multiple-contests",
     SINGLE_CONTEST = "single-contest",
@@ -314,6 +324,10 @@ export interface IElectionEventPresentation {
     delegated_voting_policy: EElectionEventDelegatedVotingPolicy
     voting_portal_datetime_format?: VotingPortalDateTimeFormat
     batch_anonymity_policy?: EElectionEventBatchAnonymityPolicy
+    /** Unset means enabled. */
+    tally_pdf_policy?: EElectionEventTallyPdfPolicy
+    /** Unset means all. */
+    tally_reports_policy?: EElectionEventTallyReportsPolicy
     receipts?: IReceiptsPresentation
     voter_accessibility_settings_policy?: EVoterAccessibilitySettingsPolicy
     audio_instructions_policy?: EAudioInstructionsPolicy
