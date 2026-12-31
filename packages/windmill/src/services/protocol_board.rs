@@ -11,13 +11,14 @@ use deadpool_postgres::Transaction;
 use protocol_board::{
     encode_manager_key, parse_manager_key, tally_transition, transition, BoardHandle, BoardManager,
     BoardName, BoardService, CeremonyState, DkgBoard, PlatformEvent, SignedBallots,
-    SignedConfiguration, TallyEvent, TallySessionState, Timestamps,
+    SignedConfiguration, TallyEvent, TallySessionState, TallyView, Timestamps,
 };
+use rayon::prelude::*;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::date::{get_now_utc_unix_ms, ISO8601};
 use sequent_core::types::ceremonies::{TallyExecutionStatus, TallySessionDocuments};
 use sequent_core::types::hasura::core::ProtocolBoard;
-use tracing::instrument;
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 
 use crate::postgres::keys_ceremony::{
@@ -32,8 +33,16 @@ use crate::postgres::tally_session::{
 use crate::postgres::tally_session_execution::{
     get_last_tally_session_execution, insert_tally_session_execution,
 };
+use crate::services::bounded_tasks::run_in_order_bounded;
+use crate::services::celery_app::get_worker_threads;
 use crate::services::ceremonies::tally_ceremony::get_tally_ceremony_status;
+use crate::services::cpu_bound::{run_in_place_cpu_bound, spawn_cpu_bound};
 use crate::services::vault;
+
+/// How many tally boards are read at once for each worker thread. Reading a
+/// board is mostly waiting for the board service, which serves its messages
+/// one by one.
+const BOARD_READS_PER_THREAD: usize = 4;
 
 /// The board service, for the boards of one run of a task to share its
 /// connections.
@@ -203,6 +212,30 @@ pub async fn load_manager(
         .with_context(|| format!("the protocol manager key of board {board}"))
 }
 
+/// A tally board as its row records it.
+#[derive(Debug, Clone)]
+pub struct RecordedTallyBoard {
+    pub batch: i64,
+    pub name: BoardName,
+    /// The `Ballots` message the board has to carry.
+    pub ballots: SignedBallots,
+}
+
+impl RecordedTallyBoard {
+    fn parse(row: &ProtocolBoard, configuration: &SignedConfiguration) -> Result<Self> {
+        let ballots = SignedBallots::parse(&row.manager_message, configuration)
+            .with_context(|| format!("board {} stores an unreadable Ballots message", row.name))?;
+        let tally = row
+            .as_tally()?
+            .ok_or_else(|| anyhow!("board {} is not a tally board", row.name))?;
+        Ok(Self {
+            batch: tally.batch,
+            name: BoardName::parse(&row.name)?,
+            ballots,
+        })
+    }
+}
+
 /// The tally boards of a session, by batch, each with the `Ballots` message
 /// its row stores.
 #[instrument(err, skip(hasura_transaction, configuration))]
@@ -212,21 +245,81 @@ pub async fn load_tally_boards(
     election_event_id: &str,
     tally_session_id: &str,
     configuration: &SignedConfiguration,
-) -> Result<Vec<(ProtocolBoard, SignedBallots)>> {
-    get_tally_boards_by_session(
+) -> Result<Vec<RecordedTallyBoard>> {
+    let rows = get_tally_boards_by_session(
         hasura_transaction,
         tenant_id,
         election_event_id,
         tally_session_id,
     )
-    .await?
-    .into_iter()
-    .map(|row| {
-        let ballots = SignedBallots::parse(&row.manager_message, configuration)
-            .with_context(|| format!("board {} stores an unreadable Ballots message", row.name))?;
-        Ok((row, ballots))
+    .await?;
+    let configuration = configuration.clone();
+    let boards: Vec<Result<RecordedTallyBoard>> = spawn_cpu_bound(move || {
+        rows.into_par_iter()
+            .map(|row| RecordedTallyBoard::parse(&row, &configuration))
+            .collect()
     })
-    .collect()
+    .await?;
+    // The first error by batch, however many rows were being read.
+    boards.into_iter().collect()
+}
+
+/// The reading of every one of `boards`, tally boards of `parent`, in their
+/// order. The recorded `Ballots` message of each board that doesn't carry it
+/// is posted.
+///
+/// `None` on an outage. Some boards may have got their message by then; the
+/// next reading finds it there.
+#[instrument(skip_all, fields(parent = %parent.name, boards = boards.len()), err)]
+pub async fn read_and_publish_tally_boards(
+    parent: &DkgBoard,
+    boards: &[RecordedTallyBoard],
+) -> Result<Option<Vec<TallyView>>> {
+    let service = board_service()?;
+    let parent_handle = service.board(parent.name.clone());
+    // By position, because the compiler can't tell that an iterator over
+    // references is `Send`, as the tally task has to be.
+    let readings = (0..boards.len()).map(|index| {
+        let board = &boards[index];
+        let handle = service.board(board.name.clone());
+        let parent_handle = &parent_handle;
+        async move {
+            read_and_publish_tally_board(parent, parent_handle, board, &handle)
+                .await
+                .map_err(|error| (&board.name, error))
+        }
+    });
+    let limit = BOARD_READS_PER_THREAD * get_worker_threads();
+    match run_in_order_bounded(readings, limit).await {
+        Ok(views) => Ok(Some(views)),
+        Err((name, error)) => {
+            warn!("board {name} is not reachable: {error:#}");
+            Ok(None)
+        }
+    }
+}
+
+async fn read_and_publish_tally_board(
+    parent: &DkgBoard,
+    parent_handle: &BoardHandle,
+    board: &RecordedTallyBoard,
+    handle: &BoardHandle,
+) -> Result<TallyView> {
+    let view = handle
+        .fetch_tally_status(parent_handle, &parent.configuration, &board.ballots)
+        .await?;
+    match &view {
+        TallyView::BallotsPending => {
+            handle.publish_ballots(&board.ballots).await?;
+            info!("posted the Ballots message of board {}", board.name);
+        }
+        TallyView::BallotsPosted
+        | TallyView::Mixing
+        | TallyView::Decrypting
+        | TallyView::Decrypted { .. }
+        | TallyView::Unusable { .. } => {}
+    }
+    Ok(view)
 }
 
 /// Apply one event to a tally session, inside `hasura_transaction`.
@@ -254,7 +347,7 @@ pub async fn apply_tally_event(
         tally_session_id,
     )
     .await?;
-    let head = get_last_tally_session_execution(
+    let mut head = get_last_tally_session_execution(
         hasura_transaction,
         tenant_id,
         election_event_id,
@@ -269,12 +362,13 @@ pub async fn apply_tally_event(
         .ok_or_else(|| anyhow!("tally session {tally_session_id} has no execution status"))?
         .parse::<TallyExecutionStatus>()
         .with_context(unreadable)?;
-    let state = TallySessionState::new(
-        execution,
-        get_tally_ceremony_status(head.status.clone()).with_context(unreadable)?,
-    );
-
-    let next = tally_transition(&state, event, &ceremony_now());
+    // The status names every board of the session.
+    let (state, next) = run_in_place_cpu_bound(|| {
+        let status = get_tally_ceremony_status(head.status.take()).with_context(unreadable)?;
+        let state = TallySessionState::new(execution, status);
+        let next = tally_transition(&state, event, &ceremony_now());
+        anyhow::Ok((state, next))
+    })?;
     if next == state {
         return Ok(state);
     }

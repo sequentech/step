@@ -61,7 +61,8 @@ use crate::services::pg_lock::{
     run_while_held, LeaseKeeper, LeaseOutcome, PgLock, DEFAULT_LEASE_SECONDS,
 };
 use crate::services::protocol_board::{
-    apply_tally_event, board_handle, load_dkg_board_row, load_manager, load_tally_boards,
+    apply_tally_event, load_dkg_board_row, load_manager, load_tally_boards,
+    read_and_publish_tally_boards,
 };
 use crate::services::reports::electoral_results::ElectoralResults;
 use crate::services::reports::initialization::InitializationTemplate;
@@ -945,11 +946,11 @@ async fn read_tally_boards(
         .into_iter()
         .map(|trustee| trustee.name)
         .collect();
-    if let Some((_, first)) = boards.first() {
-        let quorum = first.quorum_names(&committee_names)?;
-        for (_, ballots) in &boards {
+    if let Some(first) = boards.first() {
+        let quorum = first.ballots.quorum_names(&committee_names)?;
+        for board in &boards {
             anyhow::ensure!(
-                ballots.quorum_names(&committee_names)? == quorum,
+                board.ballots.quorum_names(&committee_names)? == quorum,
                 "tally boards have different selected quorums"
             );
         }
@@ -962,47 +963,15 @@ async fn read_tally_boards(
         )
         .await?;
     }
-    let parent = board_handle(&dkg.name)?;
+    let Some(views) = read_and_publish_tally_boards(dkg, &boards).await? else {
+        // Nothing is written on an outage: the next beat tries again.
+        return Ok(None);
+    };
 
-    let mut views = Vec::with_capacity(boards.len());
-    for (row, ballots) in &boards {
-        let batch = row
-            .as_tally()?
-            .ok_or_else(|| anyhow!("board {} is not a tally board", row.name))?
-            .batch;
-        let name = BoardName::parse(&row.name)?;
-        let board = board_handle(&name)?;
-        let view = match board
-            .fetch_tally_status(&parent, &dkg.configuration, ballots)
-            .await
-        {
-            Ok(view) => view,
-            Err(err) => {
-                // Nothing is written on an outage: the next beat tries again.
-                warn!("board {name} is not reachable: {err:#}");
-                return Ok(None);
-            }
-        };
-        match &view {
-            TallyView::BallotsPending => {
-                if let Err(err) = board.publish_ballots(ballots).await {
-                    warn!("board {name} is not reachable: {err:#}");
-                    return Ok(None);
-                }
-                info!("posted the Ballots message of board {name}");
-            }
-            TallyView::BallotsPosted
-            | TallyView::Mixing
-            | TallyView::Decrypting
-            | TallyView::Decrypted { .. }
-            | TallyView::Unusable { .. } => {}
-        }
-        views.push((batch, name, view));
-    }
-
-    let readings = views
+    let readings = boards
         .iter()
-        .map(|(_, name, view)| (name.clone(), view.reading()))
+        .zip(&views)
+        .map(|(board, view)| (board.name.clone(), view.reading()))
         .collect();
     let state = apply_tally_event(
         hasura_transaction,
@@ -1012,6 +981,11 @@ async fn read_tally_boards(
         TallyEvent::ReadBoards(readings),
     )
     .await?;
+    let views = boards
+        .into_iter()
+        .zip(views)
+        .map(|(board, view)| (board.batch, board.name, view))
+        .collect();
     Ok(Some((state, views)))
 }
 
