@@ -56,7 +56,7 @@
 # Bumping this is a deliberate release action, like bumping a base image digest:
 # it changes what the build contains, so it produces a new release identity. A
 # pinned snapshot also stops picking up security updates until it is bumped.
-ARG DEBIAN_SNAPSHOT=20260929T000000Z
+ARG DEBIAN_SNAPSHOT=20261219T000000Z
 
 ARG OID4VP_VERSION=0.6.2
 ARG OID4VP_SHA256=f6cd968bc77fec4f8e1417d3caeefe4920941e01b119f152f1c9186bbd2b2e15

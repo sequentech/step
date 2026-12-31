@@ -5,7 +5,7 @@
 # The monitoring renderer: internal only, non-root, runs on a read-only root
 # filesystem with a tmpfs at /tmp. Build from this directory:
 #   docker build -t monitoring-renderer packages/monitoring-renderer
-ARG PYTHON_IMAGE=python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 FROM ${PYTHON_IMAGE} AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1

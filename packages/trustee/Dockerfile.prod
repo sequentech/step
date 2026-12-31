@@ -26,7 +26,7 @@
 # Bumping this is a deliberate release action, like bumping a base image digest:
 # it changes what the build contains, so it produces a new release identity. A
 # pinned snapshot also stops picking up security updates until it is bumped.
-ARG DEBIAN_SNAPSHOT=20260929T000000Z
+ARG DEBIAN_SNAPSHOT=20261219T000000Z
 
 ARG VENDOR_IMAGE=scratch
 FROM ${VENDOR_IMAGE} AS vendor
@@ -81,7 +81,7 @@ RUN cargo build --release --locked
 
 
 
-FROM debian:bookworm@sha256:f37a335e82bca302e955fa39f9dfe28f1be618f016f8a2b56318e5a5111afc26
+FROM debian:bookworm@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
 # Some shared libraries (extra-runtime-dependencies) may need to be installed:
 # Installing also AWS CLI and Vault CLI for trustee configuration
 # Pinned explicitly. There is deliberately no "latest" mode: resolving a version

@@ -9,7 +9,7 @@
 #
 # Built from packages/ like harvest's image, with the same optional offline
 # dependency source (VENDOR_IMAGE) and pinned Debian snapshot.
-ARG DEBIAN_SNAPSHOT=20260929T000000Z
+ARG DEBIAN_SNAPSHOT=20261219T000000Z
 
 ARG VENDOR_IMAGE=scratch
 FROM ${VENDOR_IMAGE} AS vendor
@@ -52,7 +52,7 @@ WORKDIR /app/messaging-webhooks
 RUN cargo build --release --locked -p messaging-webhooks --bin messaging-webhooks
 
 
-FROM debian:bookworm@sha256:f37a335e82bca302e955fa39f9dfe28f1be618f016f8a2b56318e5a5111afc26
+FROM debian:bookworm@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
 ENV ROCKET_ADDRESS=0.0.0.0
 ENV ROCKET_PORT=8410
 EXPOSE 8410
