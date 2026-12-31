@@ -531,6 +531,7 @@ pub async fn get_election_event_by_election_area(
 /// Tables cleared before the election event row, ordered so that each row is
 /// deleted before the rows its ON DELETE RESTRICT foreign keys reference.
 const ELECTION_EVENT_RELATED_TABLES: &[&str] = &[
+    "phone_blacklist",
     "tally_results_publication",
     "secret",
     "area_contest",
@@ -544,6 +545,7 @@ const ELECTION_EVENT_RELATED_TABLES: &[&str] = &[
     "ballot_style",
     "ballot_publication",
     "candidate",
+    "tally_session_resolution",
     "tally_session_contest",
     "tally_sheet_import_item",
     "tally_sheet",
