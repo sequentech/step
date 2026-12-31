@@ -69,7 +69,7 @@ jobs:
       contents: read
       id-token: write
     strategy:
-      max-parallel: 15
+      max-parallel: 16
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
       fail-fast: false
@@ -77,6 +77,15 @@ jobs:
     steps:
     - name: Check Out Repo
       uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ matrix.service == 's3-defaults' && '0' || '1' }}
+
+    # The tag's default templates and their manifest (meta#16189).
+    - name: Build the s3-defaults manifest
+      if: matrix.service == 's3-defaults'
+      env:
+        VERSION: ${{ inputs.tag || github.sha }}
+      run: python3 packages/s3-defaults/build_manifest.py --repo . --ref HEAD --version "$VERSION" --out packages/s3-defaults/build
 
     - name: Resolve beyond submodule commit
       if: contains(fromJSON('["keycloak", "delivery-orchestrator", "election-architect"]'), matrix.service)

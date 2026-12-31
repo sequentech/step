@@ -1,0 +1,220 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Builds s3-defaults:<tag> for tags released before the image existed, or that
+# missed it (meta#16189): the tag's templates, with this branch's Dockerfile and
+# scripts. New releases get it from reusable_build_push.yml.
+
+name: s3-defaults images for existing tags
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: 'Space-separated tags (e.g. "v9.0.5 v10.0.1"). Empty: recent release tags without an image'
+        required: false
+        type: string
+      registries:
+        description: 'Where to push: all (GlobalDots ECR, root account 581718213778 ECR, Artifact Registry) or without-root'
+        required: false
+        type: choice
+        options:
+          - all
+          - without-root
+        default: all
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  SERVICE: s3-defaults
+  # Without explicit tags: release tags from the last 90 days, at most 30 per run.
+  RECENT_DAYS: '90'
+  MAX_TAGS: '30'
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    environment: release
+    outputs:
+      tags: ${{ steps.select.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_GLOBALDOT }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_GLOBALDOT }}
+          aws-region: eu-west-1
+
+      - name: Select tags
+        id: select
+        env:
+          REQUESTED: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          release='^v(9|[1-9][0-9])\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [ -n "$REQUESTED" ]; then
+            candidates=$(tr ' ' '\n' <<<"$REQUESTED" | sed '/^$/d')
+          else
+            since=$(date -u -d "-${RECENT_DAYS} days" +%s)
+            candidates=$(git for-each-ref --sort=-creatordate --format='%(refname:short) %(creatordate:unix)' 'refs/tags/v*' \
+              | awk -v since="$since" '$2 >= since {print $1}')
+          fi
+          existing=$(aws ecr list-images --repository-name "$SERVICE" --query 'imageIds[].imageTag' --output text | tr '\t' '\n')
+          selected=()
+          for tag in $candidates; do
+            if ! grep -Eq "$release" <<<"$tag"; then
+              echo "::warning::skipping $tag: not a v9+ release tag"
+              continue
+            fi
+            if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::tag $tag does not exist"
+              exit 1
+            fi
+            if [ -z "$REQUESTED" ] && grep -qx "$tag" <<<"$existing"; then
+              continue
+            fi
+            selected+=("$tag")
+          done
+          if [ -z "$REQUESTED" ]; then
+            selected=("${selected[@]:0:$MAX_TAGS}")
+          fi
+          tags=$(printf '%s\n' "${selected[@]}" | jq -R . | jq -sc 'map(select(. != ""))')
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          {
+            echo "### s3-defaults images to build"
+            if [ "$tags" = "[]" ]; then echo "None: every selected tag already has an image."; fi
+            printf -- '- `%s`\n' "${selected[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.tags != '[]'
+    runs-on: ubuntu-24.04
+    environment: release
+    strategy:
+      max-parallel: 4
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.plan.outputs.tags) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build the manifest from the tag's templates
+        env:
+          TAG: ${{ matrix.tag }}
+        run: python3 packages/s3-defaults/build_manifest.py --repo . --ref "$TAG" --version "$TAG" --out packages/s3-defaults/build
+
+      - name: Set short SHA of the tag
+        env:
+          TAG: ${{ matrix.tag }}
+        run: echo "SHORT_SHA=$(git rev-parse --short=7 "$TAG^{commit}")" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/s3-defaults
+          file: packages/s3-defaults/Dockerfile
+          outputs: type=oci,dest=${{ runner.temp }}/image,tar=false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_GLOBALDOT }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_GLOBALDOT }}
+          aws-region: eu-west-1
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Authenticate to Google Cloud
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUSH_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Login to Artifact Registry (dev)
+        uses: docker/login-action@v3
+        with:
+          registry: europe-west4-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp-auth.outputs.access_token }}
+
+      - name: Login to Artifact Registry (prod)
+        uses: docker/login-action@v3
+        with:
+          registry: europe-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp-auth.outputs.access_token }}
+
+      - name: Configure AWS credentials (root account)
+        if: inputs.registries != 'without-root'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: eu-west-1
+
+      - name: Login to Amazon ECR (root account)
+        if: inputs.registries != 'without-root'
+        id: root-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push to ECR and Artifact Registry
+        env:
+          TAG: ${{ matrix.tag }}
+          ECR_REGISTRY: ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}
+          ROOT_ECR_REGISTRY: ${{ steps.root-ecr.outputs.registry }}
+        run: |
+          ecr="docker://$ECR_REGISTRY/$SERVICE"
+          dev="docker://europe-west4-docker.pkg.dev/sequentech-dev/sequent/$SERVICE"
+          # The primary of the production registry; its us copy follows by itself.
+          prod="docker://europe-docker.pkg.dev/sequent-production/sequent/$SERVICE"
+          root=()
+          if [ -n "$ROOT_ECR_REGISTRY" ]; then
+            root=("docker://$ROOT_ECR_REGISTRY/$SERVICE:$SHORT_SHA" "docker://$ROOT_ECR_REGISTRY/$SERVICE:$TAG")
+          fi
+          # "$ecr:$TAG" is what the plan job reads as "this tag has its image", so
+          # it goes last: a push that fails half way leaves the tag unpublished
+          # there, and the next scheduled run retries it. It is listed as
+          # immutable so that it comes after the Artifact Registry copy.
+          image="$RUNNER_TEMP/image"
+          # The manifest lists the hashes of all release tags, so a retry after a
+          # newer release builds another digest, which the immutable tags refuse.
+          # Finish with the image that is already published instead.
+          for published in "$prod:$TAG" "$ecr:$TAG"; do
+            if skopeo inspect --raw "$published" >/dev/null 2>&1; then
+              echo "$published exists: copying it to the other registries instead of the new build"
+              image="$RUNNER_TEMP/published"
+              skopeo copy --all --preserve-digests --retry-times 3 "$published" "oci:$image"
+              break
+            fi
+          done
+          .github/scripts/push_image.sh "$image" \
+            "$ecr:$SHORT_SHA" \
+            "${root[@]}" \
+            "$dev:$SHORT_SHA" "$dev:$TAG" \
+            --immutable "$prod:$TAG" "$ecr:$TAG"
+          echo "- \`$SERVICE:$TAG\` pushed (commit \`$SHORT_SHA\`)" >> "$GITHUB_STEP_SUMMARY"

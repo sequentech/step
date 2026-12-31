@@ -83,6 +83,12 @@
     "root_ecr": true
   },
   {
+    "service": "s3-defaults",
+    "context": "packages/s3-defaults",
+    "file": "packages/s3-defaults/Dockerfile",
+    "root_ecr": true
+  },
+  {
     "service": "election-architect",
     "context": "beyond/packages",
     "file": "beyond/airgap/docker/election-architect.Dockerfile",

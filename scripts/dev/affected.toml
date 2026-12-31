@@ -93,6 +93,9 @@ summary = "Source inventory and rights-schedule preparation"
 [units.scripts-coverage]
 summary = "Coverage runners and reporters"
 
+[units.s3-defaults]
+summary = "Image that syncs this version's default templates to an env bucket"
+
 [units.scripts-e2e]
 summary = "Backend and real-stack UI journey runners"
 
@@ -281,6 +284,10 @@ units = ["scripts-sbom"]
 [[paths]]
 globs = ["scripts/coverage/**"]
 units = ["scripts-coverage"]
+
+[[paths]]
+globs = ["packages/s3-defaults/**"]
+units = ["s3-defaults"]
 
 [[paths]]
 globs = ["scripts/e2e/**", "scripts/e2e-up.sh"]
@@ -965,6 +972,19 @@ cwd = "."
 command = "python3 -m unittest discover -s scripts/sbom -p 'test_*.py'"
 focus = ["python3", "-m", "unittest"]
 tests = ["scripts/sbom/test_*.py"]
+
+# Needs boto3 and moto: runs in its own workflow, not in tests.yml's tooling job.
+[[checks]]
+id = "python:s3-defaults"
+units = ["s3-defaults"]
+kind = "test"
+runner = "python"
+cost = "fast"
+cwd = "packages/s3-defaults"
+command = "python3 -m unittest -v"
+focus = ["python3", "-m", "unittest"]
+tests = ["packages/s3-defaults/test_*.py"]
+workflows = ["s3_defaults_tests.yml"]
 
 [[checks]]
 id = "python:scripts-coverage"
