@@ -21,6 +21,7 @@ use crate::postgres::tally_session_execution::insert_tally_session_execution;
 use crate::postgres::tally_session_resolution::get_resolution_by_tally_session;
 use crate::postgres::tally_sheet::get_approved_tally_sheets_by_event;
 use crate::postgres::template::get_template_by_alias;
+use crate::services::audit_log::stage;
 use crate::services::ballot_box_reads::count_unresolved_votes;
 use crate::services::cast_vote_seal::SealedBallotsRefused;
 use crate::services::cast_votes::ElectionCastVotes;
@@ -68,7 +69,9 @@ use crate::services::signing::custody_proofs::tally_trustee_signatures;
 use crate::services::signing::operational_policy::{
     direct_hsm_approval_build, verified_automated_zero_report,
 };
+use crate::services::tally_sheet_audit::{counted_sheets_change, counted_tally_sheets};
 use crate::services::tally_sheets::validation::validate_tally_sheet;
+use crate::services::task_audit;
 use crate::services::tasks_semaphore::acquire_semaphore;
 use crate::services::temp_path::{
     PUBLIC_ASSETS_ELECTORAL_RESULTS_TEMPLATE_SYSTEM, PUBLIC_ASSETS_INITIALIZATION_TEMPLATE_SYSTEM,
@@ -1742,6 +1745,20 @@ pub async fn execute_tally_session_wrapped(
         is_execution_completed,
     )
     .await?;
+
+    // The results just computed add the approved sheets of the tallied area
+    // contests to the votes. Staged before the tie-break check, whose pause
+    // saves those results too.
+    let counted = counted_tally_sheets(&tally_sheets, &plaintexts_data);
+    if !counted.is_empty() {
+        let change = counted_sheets_change(
+            task_audit::target(&tenant_id, Some(&election_event_id))?,
+            &tally_session_id,
+            tally_session.annotations.as_ref(),
+            &counted,
+        )?;
+        stage(hasura_transaction, &change).await?;
+    }
 
     let pending_ties = if let Some(ref result_id) = results_event_id {
         !handle_pending_irv_resolutions(
