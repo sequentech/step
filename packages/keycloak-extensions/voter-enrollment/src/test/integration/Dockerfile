@@ -7,6 +7,7 @@ FROM quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c
 COPY --chown=keycloak:keycloak \
     action-token-login-bridge/target/sequent.action-token-login-bridge.jar \
     conditional-authenticators/target/sequent.conditional-authenticators.jar \
+    harvest-endpoint/target/sequent.harvest-endpoint.jar \
     message-otp-authenticator/target/sequent.message-otp-authenticator.jar \
     voter-enrollment/target/sequent.voter-enrollment.jar \
     /opt/keycloak/providers/
