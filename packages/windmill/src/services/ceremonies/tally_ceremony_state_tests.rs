@@ -158,7 +158,7 @@ async fn current_execution_uses_creation_time_and_keeps_undated_rows_last() {
             .unwrap();
         assert_eq!(current.as_ref().map(|row| row.id.as_str()), expected);
         let with_session = ceremony
-            .last_execution_and_session(TENANT, EVENT, SESSION, vec![ELECTION.into()])
+            .last_execution_and_session(TENANT, EVENT, SESSION)
             .await
             .unwrap();
         assert_eq!(

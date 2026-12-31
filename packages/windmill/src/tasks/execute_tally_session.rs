@@ -6,6 +6,7 @@ use crate::domain::tally_execution::{execution_conclusion, TrusteeSelection};
 use crate::domain::trustee_signatures::TrusteeSignatures;
 use crate::ports::tally_execution::{ExecutionRecord, ExecutionScope};
 use crate::postgres::area::get_event_areas;
+use crate::postgres::ballot_style::get_ballot_styles_by_elections;
 use crate::postgres::election::set_election_initialization_report_generated;
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
 use crate::postgres::keys_ceremony::get_keys_ceremony_by_id;
@@ -142,23 +143,35 @@ use uuid::Uuid;
 // and means nothing on the new core; the column goes with the old core.
 const NO_BOARD_MESSAGE_ID: i32 = 0;
 
+/// Parses the stored ballot styles, from where we'll get the Contest(s). Each
+/// row, with its text, is dropped once it is parsed.
 #[instrument(skip_all, err)]
-fn get_ballot_styles(ballot_styles: &Vec<BallotStyleHasura>) -> Result<Vec<BallotStyle>> {
-    // get ballot styles, from where we'll get the Contest(s)
+fn get_ballot_styles(ballot_styles: Vec<BallotStyleHasura>) -> Result<Vec<BallotStyle>> {
     ballot_styles
-        .iter()
+        .into_iter()
         .map(|ballot_style_row| {
-            let ballot_style_res: Result<BallotStyle, Error> = deserialize_str(
-                ballot_style_row
-                    .ballot_eml
-                    .clone()
-                    .unwrap_or("".into())
-                    .as_str(),
-            )
-            .map_err(|error| error.into());
-            ballot_style_res
+            deserialize_str(ballot_style_row.ballot_eml.as_deref().unwrap_or(""))
+                .map_err(Error::from)
         })
-        .collect::<Result<Vec<BallotStyle>>>()
+        .collect()
+}
+
+/// The published ballot styles of the elections.
+#[instrument(skip(hasura_transaction), err)]
+async fn load_ballot_styles(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &Vec<String>,
+) -> Result<Vec<BallotStyle>> {
+    let rows = get_ballot_styles_by_elections(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_ids,
+    )
+    .await?;
+    get_ballot_styles(rows)
 }
 
 fn generate_acclaimed_area_contests(
@@ -395,8 +408,8 @@ fn generate_area_contests(
 async fn process_plaintexts(
     hasura_transaction: &Transaction<'_>,
     decrypted: &HashMap<i64, Vec<ElementPayload>>,
-    ballot_styles: Vec<BallotStyle>,
-    tally_session_contest: Vec<TallySessionContest>,
+    ballot_styles: &Vec<BallotStyle>,
+    tally_session_contest: &Vec<TallySessionContest>,
     areas: &Vec<Area>,
     tenant_id: &str,
     election_event_id: &str,
@@ -412,8 +425,8 @@ async fn process_plaintexts(
             generate_area_contests_mc(
                 hasura_transaction,
                 decrypted,
-                &ballot_styles,
-                &tally_session_contest,
+                ballot_styles,
+                tally_session_contest,
                 areas,
                 tenant_id,
                 election_event_id,
@@ -421,10 +434,10 @@ async fn process_plaintexts(
             .await?
         }
         ContestEncryptionPolicy::SINGLE_CONTEST => {
-            generate_area_contests(decrypted, &ballot_styles, &tally_session_contest, areas)?
+            generate_area_contests(decrypted, ballot_styles, tally_session_contest, areas)?
         }
     };
-    almost_vec.extend(generate_acclaimed_area_contests(&ballot_styles, areas));
+    almost_vec.extend(generate_acclaimed_area_contests(ballot_styles, areas));
     event!(Level::WARN, "Num almost_vec = {}", almost_vec.len());
     let treenode_areas: Vec<TreeNodeArea> = areas.iter().map(|area| area.into()).collect();
 
@@ -1099,7 +1112,7 @@ async fn map_plaintext_data(
     tally_session: TallySession,
     tally_session_execution: TallySessionExecution,
     tally_session_contest: Vec<TallySessionContest>,
-    ballot_styles: Vec<BallotStyleHasura>,
+    election_ids: &Vec<String>,
     force_recount: bool,
 ) -> Result<
     Option<(
@@ -1111,6 +1124,7 @@ async fn map_plaintext_data(
         Vec<TallySheet>,
         ElectionEvent,
         TallySession,
+        Vec<Area>,
     )>,
 > {
     // fetch election_event
@@ -1187,6 +1201,11 @@ async fn map_plaintext_data(
     // This runs before the ballots are extracted, because publishing the
     // batches is what makes each voter's weight public, and a published board
     // cannot be withdrawn.
+    //
+    // The ballot styles are read here only for this policy, so that no other
+    // session pays for them on every board poll: in a large event they are
+    // gigabytes. The tally counts with the styles checked here.
+    let mut checked_ballot_styles: Option<Vec<BallotStyle>> = None;
     if tally_session
         .configuration
         .clone()
@@ -1194,9 +1213,15 @@ async fn map_plaintext_data(
         .get_weighted_voting_policy()
         == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING
     {
-        // Parsed here rather than higher up so that a session not using this
-        // policy does not pay for it on every board poll.
-        let published_ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_styles)?;
+        let published_ballot_styles = &*checked_ballot_styles.insert(
+            load_ballot_styles(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                election_ids,
+            )
+            .await?,
+        );
         let weighted: Vec<String> = published_ballot_styles
             .iter()
             .filter(|ballot_style| {
@@ -1405,7 +1430,18 @@ async fn map_plaintext_data(
     }
 
     // get ballot styles, from where we'll get the Contest(s)
-    let ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_styles)?;
+    let ballot_styles = match checked_ballot_styles {
+        Some(ballot_styles) => ballot_styles,
+        None => {
+            load_ballot_styles(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                election_ids,
+            )
+            .await?
+        }
+    };
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
 
     let areas = get_event_areas(hasura_transaction, &tenant_id, &election_event_id).await?;
@@ -1422,14 +1458,15 @@ async fn map_plaintext_data(
     let mut plaintexts_data: Vec<AreaContestDataType> = process_plaintexts(
         hasura_transaction,
         &decrypted,
-        ballot_styles.clone(),
-        tally_session_contest.clone(),
+        &ballot_styles,
+        &tally_session_contest,
         &areas,
         &tenant_id,
         &election_event_id,
         contest_encryption_policy,
     )
     .await?;
+    drop(decrypted);
     drop_channel_counts(&mut plaintexts_data, &tally_session_contest, &dropped_from)?;
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
     let tally_sheets = clean_tally_sheets(&tally_sheet_rows, &ballot_styles)?;
@@ -1445,6 +1482,7 @@ async fn map_plaintext_data(
         tally_sheets,
         election_event,
         tally_session,
+        areas,
     )))
 }
 
@@ -1588,13 +1626,12 @@ pub async fn execute_tally_session_wrapped(
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
 ) -> Result<()> {
-    let Some((tally_session_execution, tally_session, tally_session_contests, ballot_styles)) =
+    let Some((tally_session_execution, tally_session, tally_session_contests)) =
         find_last_tally_session_execution_and_all_related_data(
             hasura_transaction,
             tenant_id.clone(),
             election_event_id.clone(),
             tally_session_id.clone(),
-            election_ids.clone().unwrap_or(vec![]),
         )
         .await?
     else {
@@ -1653,10 +1690,10 @@ pub async fn execute_tally_session_wrapped(
         tally_session_id.clone(),
         status,
         &keys_ceremony,
-        tally_session.clone(),
+        tally_session,
         tally_session_execution.clone(),
-        tally_session_contests.clone(),
-        ballot_styles.clone(),
+        tally_session_contests,
+        &election_ids_default,
         force_new_results_id,
     )
     .await?;
@@ -1670,6 +1707,7 @@ pub async fn execute_tally_session_wrapped(
         tally_sheets,
         election_event,
         tally_session,
+        areas,
     )) = plaintexts_data_opt
     else {
         event!(Level::INFO, "map_plaintext_data is None, skipping");
@@ -1680,9 +1718,6 @@ pub async fn execute_tally_session_wrapped(
 
     // base temp folder
     let base_tempdir = tempdir()?;
-
-    let areas: Vec<Area> =
-        get_event_areas(hasura_transaction, &tenant_id, &election_event_id).await?;
 
     let status = if !plaintexts_data.is_empty() {
         match run_velvet_tally(

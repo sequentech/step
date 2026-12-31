@@ -134,7 +134,6 @@ pub trait TallySessions: Sync {
         tenant_id: &str,
         election_event_id: &str,
         tally_session_id: &str,
-        election_ids: Vec<String>,
     ) -> impl Future<Output = anyhow::Result<Option<(TallySessionExecution, TallySession)>>> + Send;
 
     fn append_execution(

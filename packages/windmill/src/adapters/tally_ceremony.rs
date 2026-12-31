@@ -104,17 +104,15 @@ impl TallySessions for PgTallySessions<'_> {
         tenant_id: &str,
         election_event_id: &str,
         tally_session_id: &str,
-        election_ids: Vec<String>,
     ) -> Result<Option<(TallySessionExecution, TallySession)>> {
         Ok(find_last_tally_session_execution_and_all_related_data(
             self.transaction,
             tenant_id.to_string(),
             election_event_id.to_string(),
             tally_session_id.to_string(),
-            election_ids,
         )
         .await?
-        .map(|(execution, tally_session, _, _)| (execution, tally_session)))
+        .map(|(execution, tally_session, _)| (execution, tally_session)))
     }
 
     async fn append_execution(
