@@ -366,9 +366,19 @@ async fn decide(
             .await?
         }
         // Turned off since the votes were cast: they are left as the ones
-        // cast while notifications are off.
+        // cast while notifications are off. A discarded one is not sent again
+        // as such, so when it carried a notification the valid votes settled
+        // with none are left so too: one of them can give it now.
         Ok(None) => {
-            for vote in &open {
+            let discarded_carrier = open
+                .iter()
+                .any(|vote| vote.notification.id.is_some() && !vote.is_valid());
+            let settled_with_none = votes.iter().filter(|vote| {
+                discarded_carrier
+                    && vote.is_valid()
+                    && vote.notification.status == Some(Status::NotDue)
+            });
+            for vote in open.iter().copied().chain(settled_with_none) {
                 set_state(&transaction, vote, &State::default()).await?;
             }
             Decision::Done(Notified::Nothing("disabled"))

@@ -17,7 +17,7 @@ use crate::postgres::cast_vote::{reopen_vote_notifications, VotersToReopen};
 use crate::services::vote_notifications::notify::state_transaction;
 use crate::services::vote_notifications::status::Status;
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SubsecRound, Utc};
 use deadpool_postgres::Pool;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -85,7 +85,8 @@ pub(super) async fn resend_by(
     unsent: &[Unsent],
 ) -> Result<Resent> {
     let statuses: Vec<Option<Status>> = unsent.iter().map(|unsent| unsent.status()).collect();
-    let start = Utc::now();
+    // With the microseconds PostgreSQL keeps.
+    let start = Utc::now().trunc_subsecs(6);
     let mut resent = Resent {
         votes: 0,
         voters: 0,

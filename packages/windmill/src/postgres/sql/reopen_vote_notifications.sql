@@ -39,8 +39,9 @@ WITH page AS (
         FETCH FIRST $6 ROWS WITH TIES
     ) AS vote
 ),
--- The status is checked again: another request can have changed it since the
--- page was read.
+-- The statuses are checked again: another request can have left the vote
+-- pending since the page was read, or its voter can have been disabled, which
+-- discards it.
 marked AS (
     UPDATE sequent_backend.cast_vote AS vote
     SET
@@ -50,7 +51,10 @@ marked AS (
     FROM page
     WHERE
         vote.id = page.id AND
-        (vote.notification_status = ANY($3::text[]) OR ($4 AND vote.notification_status IS NULL))
+        (
+            vote.notification_status = ANY($3::text[]) OR
+            ($4 AND vote.notification_status IS NULL AND vote.status <> 'discarded')
+        )
     RETURNING vote.id
 )
 SELECT

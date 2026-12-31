@@ -9,10 +9,14 @@ use super::notify::Notified;
 use super::resend::{resend, resend_by, Resent, Unsent, INTERVAL};
 use super::status::{State, Status};
 use super::test_fixture::{is_backoff, one_key, username_of, Fixture, MockEndpoint, DAY, POLICIES};
-use crate::postgres::cast_vote::{compare_and_set_cast_vote_status, discard_voter_cast_votes};
+use crate::postgres::cast_vote::{
+    compare_and_set_cast_vote_status, discard_voter_cast_votes, reopen_vote_notifications,
+    VotersToReopen,
+};
 use crate::services::cast_votes::CastVoteStatus;
-use chrono::Utc;
+use chrono::{SubsecRound, Utc};
 use futures::future::join_all;
+use sequent_core::types::vote_notification::VoteNotificationPolicy;
 use serde_json::json;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -69,7 +73,7 @@ async fn only_the_votes_asked_for_are_sent_again() {
             let vote = fixture.vote_in(&format!("{asked}-{voter}"), state).await;
             votes.push((vote, state));
         }
-        let before = Utc::now();
+        let before = Utc::now().trunc_subsecs(6);
         let resent = fixture.resend(&[unsent]).await;
         assert_eq!((resent.votes, resent.voters), (1, 1), "{unsent:?}");
         for (position, (vote, state)) in votes.into_iter().enumerate() {
@@ -214,6 +218,102 @@ async fn the_notification_of_a_discarded_vote_is_sent_for_the_next_one() {
     );
     assert_eq!(fixture.state(discarded[1]).await, not_due);
     assert_eq!(endpoint.bodies().len(), 3);
+}
+
+/// A discarded vote that was left without its notification cannot be sent
+/// again: the vote that gives it now is.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_notification_of_a_discarded_vote_is_not_lost_when_they_are_turned_off() {
+    let endpoint = MockEndpoint::start(&[(503, "{}")]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let discarded = fixture.vote("voter-1", fixture.election).await;
+    let outcome = fixture.notify("voter-1").await;
+    assert!(matches!(outcome, Notified::Retry(_)), "{outcome:?}");
+    fixture
+        .set_status(discarded, CastVoteStatus::Discarded)
+        .await;
+    let next = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("waiting")
+    );
+    let not_due = State::settled(Status::NotDue, None);
+    assert_eq!(fixture.state(next).await, not_due);
+
+    // They are off when it is to be sent again.
+    fixture
+        .set_event_policy(VoteNotificationPolicy::Disabled)
+        .await;
+    fixture.come_due(discarded).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("disabled")
+    );
+    fixture
+        .set_event_policy(VoteNotificationPolicy::AllBallotsCast)
+        .await;
+
+    let resent = fixture.resend(&[Unsent::Off]).await;
+    assert_eq!((resent.votes, resent.voters), (1, 1));
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    let id = Some(fixture.notification_id("voter-1"));
+    assert_eq!(
+        fixture.state(next).await,
+        State::settled(Status::Delivered, id)
+    );
+    assert_eq!(fixture.state(discarded).await, State::default());
+    assert_eq!(endpoint.bodies().len(), 2);
+}
+
+/// As when a voter is disabled at the same time.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_vote_discarded_meanwhile_is_left_pending_only_with_a_notification() {
+    let fixture = Fixture::new(NO_ENDPOINT, one_key(), DAY).await;
+    let failed = State::settled(Status::Failed, Some(Uuid::new_v4()));
+    let off = fixture.vote_in("voter-1", &State::default()).await;
+    let refused = fixture.vote_in("voter-1", &failed).await;
+
+    let mut disabling = fixture.pool.get().await.unwrap();
+    let discard = disabling.transaction().await.unwrap();
+    discard_voter_cast_votes(&discard, &fixture.tenant, &fixture.event, "voter-1")
+        .await
+        .unwrap();
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    let reopening: i32 = transaction
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let reopen = async {
+        let next = VotersToReopen {
+            after: "",
+            votes: 10,
+            due_at: Utc::now(),
+            interval: INTERVAL,
+        };
+        reopen_vote_notifications(
+            &transaction,
+            &fixture.tenant,
+            &fixture.event,
+            &[Some(Status::Failed), None],
+            &next,
+        )
+        .await
+        .unwrap()
+    };
+    let commit = async {
+        fixture.wait_until_blocked(reopening).await;
+        discard.commit().await.unwrap();
+    };
+    let (reopened, ()) = tokio::join!(reopen, commit);
+    transaction.commit().await.unwrap();
+
+    assert_eq!((reopened.votes, reopened.voters), (1, 1));
+    assert_eq!(fixture.state(off).await, State::default());
+    assert_eq!(fixture.status(refused).await, Some(Status::Pending));
 }
 
 #[tokio::test]
