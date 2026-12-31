@@ -1,6 +1,16 @@
 table:
     name: protocol_board
     schema: sequent_backend
+configuration:
+    column_config:
+        batch:
+            comment: "The ballot batch of a tally board, or NULL for dkg: the session_id of its tally session contest plus the weight batch offset."
+        manager_message:
+            comment: "The canonical bytes of the message published by the protocol manager it when the ceremony was created. Configuration for dkg, and Ballots for tally."
+        parent_id:
+            comment: "The parent board of a child board, or NULL for parent. A child board is any tally board, and its parent is dkg."
+        tally_session_id:
+            comment: "The tally session of a tally board, or NULL for dkg. Set together with parent_id and batch."
 insert_permissions:
     - comment: ""
       permission:

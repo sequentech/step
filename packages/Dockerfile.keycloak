@@ -58,7 +58,29 @@ RUN --mount=from=beyond,source=.,target=/build/beyond-context,readonly \
         mvn -B -o ${reproducible} -Dmaven.repo.local=/vendor/m2-repo \
             -f "${keycloak_extensions_dir}/pom.xml" clean package; \
     else \
-        mvn -B ${reproducible} -f "${keycloak_extensions_dir}/pom.xml" clean package; \
+        # Maven Central sometimes answers 429 Too Many Requests, or stops
+        # answering. .mvn/maven.config bounds each request; a build that still
+        # runs past 10 minutes (it takes about 2) is stopped. Build again, up
+        # to 3 times, only after a failed download or that stop; -U stops Maven
+        # from trusting its cached record of the failure. Any other failure
+        # fails at once.
+        attempt=1; force=; \
+        while :; do \
+            status=0; \
+            timeout 10m mvn -B ${force} ${reproducible} -f "${keycloak_extensions_dir}/pom.xml" clean package \
+                > /tmp/mvn.log 2>&1 || status=$?; \
+            cat /tmp/mvn.log; \
+            if [ "${status}" -eq 0 ]; then break; fi; \
+            if [ "${status}" -eq 124 ]; then echo "Maven did not finish in 10 minutes" >&2; fi; \
+            if [ "${attempt}" -ge 3 ] \
+                || { [ "${status}" -ne 124 ] \
+                    && ! grep -q -e 'status code: 429' -e 'Could not transfer artifact' /tmp/mvn.log; }; then \
+                exit 1; \
+            fi; \
+            echo "Maven could not download a dependency (attempt ${attempt} of 3); trying again" >&2; \
+            sleep $((attempt * 30)); \
+            attempt=$((attempt + 1)); force=-U; \
+        done; \
     fi; \
     mkdir -p /build/keycloak-provider-jars /build/keycloak-provider-conf; \
     cp "${keycloak_extensions_dir}/quarkus.properties" /build/keycloak-provider-conf/quarkus.properties; \
@@ -96,7 +118,32 @@ RUN set -eux; \
     if [ -d /vendor/m2-repo-oid4vp ]; then \
         mvn -B -o ${reproducible} -Dmaven.repo.local=/vendor/m2-repo-oid4vp clean package -DskipTests; \
     else \
-        mvn -B ${reproducible} clean package -DskipTests; \
+        # As for the extensions above: Maven Central sometimes answers 429 or
+        # stops answering, so bound each request and the build (about 1 minute
+        # when it works), and build again, up to 3 times, only after a failed
+        # download or that stop. This project has no .mvn/maven.config of ours,
+        # so those settings go on the line.
+        attempt=1; force=; \
+        while :; do \
+            status=0; \
+            timeout 10m mvn -B ${force} ${reproducible} \
+                -Daether.connector.http.retryHandler.count=6 \
+                -Daether.connector.http.retryHandler.interval=10000 \
+                -Daether.connector.connectTimeout=30000 \
+                -Daether.connector.requestTimeout=120000 \
+                clean package -DskipTests > /tmp/mvn.log 2>&1 || status=$?; \
+            cat /tmp/mvn.log; \
+            if [ "${status}" -eq 0 ]; then break; fi; \
+            if [ "${status}" -eq 124 ]; then echo "Maven did not finish in 10 minutes" >&2; fi; \
+            if [ "${attempt}" -ge 3 ] \
+                || { [ "${status}" -ne 124 ] \
+                    && ! grep -q -e 'status code: 429' -e 'Could not transfer artifact' /tmp/mvn.log; }; then \
+                exit 1; \
+            fi; \
+            echo "Maven could not download a dependency (attempt ${attempt} of 3); trying again" >&2; \
+            sleep $((attempt * 30)); \
+            attempt=$((attempt + 1)); force=-U; \
+        done; \
     fi
 
 # Build the React login themes (packages/keycloak-ui) and lay them out as
@@ -117,7 +164,15 @@ COPY ./ui-test-kit ./ui-test-kit
 COPY ./test-support ./test-support
 COPY ./keycloak-ui ./keycloak-ui
 COPY ./keycloak-extensions/sequent-theme ./keycloak-extensions/sequent-theme
-RUN yarn install --frozen-lockfile --non-interactive
+# The registry sometimes stalls on large tarballs (ESOCKETTIMEDOUT at yarn's
+# 30-second default): wait longer for each download, and try the install
+# again before failing the build. The lockfile stays frozen.
+RUN for attempt in 1 2 3; do \
+        yarn install --frozen-lockfile --non-interactive --network-timeout 300000 && exit 0; \
+        echo "yarn install failed (attempt ${attempt} of 3)" >&2; \
+        sleep $((attempt * 15)); \
+    done; \
+    exit 1
 # The themes compile ui-core sources that import sequent-core, a peer
 # dependency the portals provide. No portal is installed here.
 RUN mkdir -p node_modules/sequent-core \

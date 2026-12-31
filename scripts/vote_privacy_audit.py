@@ -12,12 +12,27 @@ import argparse
 import base64
 import json
 import re
+import string
 import sys
 from pathlib import Path
 
 CATEGORIES = frozenset({"voter_id", "username", "ip", "country", "device", "credential"})
 BASE64_FIELDS = frozenset({"received_entry", "cast_entry", "message"})
 MAX_JSON_DEPTH = 32
+# Country codes are two letters, which also turn up by chance inside base64
+# ("...+AQ==") and inside decoded binary records. A code counts only between
+# text delimiters: whitespace or ASCII punctuation, except base64's own + and /
+# (and = after the code). A code stored as a Borsh string counts after its
+# length prefix, whatever follows it.
+_LEFT_DELIMITERS = re.escape("".join(c for c in string.punctuation if c not in "+/")) + r"\s"
+_RIGHT_DELIMITERS = re.escape("".join(c for c in string.punctuation if c not in "+/=")) + r"\s"
+
+
+def country_pattern(value):
+    code = re.escape(value)
+    borsh_length = re.escape(len(value.encode("utf-8")).to_bytes(4, "little").decode("latin-1"))
+    return re.compile(rf"(?<![^{_LEFT_DELIMITERS}]){code}(?![^{_RIGHT_DELIMITERS}])"
+                      rf"|(?<={borsh_length}){code}")
 
 
 def read_forbidden(path):
@@ -67,10 +82,10 @@ def scan(path, forbidden):
     found = set()
     for category, values in forbidden.items():
         for value in values:
-            # Country codes are short; match complete codes, not substrings of
-            # field names such as "user_id". Other values are exact substrings.
-            pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(value) + r"(?![A-Za-z0-9])")
-            if any((pattern.search(text) if category == "country" else value in text) for text in texts):
+            # Country codes match as complete codes (see country_pattern), not
+            # inside field names such as "user_id". Other values are exact substrings.
+            pattern = country_pattern(value) if category == "country" else None
+            if any((pattern.search(text) if pattern else value in text) for text in texts):
                 found.add(category)
                 break
     return sorted(found)

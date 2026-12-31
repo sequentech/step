@@ -11,17 +11,19 @@ import java.time.Duration;
 import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.Config;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 /**
  * Configuration ({@code --spi-message-sender--harvest--<key>=...}):
  *
  * <ul>
- *   <li>{@code url}: harvest's base URL; defaults to {@code http://$HARVEST_DOMAIN}.
+ *   <li>{@code url}: harvest's base URL; defaults to the one of {@link HarvestEndpoint}.
  *   <li>{@code channels}: comma-separated channels sent through harvest; defaults to
  *       WHATSAPP,VIBER,MESSENGER, so email and SMS keep Keycloak's providers. With EMAIL, harvest
  *       gets each email as the realm's email theme renders it: subject, text and HTML.
@@ -55,10 +57,13 @@ public class HarvestMessageSenderProviderFactory implements MessageSenderProvide
 
   @Override
   public void init(Config.Scope config) {
+    init(config, System::getenv);
+  }
+
+  void init(Config.Scope config, UnaryOperator<String> environment) {
     harvest =
-        harvestUri(
-            Optional.ofNullable(config.get("url"))
-                .orElseGet(() -> System.getenv("HARVEST_DOMAIN")));
+        HarvestEndpoint.fromEnvironment(environment, config.get("url"))
+            .map(endpoint -> URI.create(endpoint.url("")));
     channels = parseChannels(config.get("channels"));
     Long seconds = config.getLong("timeout-seconds");
     timeout =
@@ -70,17 +75,6 @@ public class HarvestMessageSenderProviderFactory implements MessageSenderProvide
     } else {
       log.infov("init(): harvest message sender for channels {0}", channels);
     }
-  }
-
-  static Optional<URI> harvestUri(String value) {
-    if (value == null || value.isBlank()) {
-      return Optional.empty();
-    }
-    String url = value.trim();
-    if (url.endsWith("/")) {
-      url = url.substring(0, url.length() - 1);
-    }
-    return Optional.of(URI.create(url.contains("://") ? url : "http://" + url));
   }
 
   static Set<MessageChannel> parseChannels(String value) {

@@ -19,6 +19,7 @@ import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
 import org.keycloak.models.KeycloakSession;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 /** Direct private attribution: no network metadata enters the ordinary audit publisher. */
 @JBossLog
@@ -27,13 +28,16 @@ final class SigninNetworkSender {
   private static final String FORENSIC_STORE = "forensic-store";
   private static final Duration TIMEOUT = Duration.ofSeconds(2);
   private static final ObjectMapper JSON = new ObjectMapper();
-  private final URI harvest;
+  private final HarvestEndpoint harvest;
   private final ServiceAccountTokenClient tokens;
   private final HttpClient http;
   private final Duration timeout;
 
   SigninNetworkSender(
-      URI harvest, ServiceAccountTokenClient tokens, HttpClient http, Duration timeout) {
+      HarvestEndpoint harvest,
+      ServiceAccountTokenClient tokens,
+      HttpClient http,
+      Duration timeout) {
     this.harvest = harvest;
     this.tokens = tokens;
     this.http = http;
@@ -42,30 +46,13 @@ final class SigninNetworkSender {
 
   static SigninNetworkSender fromEnvironment() {
     return new SigninNetworkSender(
-        harvestUri(System.getenv("HARVEST_DOMAIN")),
+        HarvestEndpoint.fromEnvironment(System::getenv).orElse(null),
         ServiceAccountTokenClient.shared(),
         HttpClient.newBuilder()
             .connectTimeout(TIMEOUT)
             .followRedirects(HttpClient.Redirect.NEVER)
             .build(),
         TIMEOUT);
-  }
-
-  static URI harvestUri(String configured) {
-    if (configured == null || configured.isBlank()) {
-      return null;
-    }
-    String value = configured.trim();
-    URI uri = URI.create(value.contains("://") ? value : "http://" + value);
-    if ((!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme()))
-        || uri.getHost() == null
-        || uri.getUserInfo() != null
-        || uri.getQuery() != null
-        || uri.getFragment() != null
-        || (!uri.getPath().isEmpty() && !"/".equals(uri.getPath()))) {
-      throw new IllegalArgumentException("HARVEST_DOMAIN must be an HTTP(S) service origin");
-    }
-    return uri;
   }
 
   static boolean eligible(LogRealm realm, Event event) {
@@ -189,7 +176,7 @@ final class SigninNetworkSender {
   }
 
   private HttpRequest.Builder request(String path, String token) {
-    return HttpRequest.newBuilder(harvest.resolve(path))
+    return HttpRequest.newBuilder(URI.create(harvest.url(path)))
         .timeout(timeout)
         .header("Authorization", "Bearer " + token);
   }

@@ -149,7 +149,7 @@ services:
       retries: 100
       start_period: 30s
     profiles: ["full", "base"]
-    image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
+    image: hasura/graphql-engine:v2.51.9.cli-migrations-v3
     platform: linux/amd64
     container_name: hasura
     ports:
@@ -191,7 +191,7 @@ services:
   data-connector-agent:
     profiles: ["full", "base"]
     container_name: data-connector-agent
-    image: hasura/graphql-data-connector:v2.31.0
+    image: hasura/graphql-data-connector:v2.51.9
     platform: linux/amd64
     restart: always
     ports:
@@ -261,6 +261,8 @@ services:
       APP_HASH: ${APP_HASH}
       KC_OTP_RESEND_INTERVAL: ${KC_OTP_RESEND_INTERVAL}
       HARVEST_DOMAIN: ${HARVEST_DOMAIN}
+      HARVEST_INTERNAL_URL: ${HARVEST_INTERNAL_URL:-}
+      HARVEST_TLS_POLICY: ${HARVEST_TLS_POLICY:-PLAINTEXT_ALLOWED}
     # Below we're using the dummy email email sender provider but that's just for
     # development, in production we should still use the default SMTP email provider
     #

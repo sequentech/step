@@ -149,7 +149,7 @@ class MetadataCleanup(unittest.TestCase):
             for call in self.calls()
             if call[0] == "create"
             and "owned-network" in call
-            and call[-1] == "hasura/graphql-engine:v2.33.1.cli-migrations-v3"
+            and call[-1] == "hasura/graphql-engine:v2.51.9.cli-migrations-v3"
         )
         environment = [
             create[index + 1] for index, value in enumerate(create) if value == "--env"

@@ -1,6 +1,10 @@
 table:
     name: trustee
     schema: sequent_backend
+configuration:
+    column_config:
+        share_encryption_public_key:
+            comment: "Base64 of the canonical group element bytes. NULL until the trustee has a key."
 insert_permissions:
     - comment: ""
       permission:

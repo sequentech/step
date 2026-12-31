@@ -1337,3 +1337,41 @@ pub fn dashboard_theme_id(
         .and_then(|dashboard| dashboard.theme.clone())
         .unwrap_or_else(|| DEFAULT_THEME.to_string())
 }
+
+#[cfg(test)]
+mod draft_tests {
+    use super::{draft_revision, draft_theme, draft_widget};
+
+    const WIDGET: &str = "
+id: w
+title: W
+source: voter_turnout
+query: {template: summary, measures: [voted]}
+chart: {charts: {k: {type: kpi, query: data, value: voted}}, rows: [k]}
+";
+    const THEME: &str = include_str!(
+        "../../../sequent-core/src/monitoring/fixtures/theme_default.yaml"
+    );
+
+    /// Only a draft the policy accepts is drawn; another comes back with why.
+    #[test]
+    fn a_draft_is_drawn_only_when_the_policy_accepts_it() {
+        assert_eq!(draft_widget(WIDGET).expect("accepted widget").id, "w");
+        assert!(draft_theme(THEME).is_ok());
+
+        for refused in ["id: [", "not a document"] {
+            let report = draft_widget(refused).expect_err("refused widget");
+            assert!(!report.is_accepted(), "{refused}");
+            let report = draft_theme(refused).expect_err("refused theme");
+            assert!(!report.is_accepted(), "{refused}");
+        }
+    }
+
+    /// An edited draft has another revision, so it is drawn again.
+    #[test]
+    fn a_draft_revision_follows_the_text() {
+        assert!(draft_revision(WIDGET).starts_with("draft:"));
+        assert_eq!(draft_revision(WIDGET), draft_revision(WIDGET));
+        assert_ne!(draft_revision(WIDGET), draft_revision(THEME));
+    }
+}

@@ -70,7 +70,7 @@ created_id=$(docker create --name "$name-hasura" --network "$network_id" \
     --env HARVEST_DOMAIN=harvest:8400 \
     --env HARVEST_BALLOT_LOG_DOMAIN=harvest-edge:8080 \
     --env HASURA_GRAPHQL_ENABLE_TELEMETRY=false \
-    hasura/graphql-engine:v2.33.1.cli-migrations-v3)
+    hasura/graphql-engine:v2.51.9.cli-migrations-v3)
 hasura_id=$created_id
 docker start "$hasura_id" >/dev/null
 

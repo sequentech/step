@@ -12,7 +12,7 @@
 #[path = "support/schema.rs"]
 mod schema;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::hasura::core::{
@@ -741,6 +741,37 @@ async fn find_all_active_events_excludes_stopped_and_archived_schedules() {
                 .collect()
         ),
         [w.id(10), w.id(11), w.id(12)]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn find_all_active_events_skips_a_schedule_it_cannot_read() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    schedule_row(&tx, Some(&w.tenant), Some(&w.event), &w.id(10), "task-10").await;
+    schedule_row(&tx, Some(&w.tenant), Some(&w.event), &w.id(11), "task-11").await;
+    set(
+        &tx,
+        "scheduled_event",
+        &w.id(11),
+        "event_processor = 'CLOSE_EVERYTHING'",
+    )
+    .await;
+    schedule_row(&tx, Some(&w.tenant), Some(&w.event), &w.id(12), "task-12").await;
+    set(&tx, "scheduled_event", &w.id(12), "created_at = 'infinity'").await;
+
+    let active = scheduled_event::find_all_active_events(&tx).await.unwrap();
+
+    assert_eq!(
+        schedule_ids(
+            active
+                .into_iter()
+                .filter(|schedule| w.owns(&schedule.id))
+                .collect()
+        ),
+        [w.id(10)]
     );
     tx.rollback().await.unwrap();
 }
@@ -1627,6 +1658,47 @@ async fn get_all_active_reports_returns_the_reports_with_an_active_cron_config()
 }
 
 #[tokio::test]
+async fn get_all_active_reports_skips_a_report_it_cannot_read() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    for (n, cron_config) in [
+        (10, "'{\"is_active\": true}'"),
+        (11, "'{\"is_active\": true, \"cron_expression\": 42}'"),
+    ] {
+        report_row(&tx, &w.tenant, &w.event, &w.id(n), "ELECTORAL_RESULTS").await;
+        set(
+            &tx,
+            "report",
+            &w.id(n),
+            &format!("cron_config = {cron_config}"),
+        )
+        .await;
+    }
+    report_row(&tx, &w.tenant, &w.event, &w.id(12), "ELECTORAL_RESULTS").await;
+    set(
+        &tx,
+        "report",
+        &w.id(12),
+        "cron_config = '{\"is_active\": true}', permission_label = ARRAY[NULL]::text[]",
+    )
+    .await;
+
+    let active = reports::get_all_active_reports(&tx).await.unwrap();
+
+    assert_eq!(
+        report_ids(
+            active
+                .into_iter()
+                .filter(|report| w.owns(&report.id))
+                .collect()
+        ),
+        [w.id(10)]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn update_report_last_document_time_records_the_transaction_time_in_utc() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
@@ -1700,6 +1772,231 @@ async fn update_report_last_document_time_fails_for_a_report_of_another_tenant()
     assert_eq!(
         stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
         Value::Null
+    );
+    tx.rollback().await.unwrap();
+}
+
+/// A report of the world's first event with this `cron_config`.
+async fn report_with_cron_config(tx: &Transaction<'_>, w: &World, cron_config: Value) {
+    report_row(tx, &w.tenant, &w.event, &w.id(10), "ELECTORAL_RESULTS").await;
+    tx.execute(
+        "UPDATE sequent_backend.report SET cron_config = $2 WHERE id = $1::text::uuid",
+        &[&w.id(10), &cron_config],
+    )
+    .await
+    .unwrap();
+}
+
+async fn cron_config(tx: &Transaction<'_>, w: &World) -> Value {
+    stored(tx, "report", &w.id(10), &["created_at"]).await["cron_config"].clone()
+}
+
+/// An active report whose last document time is `time`, if any.
+fn produced_at(time: Option<&str>) -> Value {
+    match time {
+        Some(time) => json!({"is_active": true, "last_document_produced": time}),
+        None => json!({"is_active": true}),
+    }
+}
+
+#[tokio::test]
+async fn claim_report_run_records_the_transaction_time_in_utc() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-01T10:00:00.000000"))).await;
+
+    let an_hour_ago = now(&tx).await - Duration::hours(1);
+    let recorded = reports::claim_report_run(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        Some("2026-01-01T10:00:00.000000"),
+        an_hour_ago,
+    )
+    .await
+    .unwrap();
+
+    let produced = now(&tx).await.format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+    assert_eq!(recorded.as_deref(), Some(produced.as_str()));
+    assert_eq!(cron_config(&tx, &w).await, produced_at(Some(&produced)));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn claim_report_run_ahead_of_the_occurrence_records_the_occurrence() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-01T10:00:00.000000"))).await;
+    let occurrence = now(&tx).await + Duration::hours(1);
+
+    let recorded = reports::claim_report_run(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        Some("2026-01-01T10:00:00.000000"),
+        occurrence,
+    )
+    .await
+    .unwrap();
+
+    let occurrence = occurrence.format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+    assert_eq!(recorded.as_deref(), Some(occurrence.as_str()));
+    assert_eq!(cron_config(&tx, &w).await, produced_at(Some(&occurrence)));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn claim_report_run_records_the_first_run_of_a_report_never_produced() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(None)).await;
+
+    let recorded = reports::claim_report_run(&tx, &w.tenant, &w.id(10), None, Utc::now())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(cron_config(&tx, &w).await, produced_at(Some(&recorded)));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn claim_report_run_skips_a_run_another_tick_recorded() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-02T10:00:00.000000"))).await;
+
+    let recorded = reports::claim_report_run(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        Some("2026-01-01T10:00:00.000000"),
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(recorded, None);
+    assert_eq!(
+        cron_config(&tx, &w).await,
+        produced_at(Some("2026-01-02T10:00:00.000000"))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn claim_report_run_skips_a_report_of_another_tenant() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(None)).await;
+
+    let recorded = reports::claim_report_run(&tx, &w.other_tenant, &w.id(10), None, Utc::now())
+        .await
+        .unwrap();
+
+    assert_eq!(recorded, None);
+    assert_eq!(cron_config(&tx, &w).await, produced_at(None));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_puts_back_the_previous_time() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-02T10:00:00.000000"))).await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        Some("2026-01-01T10:00:00.000000"),
+    )
+    .await
+    .unwrap();
+
+    assert!(restored);
+    assert_eq!(
+        cron_config(&tx, &w).await,
+        produced_at(Some("2026-01-01T10:00:00.000000"))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_removes_the_time_of_a_first_run() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-02T10:00:00.000000"))).await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(restored);
+    assert_eq!(cron_config(&tx, &w).await, produced_at(None));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_keeps_a_run_recorded_since() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-03T10:00:00.000000"))).await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        Some("2026-01-01T10:00:00.000000"),
+    )
+    .await
+    .unwrap();
+
+    assert!(!restored);
+    assert_eq!(
+        cron_config(&tx, &w).await,
+        produced_at(Some("2026-01-03T10:00:00.000000"))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_changes_no_report_of_another_tenant() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-02T10:00:00.000000"))).await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.other_tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        Some("2026-01-01T10:00:00.000000"),
+    )
+    .await
+    .unwrap();
+
+    assert!(!restored);
+    assert_eq!(
+        cron_config(&tx, &w).await,
+        produced_at(Some("2026-01-02T10:00:00.000000"))
     );
     tx.rollback().await.unwrap();
 }

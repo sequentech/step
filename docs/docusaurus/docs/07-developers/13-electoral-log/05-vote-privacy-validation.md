@@ -30,7 +30,7 @@ python3 scripts/vote_privacy_audit.py --forbidden forbidden.json \
   proof.json receipt-task.json ballots.csv receipt.pdf.txt
 ```
 
-The scanner prints only each basename and finding categories. Exit status 0 means no supplied value was found, 1 means a finding, and 2 means an unreadable or unsupported artifact. Missing files and unextracted PDFs fail the check. JSON strings, nested JSON envelopes, and canonical message base64 in `message`, `received_entry`, and `cast_entry` fields are decoded before checking. Country codes match complete tokens; other values match exact substrings. Traversal is bounded to 32 decoded JSON levels; deeper artifacts fail the check.
+The scanner prints only each basename and finding categories. Exit status 0 means no supplied value was found, 1 means a finding, and 2 means an unreadable or unsupported artifact. Missing files and unextracted PDFs fail the check. JSON strings, nested JSON envelopes, and canonical message base64 in `message`, `received_entry`, and `cast_entry` fields are decoded before checking. Country codes match complete codes between whitespace or punctuation, or as a Borsh string; two letters inside base64 (`+AQ==`) or among binary bytes do not count. Other values match exact substrings. Traversal is bounded to 32 decoded JSON levels; deeper artifacts fail the check.
 
 Do not scan a complete mixed authentication log: its signed authentication records legitimately identify the signing-in user. Export only the ballot Received/Cast entries for this check. Do not include the private mapping, forensic store, identity manifest, resolver response, or an approved confirmation email in the public-artifact collection. Voter reports may contain voter identities but must not contain a ballot identifier or ballot timestamp beside them; inspect that separate invariant rather than treating the whole voter report as a ballot artifact.
 
@@ -82,7 +82,7 @@ This is a local API and storage demonstration. Browser stories separately check 
 
 ## Sign-in capture configuration
 
-The custom Keycloak event listener uses the deployment's internal `HARVEST_DOMAIN` origin (a host and port, or an explicit HTTP/HTTPS origin) and the existing `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_ID` and `KEYCLOAK_CLIENT_SECRET` service-account configuration. Use HTTPS when the deployment network requires transport encryption. Redirects are never followed. The tenant service-account token scopes both requests to the tenant and event.
+The custom Keycloak event listener uses harvest's internal address (`HARVEST_INTERNAL_URL` or `HARVEST_DOMAIN`, see [Harvest endpoint and TLS policy](../06-keycloak/x509_client_cert_architecture.md#harvest-endpoint-and-tls-policy)) and the existing `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_ID` and `KEYCLOAK_CLIENT_SECRET` service-account configuration. Set `HARVEST_TLS_POLICY=REQUIRE_TLS` when the deployment network requires transport encryption. Redirects are never followed. The tenant service-account token scopes both requests to the tenant and event.
 
 Event realm templates and imports remove Keycloak's built-in `jboss-logging` listener, which otherwise writes raw request addresses and event details independently of the event's network policy. Beat schedules the same idempotent reconciliation for existing event realms at startup. The custom signed-log listener remains enabled; unrelated listeners and configured event/admin audit stores retain their settings. Check the reconciliation task completes when upgrading an existing deployment.
 

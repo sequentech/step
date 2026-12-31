@@ -14,7 +14,6 @@ import static sequent.keycloak.authenticator.Utils.sendRejectCommunication;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.auto.service.AutoService;
@@ -34,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.jbosslog.JBossLog;
@@ -73,6 +73,7 @@ import sequent.keycloak.authenticator.credential.MessageOTPCredentialProvider;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
 import sequent.keycloak.authenticator.messaging.NoticeRecipient;
 import sequent.keycloak.authenticator.messaging.VoterChannels;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 /** Lookups an user using a field */
 @JBossLog
@@ -126,6 +127,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
   /** The path of harvest's late EMAIL_IN_USE rejection. */
   static final String REJECT_EMAIL_IN_USE_PATH = "/reject-application-email-in-use";
+
+  static final String VERIFY_APPLICATION_PATH = "/verify-application";
 
   /** The application rejected late as EMAIL_IN_USE, and the voter it matched. */
   record LateRejection(String applicationId, String userId) {
@@ -192,7 +195,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   private static final java.time.Duration REQUEST_TIMEOUT = java.time.Duration.ofSeconds(10);
   private static final HttpClient HARVEST_CLIENT =
       HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
-  private String harvestUrl = System.getenv("HARVEST_DOMAIN");
+
+  /** Reads the environment; tests substitute values. */
+  UnaryOperator<String> environment = System::getenv;
+
   private String access_token;
 
   @Override
@@ -459,13 +465,17 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
       log.infov("Stored fields_match in auth session: {0}", fieldsMatch);
 
-    } catch (JsonMappingException e) {
-      e.printStackTrace();
-      context.getEvent().error("Error processing generated approval: " + e.getMessage());
-      return;
     } catch (IOException | InterruptedException e) {
       e.printStackTrace();
       context.getEvent().error("Error generating approval: " + e.getMessage());
+      context.failureChallenge(
+          AuthenticationFlowError.INTERNAL_ERROR,
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_GENERATING_APPROVAL, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
       return;
     }
 
@@ -1069,7 +1079,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     String realmId = context.getRealm().getId();
     String tenantId = getTenantId(context.getSession(), realmId);
     return sendEmailInUseRejection(
-        this.harvestUrl,
+        harvestUrl(this.environment, REJECT_EMAIL_IN_USE_PATH),
         tokenClient.fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenantId)),
         tenantId,
         getElectionEventId(context.getSession(), realmId),
@@ -1078,11 +1088,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   }
 
   /**
-   * Sends harvest's {@link #REJECT_EMAIL_IN_USE_PATH} request: the body names the application, the
-   * enrollment session and the matched voter, as harvest's {@code EmailInUseRejectionBody}.
+   * Sends harvest's {@link #REJECT_EMAIL_IN_USE_PATH} request to {@code url}: the body names the
+   * application, the enrollment session and the matched voter, as harvest's {@code
+   * EmailInUseRejectionBody}.
    */
   static int sendEmailInUseRejection(
-      String harvestDomain,
+      String url,
       String token,
       String tenantId,
       String electionEventId,
@@ -1097,7 +1108,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     body.put("user_id", rejection.userId());
     HttpRequest request =
         HttpRequest.newBuilder()
-            .uri(URI.create("http://" + harvestDomain + REJECT_EMAIL_IN_USE_PATH))
+            .uri(URI.create(url))
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer " + token)
             .timeout(REQUEST_TIMEOUT)
@@ -1401,6 +1412,21 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     // );
   }
 
+  /**
+   * The URL of a harvest path.
+   *
+   * @throws IOException when harvest has no address, or its TLS policy refuses it
+   */
+  static String harvestUrl(UnaryOperator<String> environment, String path) throws IOException {
+    try {
+      return HarvestEndpoint.fromEnvironment(environment)
+          .orElseThrow(() -> new IOException("Harvest's address is not configured"))
+          .url(path);
+    } catch (IllegalStateException e) {
+      throw new IOException(e.getMessage(), e);
+    }
+  }
+
   private HttpResponse<String> verifyApplication(
       String tenantId,
       String electionEventId,
@@ -1411,7 +1437,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       String labels)
       throws IOException, InterruptedException {
     HttpClient client = HARVEST_CLIENT;
-    String url = "http://" + this.harvestUrl + "/verify-application";
+    String url = harvestUrl(this.environment, VERIFY_APPLICATION_PATH);
     String requestBody =
         String.format(
             "{\"tenant_id\": \"%s\", \"election_event_id\": \"%s\", \"area_id\": \"%s\", \"applicant_id\": \"%s\", \"applicant_data\" : %s, \"annotations\": %s, \"labels\": \"%s\"}",
