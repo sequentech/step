@@ -366,9 +366,9 @@ async fn decide(
             .await?
         }
         // Turned off since the votes were cast: they are left as the ones
-        // cast while notifications are off. A discarded one is not sent again
-        // as such, so when it carried a notification the valid votes settled
-        // with none are left so too: one of them can give it now.
+        // cast while notifications are off, of which the discarded ones cannot
+        // be sent again. When one of these carried a notification, the valid
+        // votes settled with none are left so too: one of them can give it now.
         Ok(None) => {
             let discarded_carrier = open
                 .iter()
