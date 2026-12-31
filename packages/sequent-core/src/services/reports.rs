@@ -160,6 +160,79 @@ pub fn render_template(
     reg.render(template_name, &json!(variables_map))
 }
 
+/// Templates compiled once into a registry, for callers that render the same
+/// templates many times. Rendering gives the same text as [`render_template`]
+/// and [`render_template_text`], without rebuilding the registry and
+/// recompiling the templates on every call.
+pub struct CompiledTemplates {
+    registry: Handlebars<'static>,
+}
+
+impl CompiledTemplates {
+    /// Compiles the templates for renders in one time zone:
+    /// `datetime_zone`, `timezone_label` and `timezone_name` print with the
+    /// timezone variables ([`template_time_variables`]) in `time_variables`,
+    /// which have to be the ones of the variables rendered with later.
+    pub fn new<'a>(
+        templates: impl IntoIterator<Item = (&'a str, &'a str)>,
+        time_variables: &Map<String, Value>,
+    ) -> Result<Self, RenderError> {
+        let mut registry = get_registry(time_variables);
+        for (name, template) in templates {
+            registry.register_template_string(name, template)?;
+        }
+        Ok(Self { registry })
+    }
+
+    #[instrument(skip_all, err)]
+    pub fn render(
+        &self,
+        template_name: &str,
+        variables_map: &Map<String, Value>,
+    ) -> Result<String, RenderError> {
+        self.registry.render(template_name, variables_map)
+    }
+
+    /// Renders like [`CompiledTemplates::render`], from variables that are
+    /// already a template context, so that they are not copied again.
+    #[instrument(skip_all, err)]
+    pub fn render_variables(
+        &self,
+        template_name: &str,
+        variables: &TemplateVariables,
+    ) -> Result<String, RenderError> {
+        self.registry
+            .render_with_context(template_name, &variables.context)
+    }
+}
+
+/// Template variables taken as a template context without copying them.
+/// [`CompiledTemplates::render`] copies its variables into a new context on
+/// every call, which for a report over thousands of contests is hundreds of
+/// megabytes.
+pub struct TemplateVariables {
+    context: Context,
+}
+
+impl TemplateVariables {
+    pub fn new(variables: Map<String, Value>) -> Self {
+        Self {
+            context: Context::from(Value::Object(variables)),
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.context.data().get(name)
+    }
+
+    /// Sets one variable, without copying the others.
+    pub fn insert(&mut self, name: &str, value: Value) {
+        if let Value::Object(variables) = self.context.data_mut() {
+            variables.insert(name.to_string(), value);
+        }
+    }
+}
+
 /// Fills each `placeholder` in `pattern` with the next character of `value`
 /// and copies every other pattern character as is. Returns `None` unless
 /// `value` has exactly one character per placeholder.
@@ -976,6 +1049,90 @@ impl HelperDef for is_some {
 mod tests {
     use super::{fill_pattern, render_template_text};
     use serde_json::{json, Map};
+
+    #[test]
+    fn compiled_templates_render_like_the_one_shot_functions() {
+        use super::{
+            render_template, CompiledTemplates, TemplateVariables,
+            ELECTION_EVENT_TIMEZONE_VAR, ELECTION_TIMEZONE_VAR,
+            TIMEZONE_TEXTS_VAR,
+        };
+        use std::collections::HashMap;
+
+        let page = "<p>{{> body}}</p>{{#if missing}}x{{else}}-{{/if}}";
+        let body = "{{sanitize_html title}} {{format_u64 votes}} \
+            {{#each rows}}{{inc @index}}:{{format_percentage this}} {{/each}}\
+            {{datetime_zone closes}} {{timezone_label closes}}";
+        let mut closing_times = vec![];
+        for zone in [None, Some("Europe/Madrid"), Some("Asia/Manila")] {
+            let mut variables = Map::new();
+            variables.insert("title".to_string(), json!("<b>A</b> & B"));
+            variables.insert("votes".to_string(), json!(1_234_567));
+            variables.insert("rows".to_string(), json!([12.5, 0.333]));
+            variables
+                .insert("closes".to_string(), json!("2026-07-01T10:00:00Z"));
+            if let Some(zone) = zone {
+                variables.insert(
+                    ELECTION_EVENT_TIMEZONE_VAR.to_string(),
+                    json!("UTC"),
+                );
+                variables
+                    .insert(ELECTION_TIMEZONE_VAR.to_string(), json!(zone));
+                variables.insert(
+                    TIMEZONE_TEXTS_VAR.to_string(),
+                    json!({
+                        "defaults": {},
+                        "overrides": {
+                            format!("timezones.abbr.{zone}"): "Here"
+                        }
+                    }),
+                );
+            }
+            let compiled = CompiledTemplates::new(
+                [("page", page), ("body", body)],
+                &variables,
+            )
+            .expect("templates compile");
+            let templates = HashMap::from([
+                ("page".to_string(), page.to_string()),
+                ("body".to_string(), body.to_string()),
+            ]);
+            let expected_page =
+                render_template("page", templates.clone(), variables.clone())
+                    .unwrap();
+            let expected_body =
+                render_template_text(body, variables.clone()).unwrap();
+
+            for _ in 0..2 {
+                assert_eq!(
+                    compiled.render("page", &variables).unwrap(),
+                    expected_page
+                );
+                assert_eq!(
+                    compiled.render("body", &variables).unwrap(),
+                    expected_body
+                );
+            }
+            assert_eq!(
+                compiled
+                    .render_variables(
+                        "page",
+                        &TemplateVariables::new(variables.clone())
+                    )
+                    .unwrap(),
+                expected_page
+            );
+            closing_times.push(
+                expected_body
+                    .rsplit_once("% ")
+                    .map(|(_, time)| time)
+                    .unwrap_or(&expected_body)
+                    .to_string(),
+            );
+        }
+        assert!(closing_times[1].contains("12:00 Here"), "{closing_times:?}");
+        assert!(closing_times[2].contains("18:00 Here"), "{closing_times:?}");
+    }
 
     #[test]
     fn url_encode_keeps_dynamic_data_in_one_query_value() {
