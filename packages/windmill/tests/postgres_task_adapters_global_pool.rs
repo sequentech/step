@@ -766,3 +766,6 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
 
 #[path = "support/imported_account_mfa.rs"]
 mod imported_account_mfa;
+
+#[path = "support/tally_session_lock.rs"]
+mod tally_session_lock;

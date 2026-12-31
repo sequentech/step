@@ -52,7 +52,9 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_event_status;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::initialization_record::stage_initialization_log;
-use crate::services::pg_lock::PgLock;
+use crate::services::pg_lock::{
+    run_while_held, LeaseKeeper, LeaseOutcome, PgLock, DEFAULT_LEASE_SECONDS,
+};
 use crate::services::protocol_board::{
     apply_tally_event, board_handle, insert_tally_board, load_dkg_board_row, load_manager,
     load_tally_boards,
@@ -133,7 +135,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::str::FromStr;
 use tempfile::tempdir;
-use tokio::time::Duration as ChronoDuration;
 use tracing::{event, info, instrument, warn, Level};
 use uuid::Uuid;
 
@@ -1880,12 +1881,13 @@ pub async fn complete_cast_vote_key_before_initialization(
 }
 
 /// [`complete_cast_vote_key_before_initialization`] in a transaction of its
-/// own, committed only when it succeeds.
+/// own, committed only when it succeeds and the run still holds `lock`.
 async fn commit_cast_vote_key_before_initialization(
     hasura_db_client: &mut DbClient,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
+    lock: &PgLock,
 ) -> AnyhowResult<()> {
     let transaction = hasura_db_client
         .transaction()
@@ -1899,6 +1901,7 @@ async fn commit_cast_vote_key_before_initialization(
         tally_session_id,
     )
     .await?;
+    lock.ensure_held(&transaction).await?;
     transaction
         .commit()
         .await
@@ -1910,7 +1913,10 @@ async fn commit_cast_vote_key_before_initialization(
 /// initialization log entries. On an error it rolls back and logs the error
 /// in the session, with any PostgreSQL error in full, or fails the session
 /// if sealed ballots refused the tally.
-#[instrument(err)]
+///
+/// It writes only while it holds `lock`: once another run took the session
+/// over, this one commits nothing and logs no error there.
+#[instrument(err, skip(lock))]
 pub async fn transactions_wrapper(
     tenant_id: String,
     election_event_id: String,
@@ -1918,6 +1924,7 @@ pub async fn transactions_wrapper(
     tally_type: Option<String>,
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
+    lock: PgLock,
 ) -> Result<()> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -1935,14 +1942,21 @@ pub async fn transactions_wrapper(
             &tenant_id,
             &election_event_id,
             &tally_session_id,
+            &lock,
         )
         .await
         {
             drop(hasura_db_client);
             let message = format!("{error:#}");
             tracing::error!("Cast vote key not ready for the initialization report: {message}");
-            handle_tally_session_error(&message, &tenant_id, &election_event_id, &tally_session_id)
-                .await?;
+            handle_tally_session_error(
+                &message,
+                &tenant_id,
+                &election_event_id,
+                &tally_session_id,
+                &lock,
+            )
+            .await?;
             return Err(error.into());
         }
     }
@@ -1964,6 +1978,7 @@ pub async fn transactions_wrapper(
 
     match res {
         Ok(res) => {
+            lock.ensure_held(&hasura_transaction).await?;
             hasura_transaction
                 .commit()
                 .await
@@ -2002,6 +2017,7 @@ pub async fn transactions_wrapper(
                         &tenant_id,
                         &election_event_id,
                         &tally_session_id,
+                        &lock,
                     )
                     .await?
                 }
@@ -2011,6 +2027,7 @@ pub async fn transactions_wrapper(
                         &tenant_id,
                         &election_event_id,
                         &tally_session_id,
+                        &lock,
                     )
                     .await?
                 }
@@ -2046,7 +2063,7 @@ pub async fn execute_tally_session(
             tenant_id, election_event_id, tally_session_id
         ),
         Uuid::new_v4().to_string(),
-        ISO8601::now() + Duration::seconds(120),
+        ISO8601::now() + Duration::seconds(DEFAULT_LEASE_SECONDS),
     )
     .await
     else {
@@ -2056,29 +2073,32 @@ pub async fn execute_tally_session(
         );
         return Ok(());
     };
-    let mut interval = tokio::time::interval(ChronoDuration::from_secs(30));
-    let mut current_task = tokio::spawn(transactions_wrapper(
+    // Renewals run on the lease keeper's own runtime, so CPU-bound tally work
+    // on the worker runtime can't let the lock expire under a running tally.
+    // If the lock is lost anyway the task is aborted rather than racing the
+    // run that took it over.
+    let keeper = LeaseKeeper::start(&lock, DEFAULT_LEASE_SECONDS);
+    let current_task = tokio::spawn(transactions_wrapper(
         tenant_id.clone(),
         election_event_id.clone(),
         tally_session_id.clone(),
         tally_type.clone(),
         election_ids.clone(),
         force_new_results_id,
+        lock.clone(),
     ));
-    let res = loop {
-        tokio::select! {
-            _ = interval.tick() => {
-                // Execute the callback function here
-                lock.update_expiry().await?;
-            }
-            res = &mut current_task => {
-
-                break res.map_err(|err| Error::String(format!("Error executing loop: {:?}", err))).flatten();
-            }
-        }
-    };
+    let outcome = run_while_held(current_task, keeper.lost()).await;
+    drop(keeper);
     lock.release().await?;
-    res
+
+    match outcome {
+        Ok(LeaseOutcome::Finished(result)) => result,
+        Ok(LeaseOutcome::Lost) => Err(Error::String(format!(
+            "Stopped tally for event {election_event_id} and session id {tally_session_id}: \
+             its lock was lost"
+        ))),
+        Err(err) => Err(Error::String(format!("Error executing loop: {err:?}"))),
+    }
 }
 
 #[cfg(test)]
