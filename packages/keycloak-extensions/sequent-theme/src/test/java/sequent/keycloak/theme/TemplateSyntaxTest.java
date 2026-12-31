@@ -758,6 +758,75 @@ class TemplateSyntaxTest {
   }
 
   @Test
+  void identifyOnlyLoginHidesTheCredentialAndResetLinkInBothPortals()
+      throws IOException, TemplateException {
+    for (String portal : List.of("sequent.admin-portal", "sequent.voting-portal")) {
+      for (String policy : List.of("standard", "structured")) {
+        for (boolean credentialFirst : List.of(false, true)) {
+          Map<String, Object> model = baseModel(policy);
+          Map<String, Object> realm = new HashMap<>((Map<String, Object>) model.get("realm"));
+          Map<String, Object> attributes =
+              new HashMap<>((Map<String, Object>) realm.get("attributes"));
+          if (credentialFirst) {
+            attributes.put("credential-field-position", "FIRST");
+          }
+          realm.put("attributes", attributes);
+          realm.put("resetPasswordAllowed", true);
+          model.put("realm", realm);
+          Map<String, Object> url = new HashMap<>((Map<String, Object>) model.get("url"));
+          url.put("loginResetCredentialsUrl", "/reset");
+          model.put("url", url);
+          model.put("matchAttributes", List.of("dateOfBirth"));
+          model.put(
+              "profile",
+              profileWithAttributes(
+                  mockAttribute(
+                      "dateOfBirth", "${dateOfBirth}", Map.of("inputType", "html5-date"))));
+
+          String shown = renderLogin(portal, model);
+          assertTrue(shown.contains("id=\"password\""), portal + " " + policy);
+          assertTrue(shown.contains("href=\"/reset\""), portal + " " + policy);
+
+          model.put("credentialHidden", true);
+          String hidden = renderLogin(portal, model);
+          String context = portal + " " + policy + " credentialFirst=" + credentialFirst;
+          assertTrue(hidden.contains("id=\"dateOfBirth\""), context);
+          assertFalse(hidden.contains("id=\"password\""), context);
+          assertFalse(hidden.contains("href=\"/reset\""), context);
+          assertFalse(hidden.contains("data-structured-credential"), context);
+        }
+      }
+    }
+  }
+
+  @Test
+  void identifyOnlyFailureShowsTheAuthenticatorErrorWithStructuredPolicy()
+      throws IOException, TemplateException {
+    TemplateMethodModelEx hasError = arguments -> true;
+    TemplateMethodModelEx noMessage = arguments -> "";
+    TemplateMethodModelEx genericError = arguments -> "invalidCredentialsMessage";
+    Map<String, Object> model = baseModel("structured");
+    model.put(
+        "messagesPerField",
+        Map.of(
+            "exists", hasError,
+            "existsError", hasError,
+            "get", noMessage,
+            "getFirstError", genericError));
+    model.put("matchAttributes", List.of("dateOfBirth"));
+    model.put(
+        "profile",
+        profileWithAttributes(
+            mockAttribute("dateOfBirth", "${dateOfBirth}", Map.of("inputType", "html5-date"))));
+    model.put("credentialHidden", true);
+
+    String html = renderVotingPortalLogin(model);
+
+    assertTrue(html.contains("invalidCredentialsMessage"));
+    assertFalse(html.contains("id=\"password\""));
+  }
+
+  @Test
   void localeSelectorIconsAreMarkedDecorative() throws IOException {
     // Two data-URI icons sit inside a button that already carries its own visible label. The
     // aria-hidden inside the encoded SVG applies to the image's own document, not to the img

@@ -24,6 +24,11 @@ identifying attribute must match the same user, and the PIN then disambiguates a
 This is a single Direct Grant flow step - it replaces both `direct-grant-validate-username` and
 `direct-grant-validate-password` at once.
 
+To identify the caller by attributes only and leave the credential to a separate step (for example
+`direct-grant-validate-otp`), use the passwordless variant `multi-attribute-identify-direct`
+instead - see
+[Direct Grant (IVR)](../../02-election_managers/01-tutorials/103-admin_portal_tutorials_multi-attribute-identify-login.md#direct-grant-ivr).
+
 > ⚠️ **We strongly advise against logging voters in with a date of birth and a PIN.** A date of
 > birth is neither secret nor unique, so the login can't tell an outsider's attempt from a voter's.
 > Every limit on wrong PINs for a birth date lets anyone lock out all voters born that day, and

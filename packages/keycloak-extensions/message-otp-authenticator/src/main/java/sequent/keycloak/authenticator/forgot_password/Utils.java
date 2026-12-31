@@ -73,6 +73,25 @@ public class Utils {
   public static final String MAX_ATTRIBUTE_LOOKUP_RESULTS_DEFAULT = "5000";
 
   /**
+   * Passwordless identification only: failures allowed from one client address within {@link
+   * #SOURCE_FAILURE_WINDOW_SECONDS} - see {@link
+   * MultiAttributeCredentialResolver#resolveIdentifiedUser}. Set high, because many legitimate
+   * voters can share one address behind a campus or office NAT. {@code 0} disables it.
+   */
+  public static final String SOURCE_MAX_FAILURES = "sourceMaxFailures";
+
+  public static final String SOURCE_MAX_FAILURES_DEFAULT = "50";
+
+  /**
+   * Direct Grant default: off, because a gateway such as the IVR service sends every caller's
+   * attempt from its own few addresses, so a per-address limit would lock out every caller at once.
+   */
+  public static final String DIRECT_GRANT_SOURCE_MAX_FAILURES_DEFAULT = "0";
+
+  public static final String SOURCE_FAILURE_WINDOW_SECONDS = "sourceFailureWindowSeconds";
+  public static final String SOURCE_FAILURE_WINDOW_SECONDS_DEFAULT = "900";
+
+  /**
    * Selects {@link MultiAttributeCredentialResolver.MatchPolicy}. Defaults to the safe {@code
    * REJECT_AMBIGUOUS} - {@code FIRST_MATCH} must only be enabled when passwords are guaranteed
    * unique across every candidate a request could match, since it authenticates as the first
@@ -267,6 +286,53 @@ public class Utils {
                 .name(),
             MultiAttributeCredentialResolver.SharedCandidateFailurePolicy.TUPLE_ONLY.name()));
     return property;
+  }
+
+  /** Reads {@link #SOURCE_MAX_FAILURES} and {@link #SOURCE_FAILURE_WINDOW_SECONDS}. */
+  public MultiAttributeCredentialResolver.SourceThrottleConfig getSourceThrottleConfig(
+      AuthenticatorConfigModel config) {
+    return getSourceThrottleConfig(config, SOURCE_MAX_FAILURES_DEFAULT);
+  }
+
+  public MultiAttributeCredentialResolver.SourceThrottleConfig getSourceThrottleConfig(
+      AuthenticatorConfigModel config, String maxFailuresDefault) {
+    return new MultiAttributeCredentialResolver.SourceThrottleConfig(
+        getInt(config, SOURCE_MAX_FAILURES, maxFailuresDefault),
+        getInt(config, SOURCE_FAILURE_WINDOW_SECONDS, SOURCE_FAILURE_WINDOW_SECONDS_DEFAULT));
+  }
+
+  /**
+   * Admin-console properties for the passwordless authenticators' per-source throttle, shared by
+   * the browser and Direct Grant variants.
+   */
+  public List<ProviderConfigProperty> sourceThrottleProperties() {
+    return sourceThrottleProperties(SOURCE_MAX_FAILURES_DEFAULT);
+  }
+
+  public List<ProviderConfigProperty> sourceThrottleProperties(String maxFailuresDefault) {
+    return List.of(
+        new ProviderConfigProperty(
+            SOURCE_MAX_FAILURES,
+            "Max failures per client address",
+            "Enumeration guard: failed identifications allowed from one client address within the"
+                + " window below, before further attempts from it are rejected without any user"
+                + " lookup. Bounds how many different value combinations one client can try."
+                + " Keep it well above what many voters behind one shared network address would"
+                + " produce, and leave it at 0 (disabled) when requests arrive through a gateway"
+                + " that sends them all from its own addresses, such as the IVR service. Default: "
+                + maxFailuresDefault
+                + ".",
+            ProviderConfigProperty.STRING_TYPE,
+            maxFailuresDefault),
+        new ProviderConfigProperty(
+            SOURCE_FAILURE_WINDOW_SECONDS,
+            "Client address failure window (seconds)",
+            "Rolling window the failure count above applies over; each new failure from the same"
+                + " address resets the window. Default: "
+                + SOURCE_FAILURE_WINDOW_SECONDS_DEFAULT
+                + ".",
+            ProviderConfigProperty.STRING_TYPE,
+            SOURCE_FAILURE_WINDOW_SECONDS_DEFAULT));
   }
 
   /** Reads {@link #MATCH_POLICY}, defaulting to the safe {@code REJECT_AMBIGUOUS}. */
