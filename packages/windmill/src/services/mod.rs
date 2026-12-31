@@ -9,6 +9,7 @@ pub mod celery_app;
 pub mod ceremonies;
 pub mod certificate_authority;
 pub mod cloudflare;
+pub mod compact_results;
 pub mod compress;
 pub mod consolidation;
 pub mod custom_url;

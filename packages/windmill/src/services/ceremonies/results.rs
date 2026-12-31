@@ -15,6 +15,7 @@ use crate::postgres::results_contest_candidate::insert_results_contest_candidate
 use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
 use crate::services::ceremonies::result_documents::save_result_documents;
+use crate::services::compact_results::compact_results_database;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -510,6 +511,7 @@ pub async fn populate_results_tables(
                     .await
                 })?;
                 sqlite_transaction.commit()?;
+                compact_results_database(&database_path);
                 Ok(process_result)
             })?;
         results_event_id_opt

@@ -7,6 +7,7 @@ use crate::postgres::tally_session_execution::update_tally_session_execution_doc
 use crate::services::ceremonies::result_readiness::{
     require_complete_execution_report, write_origin,
 };
+use crate::services::compact_results::results_table_names;
 use crate::services::documents::get_document_as_temp_file;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Result};
@@ -130,13 +131,7 @@ async fn convert_db_to_xlsx(db_path: &Path, xlsx_path: &Path) -> Result<()> {
     let db_conn = Connection::open(db_path)?;
     let mut workbook = Workbook::new();
 
-    // Get a list of all tables in the database
-    let mut stmt =
-        db_conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")?;
-    let table_names_iter = stmt.query_map([], |row| row.get(0))?;
-
-    for table_result in table_names_iter {
-        let table_name: String = table_result?;
+    for table_name in results_table_names(&db_conn)? {
         println!("  - Processing table: '{}'", table_name);
         let mut worksheet = workbook.add_worksheet();
         worksheet.set_name(&table_name)?;
@@ -239,4 +234,49 @@ pub async fn get_tally_session_execution_results_sqlite_file(
     ))?;
 
     Ok((documents, results_event_id, tally_session_execution.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::compact_results::compact_results_database;
+    use crate::services::compact_results::tests::tally_database;
+    use regex::Regex;
+    use std::io::Read;
+    use tempfile::NamedTempFile;
+    use zip::ZipArchive;
+
+    /// The name and the number of rows of each sheet.
+    async fn sheets(database_path: &Path) -> Result<Vec<(String, usize)>> {
+        let xlsx = NamedTempFile::new()?;
+        convert_db_to_xlsx(database_path, xlsx.path()).await?;
+        let mut archive = ZipArchive::new(xlsx.reopen()?)?;
+        let mut read = |name: &str| -> Result<String> {
+            let mut text = String::new();
+            archive.by_name(name)?.read_to_string(&mut text)?;
+            Ok(text)
+        };
+
+        let workbook = read("xl/workbook.xml")?;
+        Regex::new(r#"<sheet name="([^"]+)""#)?
+            .captures_iter(&workbook)
+            .enumerate()
+            .map(|(index, sheet)| {
+                let rows = read(&format!("xl/worksheets/sheet{}.xml", index + 1))?;
+                Ok((sheet[1].to_string(), rows.matches("<row ").count()))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_spreadsheet_has_the_same_sheets_in_both_layouts() -> Result<()> {
+        let database = tally_database().await?;
+        let expected = sheets(database.path()).await?;
+        assert!(expected.contains(&("results_area_contest".to_string(), 16)));
+
+        compact_results_database(database.path());
+
+        assert_eq!(sheets(database.path()).await?, expected);
+        Ok(())
+    }
 }
