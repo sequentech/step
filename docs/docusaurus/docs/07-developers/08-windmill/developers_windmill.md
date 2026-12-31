@@ -232,6 +232,16 @@ Discarded Ballots that for some reason are not included in the tally. Possible r
 
 Eligible voters are voters that can vote. Voters not included here are disabled and deleted voters.
 
+### Settings for large tallies
+
+Optional environment variables of the worker. An invalid value is ignored and the default is used.
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `WINDMILL_TALLY_PIPE_THREADS` | One per CPU | Threads that decode and count ballots and write the reports. |
+| `WINDMILL_PDF_RENDER_THREADS` | One per CPU | Threads that render PDFs. Each may run a browser, so fewer threads need less memory. |
+| `WINDMILL_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY` | 64 | Result documents uploaded to S3 at the same time. |
+
 ## Memory allocator
 
 On Linux with glibc the worker binary (`main`) uses jemalloc as its global
