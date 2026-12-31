@@ -2981,7 +2981,7 @@ mod area_contest_tests {
         let areas = areas();
         let areas_map = shared_areas_by_id(&areas);
         let counted = session_contest("a1", "e1", Some("c1"), 0);
-        let decrypted = empty_boards(&[counted.clone()]);
+        let decrypted = empty_boards(std::slice::from_ref(&counted));
 
         let of_no_style = session_contest("a3", "e1", Some("c1"), 1);
         let of_no_area = session_contest("outside", "e1", Some("c1"), 2);

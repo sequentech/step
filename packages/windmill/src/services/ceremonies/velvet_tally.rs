@@ -1445,42 +1445,6 @@ mod tests {
         config.ballot_styles.to_ballot_styles()
     }
 
-    /// Writes velvet's inputs as `run_velvet_tally` does.
-    fn write_inputs(
-        base: &Path,
-        area_contests: &Vec<AreaContestDataType>,
-        tally_sheets: &Vec<TallySheet>,
-        tally_session: &TallySession,
-        tie_resolutions: &HashMap<String, Vec<TallySessionResolutionData>>,
-        cast_votes: &Vec<ElectionCastVotes>,
-        scheduled_events: &Vec<ScheduledEvent>,
-        elections: &HashMap<String, Election>,
-        closes: &HashMap<String, DisplayVotingClose>,
-        areas: &[TreeNodeArea],
-        election_event: &ElectionEvent,
-    ) {
-        prepare_tally_inputs(
-            base,
-            area_contests,
-            tally_sheets,
-            tally_session,
-            tie_resolutions,
-        )
-        .unwrap();
-        create_election_configs_blocking(
-            base,
-            collect_election_ballot_styles(area_contests),
-            cast_votes,
-            scheduled_events,
-            elections,
-            closes,
-            areas,
-            "en",
-            election_event,
-        )
-        .unwrap();
-    }
-
     fn event_area(
         election_event: &ElectionEvent,
         name: Option<&str>,
@@ -2025,19 +1989,26 @@ mod tests {
             ContestEncryptionPolicy::MULTIPLE_CONTESTS,
         ] {
             let dir = tempfile::tempdir().unwrap();
-            write_inputs(
+            prepare_tally_inputs(
                 dir.path(),
                 &area_contests,
                 &tally_sheets,
                 &event_tally_session(&election_event, policy.clone()),
                 &HashMap::from([(president.id.clone(), resolutions.clone())]),
+            )
+            .unwrap();
+            create_election_configs_blocking(
+                dir.path(),
+                collect_election_ballot_styles(&area_contests),
                 &cast_votes,
                 &scheduled_events,
                 &elections,
                 &closes,
                 &areas,
+                "en",
                 &election_event,
-            );
+            )
+            .unwrap();
 
             let mut expected = shared_files.clone();
             expected.extend(ballots_of(&policy));
@@ -2285,7 +2256,7 @@ mod tests {
                 CountingAlgType::InstantRunoff,
             ] {
                 assert_eq!(
-                    once_by_area.tally_operation(counting_algorithm.clone(), &area_id),
+                    once_by_area.tally_operation(counting_algorithm, &area_id),
                     repeated_by_area.tally_operation(counting_algorithm, &area_id)
                 );
             }
