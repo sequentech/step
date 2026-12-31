@@ -65,7 +65,8 @@ export function hasCompletedEmptyResults(
 
 /** Numeric completeness belongs to one execution snapshot and one election.
  * Its SUCCESS progress covers every expected weight batch. The backend
- * certificate supplies the frozen scope, including zero-vote areas.
+ * certifies an election when it saves its results, once every area and contest
+ * of the frozen scope has a result, including zero-vote areas.
  * PDF documents and other elections do not determine numeric completeness.
  */
 export function getCompleteElectionIds(
@@ -103,59 +104,17 @@ export function getCompleteElectionIds(
     )
         return []
 
-    const readiness = execution.annotations?.result_readiness
-    const expected: unknown = readiness?.expected_area_contests
-    if (
-        !Array.isArray(readiness?.complete_election_ids) ||
-        !Array.isArray(expected) ||
-        !expected.every(
-            (pair) =>
-                Array.isArray(pair) &&
-                pair.length === 3 &&
-                pair.every((id) => typeof id === "string")
-        )
-    )
-        return []
-    // The server certifies the frozen scope on this execution. Live SQLite
-    // assignments may have changed since publication and cannot redefine it.
-    const expectedPairs = expected as [string, string, string][]
+    const certifiedIds: unknown = execution.annotations?.result_readiness?.complete_election_ids
+    if (!Array.isArray(certifiedIds)) return []
     const progress = (execution.status as ITallyCeremonyStatus | undefined)?.elections_status
-    const areaResults = new Set(
-        data.sequent_backend_results_area_contest
-            .filter((row) => row.results_event_id === resultsId)
-            .map((row) => `${row.election_id}:${row.contest_id}:${row.area_id}`)
-    )
-    const contestResults = new Set(
-        data.sequent_backend_results_contest
-            .filter((row) => row.results_event_id === resultsId)
-            .map((row) => `${row.election_id}:${row.contest_id}`)
-    )
-    const areaIds = new Set(data.sequent_backend_area.map((area) => area.id))
     return (tally.election_ids ?? []).filter((electionId) => {
-        if (!readiness.complete_election_ids.includes(electionId)) return false
+        if (!certifiedIds.includes(electionId)) return false
         const electionProgress = progress?.find((row) => row.election_id === electionId)
         if (
             electionProgress?.status !== ITallyElectionStatus.SUCCESS ||
             electionProgress.progress !== 100
         )
             return false
-        if (!data.sequent_backend_election.some((row) => row.id === electionId)) return false
-
-        const electionPairs = expectedPairs.filter(([id]) => id === electionId)
-        // The backend completes elections with no assigned areas without
-        // emitting an election result. They must not block the other elections.
-        if (electionPairs.length === 0) return true
-        if (
-            !data.sequent_backend_results_election.some(
-                (row) => row.election_id === electionId && row.results_event_id === resultsId
-            )
-        )
-            return false
-        return electionPairs.every(
-            ([, contestId, areaId]) =>
-                areaIds.has(areaId) &&
-                contestResults.has(`${electionId}:${contestId}`) &&
-                areaResults.has(`${electionId}:${contestId}:${areaId}`)
-        )
+        return data.sequent_backend_election.some((row) => row.id === electionId)
     })
 }

@@ -2,16 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {useTranslate} from "react-admin"
-import {tallyQueryData} from "@/atoms/tally-candidates"
+import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
 import {
-    GetTallyDataQuery,
-    Sequent_Backend_Area,
     Sequent_Backend_Area_Contest,
     Sequent_Backend_Candidate,
     Sequent_Backend_Contest,
     Sequent_Backend_Election,
-    Sequent_Backend_Results_Area_Contest,
-    Sequent_Backend_Results_Area_Contest_Candidate,
     Sequent_Backend_Results_Contest,
     Sequent_Backend_Results_Contest_Candidate,
     Sequent_Backend_Results_Election,
@@ -34,6 +30,10 @@ export interface ResultsDataLoaderProps {
     electionIds: Array<string>
     databaseName: string
 }
+
+// The plus signs avoid the index of the ids. Its order isn't that of the rows in the file,
+// so nearly every row would be a separate request to the storage.
+const withIds = (ids: string[]) => `+id in (${ids.map(() => "?").join(",")}) ORDER BY +id`
 
 export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
     resultsEventId,
@@ -59,8 +59,10 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isReady: isAreaReady,
         error: isAreaReadyError,
     } = useSQLQuery(
-        `SELECT * FROM area WHERE election_event_id = ? and tenant_id = ?`,
-        [electionEventId, tenantId],
+        // Every area of the file is of this event. An index has these two columns, and the
+        // plus sign lets it be used: without it, the order needs the rest of the table.
+        `SELECT id, name FROM area ORDER BY +rowid`,
+        [],
         {
             databaseName: databaseName,
             enabled: isDbReady && !!electionEventId && !!tenantId,
@@ -87,9 +89,7 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isReady: isElectionReady,
         error: isElectionReadyError,
     } = useSQLQuery(
-        `SELECT * FROM election WHERE election_event_id = ? and tenant_id = ? and id in (${electionIds
-            .map(() => "?")
-            .join(",")})`,
+        `SELECT * FROM election WHERE election_event_id = ? and tenant_id = ? and ${withIds(electionIds)}`,
         [electionEventId, tenantId, ...electionIds],
         {
             databaseName: databaseName,
@@ -117,9 +117,7 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isReady: isContestReady,
         error: isContestReadyError,
     } = useSQLQuery(
-        `SELECT * FROM contest WHERE election_event_id = ? and tenant_id = ? and id in (${contestIds
-            .map(() => "?")
-            .join(",")})`,
+        `SELECT * FROM contest WHERE election_event_id = ? and tenant_id = ? and ${withIds(contestIds)}`,
         [electionEventId, tenantId, ...contestIds],
         {
             databaseName: databaseName,
@@ -180,37 +178,11 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
     )
 
     const {
-        data: results_area_contest_candidate,
-        isReady: isResultsAreaCandidateReady,
-        error: isResultsAreaCandidateReadyError,
-    } = useSQLQuery(
-        `SELECT * FROM results_area_contest_candidate WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
-        [electionEventId, tenantId, resultsEventId],
-        {
-            databaseName: databaseName,
-            enabled: isDbReady && !!resultsEventId && !!electionEventId && !!tenantId,
-        }
-    )
-
-    const {
-        data: results_area_contest,
-        isReady: isResultsAreaContestReady,
-        error: isResultsAreaContestReadyError,
-    } = useSQLQuery(
-        `SELECT * FROM results_area_contest WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
-        [electionEventId, tenantId, resultsEventId],
-        {
-            databaseName: databaseName,
-            enabled: isDbReady && !!resultsEventId && !!electionEventId && !!tenantId,
-        }
-    )
-
-    const {
         data: results_election_area,
         isReady: isResultsElectionAreaReady,
         error: isResultsElectionAreaReadyError,
     } = useSQLQuery(
-        `SELECT * FROM results_election_area WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
+        `SELECT * FROM results_election_area WHERE election_event_id = ? and tenant_id = ? and results_event_id = ? and documents IS NOT NULL`,
         [electionEventId, tenantId, resultsEventId],
         {
             databaseName: databaseName,
@@ -218,9 +190,9 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         }
     )
 
-    const tallyData = useMemo<GetTallyDataQuery>(
+    const tallyData = useMemo<Omit<TallyDataSnapshot, "sqliteDocumentId">>(
         () => ({
-            sequent_backend_area: area as Sequent_Backend_Area[],
+            sequent_backend_area: area as TallyDataSnapshot["sequent_backend_area"],
             sequent_backend_area_contest: area_contest as Sequent_Backend_Area_Contest[],
             sequent_backend_election: election as Sequent_Backend_Election[],
             sequent_backend_candidate: candidate as Sequent_Backend_Candidate[],
@@ -240,18 +212,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
                 }
                 return contest
             }) as Sequent_Backend_Results_Contest[],
-            sequent_backend_results_area_contest_candidate:
-                results_area_contest_candidate as Sequent_Backend_Results_Area_Contest_Candidate[],
-            sequent_backend_results_area_contest: results_area_contest.map((contest) => {
-                if (isString(contest.documents)) {
-                    try {
-                        contest.documents = JSON.parse(contest.documents) as IResultDocuments
-                    } catch (e) {
-                        console.error("error parsing contest documents" + e)
-                    }
-                }
-                return contest
-            }) as Sequent_Backend_Results_Area_Contest[],
             sequent_backend_results_election_area:
                 results_election_area as Sequent_Backend_Results_Election_Area[],
         }),
@@ -265,8 +225,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
             results_election,
             results_contest_candidate,
             results_contest,
-            results_area_contest_candidate,
-            results_area_contest,
             results_election_area,
         ]
     )
@@ -283,8 +241,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
             isResultsElectionReadyError,
             isResultsContestCandidateReadyError,
             isResultsContestReadyError,
-            isResultsAreaCandidateReadyError,
-            isResultsAreaContestReadyError,
             isResultsElectionAreaReadyError,
         ].find(Boolean)
 
@@ -299,8 +255,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isResultsElectionReady &&
         isResultsContestCandidateReady &&
         isResultsContestReady &&
-        isResultsAreaCandidateReady &&
-        isResultsAreaContestReady &&
         isResultsElectionAreaReady
 
     useEffect(() => {

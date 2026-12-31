@@ -421,7 +421,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
 
     const tallyData = useAtomValue(tallyQueryData)
 
-    const area: Sequent_Backend_Area | null = useMemo(
+    const area = useMemo(
         () =>
             tallyData?.sequent_backend_area?.find(
                 (area) => selectedTallySessionData?.area_id === area.id
@@ -725,7 +725,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                                 selectedTallySessionData?.documents.length - 1
                             ].signatures ?? []
                         }
-                        area={area}
+                        area={areaData}
                     />
                 </WizardStyles.AccordionDetails>
             </Accordion>

@@ -8,10 +8,15 @@ jest.mock("ra-data-hasura", () => ({
     buildVariables: () => jest.fn(),
 }))
 
+import {parse, print} from "graphql"
 import {customBuildQuery} from "./customBuildQuery"
 import {Order_By} from "@/gql/graphql"
 
 const RESOURCE = "sequent_backend_tally_session_execution"
+
+const QUERY = parse(`{
+    items: ${RESOURCE} {id annotations documents}
+}`)
 
 const buildParams = (meta?: Record<string, unknown>) => ({
     pagination: {page: 1, perPage: 10},
@@ -27,7 +32,7 @@ describe("customBuildQuery: latest tally session execution per session", () => {
     beforeEach(() => {
         mockBuildQuery.mockReset()
         mockBuildQuery.mockImplementation(() => ({
-            query: "QUERY",
+            query: QUERY,
             variables: {where: {_and: []}, order_by: [{created_at: "desc"}]},
         }))
     })
@@ -92,7 +97,7 @@ describe("customBuildQuery: latest tally session execution per session", () => {
     })
 
     it("keeps the default order_by when the delegate returns none", () => {
-        mockBuildQuery.mockImplementation(() => ({query: "QUERY", variables: {where: {_and: []}}}))
+        mockBuildQuery.mockImplementation(() => ({query: QUERY, variables: {where: {_and: []}}}))
 
         const ret = customBuildQuery({})(
             "GET_LIST",
@@ -101,5 +106,73 @@ describe("customBuildQuery: latest tally session execution per session", () => {
         )
 
         expect(ret.variables).not.toHaveProperty("order_by")
+    })
+})
+
+describe("customBuildQuery: what the executions carry", () => {
+    const listExecutions = (executions: unknown[]) => {
+        mockBuildQuery.mockReturnValue({
+            query: QUERY,
+            variables: {},
+            parseResponse: ({data}: {data: {items: unknown[]}}) => ({data: data.items, total: 1}),
+        })
+        const {query, parseResponse} = customBuildQuery({})("GET_LIST", RESOURCE, buildParams())
+        return {query: print(query), list: parseResponse({data: {items: executions}})}
+    }
+
+    it("only asks for the elections that are complete, not for each of their areas", () => {
+        const {query} = listExecutions([])
+
+        expect(query).toContain('annotations(path: "result_readiness.complete_election_ids")')
+        expect(query).toMatch(/id\s+annotations.*\s+documents/)
+    })
+
+    it("keeps them where the annotations have them", () => {
+        const {list} = listExecutions([
+            {id: "certified", annotations: ["election"]},
+            {id: "earlier-release", annotations: null},
+        ])
+
+        expect(list).toEqual({
+            total: 1,
+            data: [
+                {
+                    id: "certified",
+                    annotations: {result_readiness: {complete_election_ids: ["election"]}},
+                },
+                {
+                    id: "earlier-release",
+                    annotations: {result_readiness: {complete_election_ids: null}},
+                },
+            ],
+        })
+    })
+})
+
+describe("customBuildQuery: what the publications of the results carry", () => {
+    const PUBLICATION = "sequent_backend_tally_results_publication"
+
+    it("doesn't ask for what they have for each contest and area", () => {
+        mockBuildQuery.mockReturnValue({
+            query: parse(`{
+                items: ${PUBLICATION} {
+                    id version contest_publication_state documents manifest published_contest_ids
+                }
+                total: ${PUBLICATION}_aggregate {aggregate {count}}
+            }`),
+            variables: {limit: 50},
+        })
+
+        const {query, variables} = customBuildQuery({})("GET_LIST", PUBLICATION, buildParams())
+
+        expect(print(query)).toBe(
+            print(
+                parse(`{
+                    items: ${PUBLICATION} {id version published_contest_ids}
+                    total: ${PUBLICATION}_aggregate {aggregate {count}}
+                }`)
+            )
+        )
+        expect(variables).toEqual({limit: 50})
     })
 })

@@ -18,27 +18,3 @@ fse.copySync(
         overwrite: true,
     }
 )
-
-// Copy SQL.js WASM files directly to public root
-const sqlJsSourceDir = path.join(topDir, "node_modules", "sql.js", "dist")
-const publicDir = path.join(rootDir, "public")
-
-// Copy WASM file
-if (fse.existsSync(path.join(sqlJsSourceDir, "sql-wasm.wasm"))) {
-    fse.copySync(
-        path.join(sqlJsSourceDir, "sql-wasm.wasm"),
-        path.join(publicDir, "sql-wasm.wasm"),
-        {
-            overwrite: true,
-        }
-    )
-    console.log("✓ Copied sql-wasm.wasm to public/")
-}
-
-// Copy JS file
-if (fse.existsSync(path.join(sqlJsSourceDir, "sql-wasm.js"))) {
-    fse.copySync(path.join(sqlJsSourceDir, "sql-wasm.js"), path.join(publicDir, "sql-wasm.js"), {
-        overwrite: true,
-    })
-    console.log("✓ Copied sql-wasm.js to public/")
-}

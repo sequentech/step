@@ -5,8 +5,7 @@
 import {useMemo} from "react"
 import {useAtomValue} from "jotai"
 import {IElectionPresentation} from "@sequentech/ui-core"
-import {tallyQueryData} from "@/atoms/tally-candidates"
-import {GetTallyDataQuery} from "@/gql/graphql"
+import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
 
 const parseElectionPresentation = (presentation: unknown): IElectionPresentation | undefined => {
     if (!presentation) return undefined
@@ -21,7 +20,7 @@ const parseElectionPresentation = (presentation: unknown): IElectionPresentation
 }
 
 export function getDefaultElectionLang(
-    tallyData: GetTallyDataQuery | null,
+    tallyData: TallyDataSnapshot | null,
     electionId: string,
     electionEventId: string
 ): string | undefined {

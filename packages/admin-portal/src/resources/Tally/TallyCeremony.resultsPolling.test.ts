@@ -216,6 +216,8 @@ jest.mock("jotai", () => ({useAtomValue: () => mockTallyData}))
 jest.mock("@/atoms/tally-candidates", () => ({tallyQueryData: {}}))
 
 const pollingInterval = () => mockExecutionOptions.mock.calls.at(-1)[0].refetchInterval
+const openPublicationSection = () =>
+    fireEvent.click(screen.getByText("tally.resultsPublication.sectionTitle"))
 
 beforeEach(() => {
     jest.clearAllMocks()
@@ -398,40 +400,20 @@ it("permits complete numeric results while withholding ceremony success until PD
     await waitFor(() => expect(screen.getByTestId("ceremony-status").textContent).toBe("SUCCESS"))
 })
 
+const withoutCompleteElections = {result_readiness: {complete_election_ids: []}}
+
 function setCompleteNumericSnapshot() {
     mockSession = {...mockSession, execution_status: "SUCCESS", is_execution_completed: true}
     mockExecution = {
         ...mockExecution,
         tally_session_id: "tally",
         status: {elections_status: [{election_id: "closed", status: "SUCCESS", progress: 100}]},
-        annotations: {
-            result_readiness: {
-                complete_election_ids: ["closed"],
-                expected_area_contests: [["closed", "contest", "area"]],
-            },
-        },
+        annotations: {result_readiness: {complete_election_ids: ["closed"]}},
     }
     mockTallyData = {
         sqliteDocumentId: "partial-db",
-        sequent_backend_area: [{id: "area", parent_id: null}],
         sequent_backend_results_event: [{id: "partial-results"}],
         sequent_backend_election: [{id: "closed"}],
-        sequent_backend_contest: [{id: "contest", election_id: "closed"}],
-        sequent_backend_area_contest: [{contest_id: "contest", area_id: "area"}],
-        sequent_backend_results_election: [
-            {election_id: "closed", results_event_id: "partial-results"},
-        ],
-        sequent_backend_results_contest: [
-            {election_id: "closed", contest_id: "contest", results_event_id: "partial-results"},
-        ],
-        sequent_backend_results_area_contest: [
-            {
-                election_id: "closed",
-                contest_id: "contest",
-                area_id: "area",
-                results_event_id: "partial-results",
-            },
-        ],
     }
 }
 
@@ -490,41 +472,25 @@ it("does not restart an in-flight completion refresh on identical session polls"
     expect(screen.getByTestId("ceremony-status").textContent).toBe("SUCCESS")
 })
 
-it("withholds results and ceremony success until an inherited child contest result arrives", async () => {
+it("withholds results and ceremony success until the server certifies the election", async () => {
     setCompleteNumericSnapshot()
     mockSession = {
         ...mockSession,
-        area_ids: ["area", "child"],
         annotations: {result_readiness_version: 1, is_post_task_completed: true},
     }
-    ;(mockExecution.annotations as any).result_readiness.expected_area_contests.push([
-        "closed",
-        "contest",
-        "child",
-    ])
-    mockTallyData.sequent_backend_area.push({id: "child", parent_id: "area"})
+    const certifiedExecution = mockExecution
+    mockExecution = {...mockExecution, annotations: withoutCompleteElections}
     const {rerender} = render(React.createElement(TallyCeremony))
     await act(async () => undefined)
     expect(mockCompleteElections).toHaveBeenLastCalledWith([])
     expect(screen.getByTestId("ceremony-status").textContent).toBe("IN_PROGRESS")
-    mockTallyData = {
-        ...mockTallyData,
-        sequent_backend_results_area_contest: [
-            ...mockTallyData.sequent_backend_results_area_contest,
-            {
-                election_id: "closed",
-                contest_id: "contest",
-                area_id: "child",
-                results_event_id: "partial-results",
-            },
-        ],
-    }
+    mockExecution = certifiedExecution
     rerender(React.createElement(TallyCeremony))
     await waitFor(() => expect(screen.getByTestId("ceremony-status").textContent).toBe("SUCCESS"))
     expect(mockCompleteElections).toHaveBeenLastCalledWith(["closed"])
 })
 
-it.each(["missing area result", "stale document", "other incomplete election"])(
+it.each(["uncertified election", "stale document", "other incomplete election"])(
     "hides event-wide exports and publication for %s despite backend SUCCESS",
     async (condition) => {
         setCompleteNumericSnapshot()
@@ -536,13 +502,14 @@ it.each(["missing area result", "stale document", "other incomplete election"])(
         mockResultsEvents = [
             {id: "partial-results", election_event_id: "event", documents: {json: "numbers"}},
         ]
-        if (condition === "missing area result")
-            mockTallyData.sequent_backend_results_area_contest = []
+        if (condition === "uncertified election")
+            mockExecution.annotations = withoutCompleteElections
         if (condition === "stale document") mockTallyData.sqliteDocumentId = "older-document"
         if (condition === "other incomplete election")
             mockSession.election_ids = ["closed", "other"]
         render(React.createElement(TallyCeremony))
         await act(async () => undefined)
+        openPublicationSection()
         expect(screen.queryByText("Event export")).toBeNull()
         expect(screen.queryByText("Publish results")).toBeNull()
         expect(screen.getByTestId("ceremony-status").textContent).toBe("IN_PROGRESS")
@@ -561,6 +528,7 @@ it("enables event-wide exports only for the complete selected snapshot", async (
     ]
     const {rerender} = render(React.createElement(TallyCeremony))
     await waitFor(() => expect(screen.getByText("Event export")).toBeTruthy())
+    openPublicationSection()
     expect(screen.getByText("Publish results")).toBeTruthy()
     mockTallyData = {...mockTallyData, sqliteDocumentId: "older-document"}
     rerender(React.createElement(TallyCeremony))
@@ -626,7 +594,7 @@ it("never associates current PDF exports with the previous selected tally", asyn
 it("preserves legacy success and report availability without new completeness gates", async () => {
     setCompleteNumericSnapshot()
     mockSession = {...mockSession, annotations: {is_post_task_completed: false}}
-    mockTallyData.sequent_backend_results_area_contest = []
+    mockExecution.annotations = {}
     mockCanExportCeremony = true
     mockResultsEvents = [
         {id: "partial-results", election_event_id: "event", documents: {pdf: "legacy-report"}},
@@ -651,12 +619,7 @@ it("finishes an empty tally without waiting for nonexistent result metadata", as
         results_event_id: null,
         documents: null,
         status: {elections_status: [{election_id: "closed", status: "SUCCESS", progress: 100}]},
-        annotations: {
-            result_readiness: {
-                complete_election_ids: ["closed"],
-                expected_area_contests: [["closed", "contest", "area"]],
-            },
-        },
+        annotations: {result_readiness: {complete_election_ids: ["closed"]}},
     }
     mockExecutionRefetch.mockResolvedValue({data: {data: [mockExecution], total: 1}})
     render(React.createElement(TallyCeremony))
@@ -712,7 +675,7 @@ it.each([
 ])("keeps %s numeric results closed while reports are pending", async (condition) => {
     setCompleteNumericSnapshot()
     mockSession = {...mockSession, execution_status: "IN_PROGRESS"}
-    if (condition === "partial") mockTallyData.sequent_backend_results_area_contest = []
+    if (condition === "partial") mockExecution.annotations = withoutCompleteElections
     if (condition === "missing-document") mockExecution.documents = null
     if (condition === "stale-document") mockTallyData.sqliteDocumentId = "older-document"
     if (condition === "missing-certificate") mockExecution.annotations = {}
@@ -720,10 +683,7 @@ it.each([
     if (condition === "wrong-tally") mockExecution.tally_session_id = "other-tally"
     if (condition === "wrong-certificate")
         mockExecution.annotations = {
-            result_readiness: {
-                complete_election_ids: ["other-election"],
-                expected_area_contests: [["closed", "contest", "area"]],
-            },
+            result_readiness: {complete_election_ids: ["other-election"]},
         }
     if (condition === "partial-progress")
         mockExecution.status = {
@@ -752,4 +712,14 @@ it("preserves the legacy in-progress presentation", async () => {
     expect(
         screen.getByText("tally.resultsTitle").closest("button")?.getAttribute("aria-expanded")
     ).toBe("false")
+})
+
+it("builds the section that publishes the results when it first opens", async () => {
+    setCompleteNumericSnapshot()
+    render(React.createElement(TallyCeremony))
+    await waitFor(() => expect(mockCompleteElections).toHaveBeenLastCalledWith(["closed"]))
+    expect(screen.queryByText("Publish results")).toBeNull()
+
+    openPublicationSection()
+    expect(screen.getByText("Publish results")).toBeTruthy()
 })
