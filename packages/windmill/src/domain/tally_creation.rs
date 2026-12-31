@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What voter-weighted voting cannot be combined with. Each weight is applied
-//! by repeating a voter's ballot, so anything else that multiplies ballots or
+//! What creating a tally keeps of the published ballot styles, and what
+//! voter-weighted voting cannot be combined with. Each weight is applied by
+//! repeating a voter's ballot, so anything else that multiplies ballots or
 //! counts them without a weight would give a wrong result.
 
 use crate::domain::tally_ceremony::TallyValidationError;
@@ -13,6 +14,49 @@ use sequent_core::ballot::{
 use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::types::ceremonies::CountingAlgType;
 use sequent_core::types::hasura::core::TallySheet;
+
+/// What starting a tally needs from one published ballot style. A style repeats
+/// every contest and candidate of its election for one area, so an event with
+/// tens of thousands of areas has gigabytes of them: each is read, reduced to
+/// this and dropped before the next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedStyleSummary {
+    pub election_id: String,
+    pub area_id: String,
+    /// The area carries a weight other than the default one.
+    pub has_area_weight: bool,
+    /// The contests that are not acclaimed, and so are encrypted and tallied.
+    pub votable_contest_ids: Vec<String>,
+    /// The votable contests counted with another algorithm than
+    /// plurality-at-large.
+    pub non_plurality_contest_ids: Vec<String>,
+}
+
+impl From<&BallotStyle> for PublishedStyleSummary {
+    fn from(ballot_style: &BallotStyle) -> Self {
+        // An absent weight and an explicit 1 are the same value, so only a
+        // weight that would actually multiply counts.
+        let has_area_weight = ballot_style
+            .area_annotations
+            .as_ref()
+            .map(|annotations| annotations.get_weight())
+            .is_some_and(|weight| weight != Weight::default());
+        PublishedStyleSummary {
+            election_id: ballot_style.election_id.clone(),
+            area_id: ballot_style.area_id.clone(),
+            has_area_weight,
+            votable_contest_ids: votable_contests(&ballot_style.contests)
+                .map(|contest| contest.id.clone())
+                .collect(),
+            non_plurality_contest_ids: votable_contests(&ballot_style.contests)
+                .filter(|contest| {
+                    contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
+                })
+                .map(|contest| contest.id.clone())
+                .collect(),
+        }
+    }
+}
 
 /// When a voter-weighted tally is checked, which decides how a refusal is
 /// worded.
@@ -102,7 +146,7 @@ pub fn check_weighted_voting_tally_sheets(
 /// contests use a counting algorithm the weighted tally does not support.
 pub fn check_weighted_voting_ballot_styles(
     stage: WeightedVotingStage,
-    published_ballot_styles: &[BallotStyle],
+    published_ballot_styles: &[PublishedStyleSummary],
 ) -> Result<(), TallyValidationError> {
     // Nothing downstream stops an area weight being applied on top of the
     // per-voter weight, so this refusal is the only thing that does.
@@ -113,14 +157,7 @@ pub fn check_weighted_voting_ballot_styles(
     let mut weighted_areas: Vec<String> = Vec::new();
     let mut unsupported_contests: Vec<String> = Vec::new();
     for ballot_style in published_ballot_styles {
-        // An absent weight and an explicit 1 are the same value, so only a
-        // weight that would actually multiply is a conflict.
-        let is_weighted = ballot_style
-            .area_annotations
-            .as_ref()
-            .map(|annotations| annotations.get_weight())
-            .is_some_and(|weight| weight != Weight::default());
-        if is_weighted && !weighted_areas.contains(&ballot_style.area_id) {
+        if ballot_style.has_area_weight && !weighted_areas.contains(&ballot_style.area_id) {
             weighted_areas.push(ballot_style.area_id.clone());
         }
 
@@ -131,11 +168,9 @@ pub fn check_weighted_voting_ballot_styles(
         // could not have been published otherwise.
         // An acclaimed contest is never tallied, so its counting
         // algorithm cannot make a ballot style unsupported.
-        for contest in votable_contests(&ballot_style.contests) {
-            if contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
-                && !unsupported_contests.contains(&contest.id)
-            {
-                unsupported_contests.push(contest.id.clone());
+        for contest_id in &ballot_style.non_plurality_contest_ids {
+            if !unsupported_contests.contains(contest_id) {
+                unsupported_contests.push(contest_id.clone());
             }
         }
     }
@@ -186,13 +221,14 @@ mod tests {
         }
     }
 
-    /// A ballot style of `area_id`, whose area annotations are `annotations`.
+    /// What is kept of a ballot style of `area_id`, whose area annotations are
+    /// `annotations`.
     fn ballot_style(
         area_id: &str,
         annotations: Option<serde_json::Value>,
         contests: Vec<Contest>,
-    ) -> BallotStyle {
-        BallotStyle {
+    ) -> PublishedStyleSummary {
+        PublishedStyleSummary::from(&BallotStyle {
             id: format!("style-{area_id}"),
             tenant_id: "tenant".into(),
             election_event_id: "event".into(),
@@ -212,7 +248,7 @@ mod tests {
             multi_contest_encoding_mode: None,
             ballot_box_key: None,
             voter_credential_issuer: None,
-        }
+        })
     }
 
     fn approved_sheet(election_id: &str) -> TallySheet {
@@ -227,6 +263,38 @@ mod tests {
 
     fn message(result: Result<(), TallyValidationError>) -> String {
         result.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_summary_keeps_what_starting_a_tally_reads_from_a_ballot_style() {
+        assert_eq!(
+            ballot_style(
+                "north",
+                Some(json!({"weight": 3})),
+                vec![
+                    contest("mayor", CountingAlgType::PluralityAtLarge, false),
+                    contest("unopposed", CountingAlgType::Borda, true),
+                    contest("council", CountingAlgType::Borda, false),
+                ],
+            ),
+            PublishedStyleSummary {
+                election_id: "election".into(),
+                area_id: "north".into(),
+                has_area_weight: true,
+                votable_contest_ids: vec!["mayor".into(), "council".into()],
+                non_plurality_contest_ids: vec!["council".into()],
+            }
+        );
+        assert_eq!(
+            ballot_style("south", None, vec![]),
+            PublishedStyleSummary {
+                election_id: "election".into(),
+                area_id: "south".into(),
+                has_area_weight: false,
+                votable_contest_ids: vec![],
+                non_plurality_contest_ids: vec![],
+            }
+        );
     }
 
     #[test]

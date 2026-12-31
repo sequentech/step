@@ -65,8 +65,8 @@ use windmill::postgres::protocol_board::{
 };
 use windmill::postgres::tally_session::get_tally_session_by_id;
 use windmill::postgres::tally_session_contest::{
-    get_tally_session_contests, insert_tally_session_contest,
-    update_tally_session_contests_annotations,
+    get_tally_session_contests, insert_tally_session_contests,
+    update_tally_session_contests_annotations, NewTallySessionContest,
 };
 use windmill::postgres::trusted_write;
 use windmill::services::ballot_box_seal::publish::{publish_box, PublishOutcome};
@@ -643,27 +643,26 @@ impl World {
         )
         .await
         .unwrap();
-        let mut contests = Vec::new();
-        for (area, session_id) in self
-            .areas
+        let (tenant, event) = (self.tenant.to_string(), self.event.to_string());
+        let (election, contest) = (self.election.to_string(), self.contest.to_string());
+        let areas: Vec<String> = self.areas.iter().map(Uuid::to_string).collect();
+        let new_contests: Vec<NewTallySessionContest<'_>> = areas
             .iter()
             .zip((first_batch..).step_by(BATCHES_PER_AREA as usize))
-        {
-            contests.push(
-                insert_tally_session_contest(
-                    &tx,
-                    &self.tenant.to_string(),
-                    &self.event.to_string(),
-                    &area.to_string(),
-                    Some(self.contest.to_string()),
-                    session_id,
-                    &id.to_string(),
-                    &self.election.to_string(),
-                )
-                .await
-                .unwrap(),
-            );
-        }
+            .map(|(area_id, session_id)| NewTallySessionContest {
+                election_id: &election,
+                area_id,
+                contest_id: Some(&contest),
+                session_id,
+            })
+            .collect();
+        insert_tally_session_contests(&tx, &tenant, &event, &id.to_string(), &new_contests)
+            .await
+            .unwrap();
+        let mut contests = get_tally_session_contests(&tx, &tenant, &event, &id.to_string())
+            .await
+            .unwrap();
+        contests.sort_by_key(|contest| contest.session_id);
         let status = json!({
             "stop_date": null,
             "logs": [],

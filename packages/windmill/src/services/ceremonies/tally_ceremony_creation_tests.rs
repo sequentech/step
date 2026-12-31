@@ -11,6 +11,9 @@ use sequent_core::ballot::{
 };
 use sequent_core::types::hasura::core::{Area, TallySessionContest, TallySheet};
 use sequent_core::types::tally_sheets::TallySheetStatus;
+use std::io::{Read, Seek};
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::fmt::format::FmtSpan;
 
 const TENANT: &str = "tenant";
 const EVENT: &str = "event";
@@ -886,6 +889,60 @@ async fn a_published_ballot_style_must_hold_a_readable_ballot() {
     assert_nothing_written(&unreadable);
 }
 
+/// The ballot styles of a large event don't fit in memory together, so each
+/// is done with before the next is read.
+#[tokio::test]
+async fn an_unreadable_ballot_style_is_reported_before_the_next_one_is_read() {
+    let ceremony = closed_event(json!({}));
+    ceremony.fail(TallyCall::NextPublishedBallotStyle, "connection lost");
+    assert_eq!(
+        create(&ceremony).await.unwrap_err().to_string(),
+        "connection lost"
+    );
+
+    let mut garbled = published(ELECTION, "east", vec![plurality("mayor")], None);
+    garbled.ballot_eml = Some("{".into());
+    ceremony.add_ballot_style(garbled);
+    let error = create(&ceremony).await.unwrap_err().to_string();
+    assert!(
+        error.starts_with("Could not read published ballot style style-"),
+        "{error}"
+    );
+    assert_nothing_written(&ceremony);
+}
+
+/// What creating a tally logs, spans included.
+async fn creation_log() -> String {
+    let mut file = tempfile::tempfile().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(Level::TRACE)
+        .with_ansi(false)
+        .with_span_events(FmtSpan::NEW)
+        .with_writer(file.try_clone().unwrap())
+        .finish();
+    create(&closed_event(voter_weighted()))
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    let mut log = String::new();
+    file.rewind().unwrap();
+    file.read_to_string(&mut log).unwrap();
+    log
+}
+
+/// One line with all the areas of a large event is hundreds of megabytes.
+#[tokio::test]
+async fn creating_a_tally_logs_neither_its_areas_nor_its_contests() {
+    // A new subscriber logs every span that was used before, but not one that
+    // another test, which has none, is the first to use. So use them all once.
+    creation_log().await;
+    let log = creation_log().await;
+    assert!(log.contains("insert_tally_session_contests_with"), "{log}");
+    for id in ["north", "south", "mayor"] {
+        assert!(!log.contains(id), "{id} is in the log: {log}");
+    }
+}
+
 #[tokio::test]
 async fn approved_sheet_with_complete_review_blocks_voter_weighted_creation() {
     let ceremony = closed_event(voter_weighted());
@@ -1012,7 +1069,7 @@ async fn batch_allocation_failure_keeps_the_initial_execution_without_contests()
 #[tokio::test]
 async fn contest_insert_failure_stops_before_reading_the_event_for_audit() {
     let ceremony = closed_event(voter_weighted());
-    ceremony.fail(TallyCall::InsertContest, "contest insertion failed");
+    ceremony.fail(TallyCall::InsertContests, "contest insertion failed");
     let election_events = InMemoryTallyCeremony::default();
     election_events.fail(TallyCall::GetElectionEvent, "event read must not run");
     assert_eq!(
@@ -1060,6 +1117,7 @@ async fn creation_source_read_failures_happen_before_any_writes() {
     for call in [
         TallyCall::EventSnapshot,
         TallyCall::PublishedBallotStyles,
+        TallyCall::NextPublishedBallotStyle,
         TallyCall::ApprovedTallySheets,
         TallyCall::GetKeysCeremony,
     ] {

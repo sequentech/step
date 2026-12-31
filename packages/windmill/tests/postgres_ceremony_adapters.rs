@@ -26,7 +26,9 @@ use std::collections::HashMap;
 use tokio_postgres::error::SqlState;
 use uuid::Uuid;
 use windmill::adapters::keys_ceremony::PgKeysCeremonyStore;
+use windmill::adapters::tally_ceremony::PgTallySessions;
 use windmill::ports::keys_ceremony::KeysCeremonyTrustees;
+use windmill::ports::tally_ceremony::TallySessions;
 use windmill::postgres::election as election_postgres;
 use windmill::postgres::trustee::{TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use windmill::postgres::{
@@ -2345,8 +2347,22 @@ fn contest_ids(contests: Vec<TallySessionContest>) -> Vec<String> {
     sorted(contests.into_iter().map(|contest| contest.id).collect())
 }
 
+/// The contest areas of a tally session, by board batch.
+async fn session_contests(
+    tx: &Transaction<'_>,
+    w: &World,
+    session: &str,
+) -> Vec<TallySessionContest> {
+    let mut contests =
+        tally_session_contest::get_tally_session_contests(tx, &w.tenant, &w.event, session)
+            .await
+            .unwrap();
+    contests.sort_by_key(|contest| contest.session_id);
+    contests
+}
+
 #[tokio::test]
-async fn insert_tally_session_contest_returns_and_stores_the_contest_batch() {
+async fn insert_contests_stores_each_decryption_set_with_its_batch() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let w = World::new(&tx, ids!()).await;
@@ -2359,62 +2375,62 @@ async fn insert_tally_session_contest_returns_and_stores_the_contest_batch() {
     )
     .await;
 
-    let inserted = tally_session_contest::insert_tally_session_contest(
-        &tx,
-        &w.tenant,
-        &w.event,
-        &area_id,
-        Some(contest_id.clone()),
-        7,
-        &session,
-        &election_id,
-    )
-    .await
-    .unwrap();
+    PgTallySessions::new(&tx)
+        .insert_contests(
+            &w.tenant,
+            &w.event,
+            &session,
+            &[
+                (
+                    (
+                        election_id.clone(),
+                        area_id.clone(),
+                        Some(contest_id.clone()),
+                    ),
+                    7,
+                ),
+                // Every contest of the area is encrypted together.
+                ((election_id.clone(), area_id.clone(), None), 71),
+            ],
+        )
+        .await
+        .unwrap();
 
     let started = now(&tx).await;
-    assert_eq!(
-        Uuid::parse_str(&inserted.id).unwrap().get_version_num(),
-        4,
-        "PostgreSQL generates the id"
-    );
+    let inserted = session_contests(&tx, &w, &session).await;
+    for contest in &inserted {
+        assert_eq!(
+            Uuid::parse_str(&contest.id).unwrap().get_version_num(),
+            4,
+            "PostgreSQL generates the id"
+        );
+    }
+    let expected = |id: &str, contest_id: Option<String>, session_id| TallySessionContest {
+        id: id.into(),
+        tenant_id: w.tenant.clone(),
+        election_event_id: w.event.clone(),
+        area_id: area_id.clone(),
+        contest_id,
+        session_id,
+        created_at: Some(started),
+        last_updated_at: Some(started),
+        labels: None,
+        annotations: None,
+        tally_session_id: session.clone(),
+        election_id: election_id.clone(),
+    };
     assert_eq!(
         inserted,
-        TallySessionContest {
-            id: inserted.id.clone(),
-            tenant_id: w.tenant.clone(),
-            election_event_id: w.event.clone(),
-            area_id: area_id.clone(),
-            contest_id: Some(contest_id.clone()),
-            session_id: 7,
-            created_at: Some(started),
-            last_updated_at: Some(started),
-            labels: None,
-            annotations: None,
-            tally_session_id: session.clone(),
-            election_id: election_id.clone(),
-        }
-    );
-    assert_eq!(
-        stored(&tx, "tally_session_contest", &inserted.id).await,
-        json!({
-            "id": inserted.id,
-            "tenant_id": w.tenant,
-            "election_event_id": w.event,
-            "area_id": area_id,
-            "contest_id": contest_id,
-            "session_id": 7,
-            "labels": null,
-            "annotations": null,
-            "tally_session_id": session,
-            "election_id": election_id,
-        })
+        vec![
+            expected(&inserted[0].id, Some(contest_id.clone()), 7),
+            expected(&inserted[1].id, None, 71),
+        ]
     );
     tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn insert_tally_session_contest_without_a_contest_stores_a_null_contest() {
+async fn insert_contests_stores_more_contests_than_one_statement_takes() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let w = World::new(&tx, ids!()).await;
@@ -2426,30 +2442,32 @@ async fn insert_tally_session_contest_without_a_contest_stores_a_null_contest() 
         [&election_id, &area_id, &w.id(12), &session],
     )
     .await;
+    let sessions = PgTallySessions::new(&tx);
 
-    let inserted = tally_session_contest::insert_tally_session_contest(
-        &tx,
-        &w.tenant,
-        &w.event,
-        &area_id,
-        None,
-        1,
-        &session,
-        &election_id,
-    )
-    .await
-    .unwrap();
+    sessions
+        .insert_contests(&w.tenant, &w.event, &session, &[])
+        .await
+        .unwrap();
+    assert_eq!(session_contests(&tx, &w, &session).await, vec![]);
 
-    assert_eq!(inserted.contest_id, None);
-    assert_eq!(
-        stored(&tx, "tally_session_contest", &inserted.id).await["contest_id"],
-        Value::Null
-    );
+    let contests: Vec<_> = (0..5_001)
+        .map(|batch| ((election_id.clone(), area_id.clone(), None), batch))
+        .collect();
+    sessions
+        .insert_contests(&w.tenant, &w.event, &session, &contests)
+        .await
+        .unwrap();
+    let batches: Vec<i32> = session_contests(&tx, &w, &session)
+        .await
+        .iter()
+        .map(|contest| contest.session_id)
+        .collect();
+    assert_eq!(batches, (0..5_001).collect::<Vec<i32>>());
     tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn insert_tally_session_contest_rejects_a_batch_number_beyond_the_int4_column() {
+async fn insert_contests_rejects_a_batch_number_beyond_the_int4_column() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let w = World::new(&tx, ids!()).await;
@@ -2461,42 +2479,40 @@ async fn insert_tally_session_contest_rejects_a_batch_number_beyond_the_int4_col
         [&election_id, &area_id, &w.id(12), &session],
     )
     .await;
+    let sessions = PgTallySessions::new(&tx);
+    let last = (
+        (election_id.clone(), area_id.clone(), None),
+        i32::MAX as u64,
+    );
 
-    let valid = tally_session_contest::insert_tally_session_contest(
-        &tx,
-        &w.tenant,
-        &w.event,
-        &area_id,
-        None,
-        i64::from(i32::MAX),
-        &session,
-        &election_id,
-    )
-    .await
-    .unwrap();
-    assert_eq!(valid.session_id, i32::MAX);
-    let error = tally_session_contest::insert_tally_session_contest(
-        &tx,
-        &w.tenant,
-        &w.event,
-        &area_id,
-        None,
-        1 << 31,
-        &session,
-        &election_id,
-    )
-    .await
-    .unwrap_err();
+    sessions
+        .insert_contests(&w.tenant, &w.event, &session, &[last.clone()])
+        .await
+        .unwrap();
+    let error = sessions
+        .insert_contests(
+            &w.tenant,
+            &w.event,
+            &session,
+            &[((election_id, area_id, None), 1), (last.0.clone(), 1 << 31)],
+        )
+        .await
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Tally session batch number exceeds the database integer range"
     );
-    assert_eq!(count(&tx, "tally_session_contest", &w.tenant).await, 1);
+    let stored: Vec<i32> = session_contests(&tx, &w, &session)
+        .await
+        .iter()
+        .map(|contest| contest.session_id)
+        .collect();
+    assert_eq!(stored, vec![i32::MAX]);
     tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn insert_tally_session_contest_rejects_an_invalid_contest_id_before_writing() {
+async fn insert_contests_rejects_an_invalid_contest_id_before_writing() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let w = World::new(&tx, ids!()).await;
@@ -2509,18 +2525,18 @@ async fn insert_tally_session_contest_rejects_an_invalid_contest_id_before_writi
     )
     .await;
 
-    let error = tally_session_contest::insert_tally_session_contest(
-        &tx,
-        &w.tenant,
-        &w.event,
-        &area_id,
-        Some("contest-1".into()),
-        1,
-        &session,
-        &election_id,
-    )
-    .await
-    .unwrap_err();
+    let error = PgTallySessions::new(&tx)
+        .insert_contests(
+            &w.tenant,
+            &w.event,
+            &session,
+            &[
+                ((election_id.clone(), area_id.clone(), None), 1),
+                ((election_id, area_id, Some("contest-1".into())), 65),
+            ],
+        )
+        .await
+        .unwrap_err();
 
     assert!(error.to_string().starts_with("invalid UUID 'contest-1'"));
     assert_eq!(count(&tx, "tally_session_contest", &w.tenant).await, 0);

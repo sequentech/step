@@ -43,6 +43,7 @@ use crate::services::weight_batches::{contest_weight_batches, weight_batch_offse
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
+use futures::TryStreamExt;
 use protocol_board::{
     BallotCiphertext, BoardHandle, BoardManager, BoardName, BoardService, DkgBoard, HashHex,
     Quorum, SignedBallots, SignedConfiguration, TallyBoard,
@@ -64,7 +65,7 @@ use sequent_core::types::vote_privacy::BallotIdentity;
 use serde_json::Value;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::future::Future;
+use std::future::{ready, Future};
 use std::path::Path;
 use std::sync::Arc;
 use tempfile::NamedTempFile;
@@ -162,21 +163,19 @@ pub fn recorded_election_areas(tally_session: &TallySession) -> Result<Option<El
     Ok(areas)
 }
 
-/// The `(election_id, area_id)` of the ballot styles that were published when
-/// the session was created, for a session that did not record them: those
-/// published no later than the session.
+/// The `(election_id, area_id)` of a ballot style that was published when the
+/// session was created, for a session that did not record them: one published
+/// no later than the session.
 pub fn published_for_session(
-    styles: Vec<BallotStyle>,
+    style: BallotStyle,
     tally_session: &TallySession,
-) -> Vec<(String, String)> {
-    styles
-        .into_iter()
-        .filter(|style| match (style.created_at, tally_session.created_at) {
-            (Some(style_created), Some(session_created)) => style_created <= session_created,
-            _ => true,
-        })
-        .filter_map(|style| style.area_id.map(|area_id| (style.election_id, area_id)))
-        .collect()
+) -> Option<(String, String)> {
+    let was_published = match (style.created_at, tally_session.created_at) {
+        (Some(style_created), Some(session_created)) => style_created <= session_created,
+        _ => true,
+    };
+    let area_id = style.area_id.filter(|_| was_published)?;
+    Some((style.election_id, area_id))
 }
 
 /// How each of `election_ids` has its electorate counted, from the areas with
@@ -274,12 +273,14 @@ pub async fn record_election_electorates(
                     .map(move |area_id| (election_id.clone(), area_id))
             })
             .collect(),
-        None => published_for_session(
+        None => {
             PgTallyCreationReader::new(hasura_transaction)
                 .published_ballot_styles(tenant_id, election_event_id, &election_ids)
-                .await?,
-            tally_session,
-        ),
+                .await?
+                .try_filter_map(|style| ready(Ok(published_for_session(style, tally_session))))
+                .try_collect()
+                .await?
+        }
     };
     let area_filter = initialization_area_filter(tally_session);
     let aliases = election_voter_authorization_aliases(
@@ -1985,7 +1986,10 @@ mod tests {
         ];
 
         assert_eq!(
-            published_for_session(styles, &session),
+            styles
+                .into_iter()
+                .filter_map(|style| published_for_session(style, &session))
+                .collect::<Vec<_>>(),
             published(&[
                 ("post", "north"),
                 ("post", "acclaimed-area"),

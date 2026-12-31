@@ -19,6 +19,7 @@ pub mod record;
 pub mod seal;
 pub mod sink;
 
+use crate::domain::tally_creation::PublishedStyleSummary;
 use crate::postgres::ballot_box_seal::{insert_pending, ClosedBy, NewPendingSeal};
 use crate::postgres::ballot_style::get_ballot_styles_by_elections;
 use crate::postgres::election::get_election_by_id;
@@ -44,7 +45,6 @@ use sequent_core::ballot::{
     BallotBoxSealPolicy, BallotBoxSealRecordPolicy, BallotStyle as SequentBallotStyle,
     DelegatedVotingPolicy, ElectionEventPresentation, WeightedVotingPolicy,
 };
-use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::serialization::deserialize_with_path::{deserialize_str, deserialize_value};
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::types::hasura::core::{ElectionEvent, VotingChannels};
@@ -589,10 +589,10 @@ async fn published_style_rows(
 /// The ballot boxes the published ballot styles define: one (election id,
 /// area id) per style with a votable contest. The close hook and the tally
 /// both use it.
-pub fn expected_ballot_boxes(styles: &[SequentBallotStyle]) -> BTreeSet<(String, String)> {
+pub fn expected_ballot_boxes(styles: &[PublishedStyleSummary]) -> BTreeSet<(String, String)> {
     styles
         .iter()
-        .filter(|style| votable_contests(&style.contests).next().is_some())
+        .filter(|style| !style.votable_contest_ids.is_empty())
         .map(|style| (style.election_id.clone(), style.area_id.clone()))
         .collect()
 }
@@ -702,7 +702,7 @@ async fn election_areas(
     let mut areas = BTreeSet::new();
     for row in &rows {
         match parse_style(row) {
-            Ok(style) => styles.push(style),
+            Ok(style) => styles.push(PublishedStyleSummary::from(&style)),
             Err(style_error) => {
                 error!(
                     style_id = %row.id,

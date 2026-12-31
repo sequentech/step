@@ -19,7 +19,7 @@ use crate::domain::tally_ceremony::{
 };
 use crate::domain::tally_creation::{
     check_weighted_voting_ballot_styles, check_weighted_voting_policies,
-    check_weighted_voting_tally_sheets, WeightedVotingStage,
+    check_weighted_voting_tally_sheets, PublishedStyleSummary, WeightedVotingStage,
 };
 use crate::domain::trustee_signatures::TrusteeSignatures;
 use crate::ports::clock::IdGenerator;
@@ -44,11 +44,11 @@ use crate::services::initialization_record::INITIALIZATION_AREA_IDS_ANNOTATION;
 use crate::services::initialization_scope::check_initialization_area_filter;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
+use futures::{pin_mut, TryStreamExt};
 use sequent_core::ballot::{
     BallotBoxSealPolicy, BallotStyle as SequentBallotStyle, ContestEncryptionPolicy,
     WeightedVotingPolicy,
 };
-use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::area_tree::ContestsData;
 use sequent_core::services::area_tree::TreeNode;
@@ -135,7 +135,11 @@ pub fn get_tally_ceremony_status(input: Option<Value>) -> Result<TallyCeremonySt
         .flatten()
 }
 
-#[instrument(skip(transaction), err)]
+#[instrument(
+    skip_all,
+    fields(%tenant_id, %election_event_id, elections = elections.len()),
+    err
+)]
 pub async fn find_keys_ceremony(
     transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -151,7 +155,11 @@ pub async fn find_keys_ceremony(
     .await
 }
 
-#[instrument(skip(keys_ceremonies), err)]
+#[instrument(
+    skip_all,
+    fields(%tenant_id, %election_event_id, elections = elections.len()),
+    err
+)]
 pub async fn find_keys_ceremony_with(
     keys_ceremonies: &impl KeysCeremonyReader,
     tenant_id: &str,
@@ -224,13 +232,17 @@ fn generate_initial_tally_status(
     }
 }
 
-#[instrument(err, skip(hasura_transaction))]
+#[instrument(
+    skip_all,
+    fields(%tenant_id, %election_event_id, %tally_session_id),
+    err
+)]
 pub async fn insert_tally_session_contests(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
-    published_ballot_styles: &[SequentBallotStyle],
+    published_ballot_styles: &[PublishedStyleSummary],
     configuration: &TallySessionConfiguration,
 ) -> Result<()> {
     insert_tally_session_contests_with(
@@ -244,62 +256,64 @@ pub async fn insert_tally_session_contests(
     .await
 }
 
-#[instrument(err, skip(sessions))]
+#[instrument(
+    skip_all,
+    fields(
+        %tenant_id,
+        %election_event_id,
+        %tally_session_id,
+        published_ballot_styles = published_ballot_styles.len()
+    ),
+    err
+)]
 pub async fn insert_tally_session_contests_with(
     sessions: &impl TallySessions,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
-    published_ballot_styles: &[SequentBallotStyle],
+    published_ballot_styles: &[PublishedStyleSummary],
     configuration: &TallySessionConfiguration,
 ) -> Result<()> {
     // Each contest area owns `VOTE_WEIGHT_BATCHES` consecutive batches starting
     // at its `session_id`. Only `VOTERS_WEIGHTED_VOTING` fills more than the
     // first, but the stride is unconditional so that a session created under
     // one policy can never allocate a batch inside a run created under another.
-    let mut batch: BatchNumber = sessions.next_batch(tenant_id, election_event_id).await?;
-
-    for decryption_set in required_decryption_sets(
+    let first_batch: BatchNumber = sessions.next_batch(tenant_id, election_event_id).await?;
+    let contests: Vec<(DecryptionSet, BatchNumber)> = required_decryption_sets(
         published_ballot_styles,
         configuration.get_contest_encryption_policy(),
-    ) {
-        sessions
-            .insert_contest(
-                tenant_id,
-                election_event_id,
-                tally_session_id,
-                &decryption_set,
-                batch,
-            )
-            .await?;
-        batch += VOTE_WEIGHT_BATCHES as BatchNumber;
-    }
-    Ok(())
+    )
+    .into_iter()
+    .zip((first_batch..).step_by(VOTE_WEIGHT_BATCHES as usize))
+    .collect();
+    sessions
+        .insert_contests(tenant_id, election_event_id, tally_session_id, &contests)
+        .await
 }
 
 /// Returns the encrypted payloads that must go through the decryption
 /// ceremony. Acclaimed contests are present in the published ballot style but
 /// deliberately absent from its ciphertext.
 fn required_decryption_sets(
-    ballot_styles: &[SequentBallotStyle],
+    ballot_styles: &[PublishedStyleSummary],
     policy: ContestEncryptionPolicy,
 ) -> HashSet<DecryptionSet> {
     match policy {
         ContestEncryptionPolicy::SINGLE_CONTEST => ballot_styles
             .iter()
             .flat_map(|ballot_style| {
-                votable_contests(&ballot_style.contests).map(|contest| {
+                ballot_style.votable_contest_ids.iter().map(|contest_id| {
                     (
                         ballot_style.election_id.clone(),
                         ballot_style.area_id.clone(),
-                        Some(contest.id.clone()),
+                        Some(contest_id.clone()),
                     )
                 })
             })
             .collect(),
         ContestEncryptionPolicy::MULTIPLE_CONTESTS => ballot_styles
             .iter()
-            .filter(|ballot_style| votable_contests(&ballot_style.contests).next().is_some())
+            .filter(|ballot_style| !ballot_style.votable_contest_ids.is_empty())
             .map(|ballot_style| {
                 (
                     ballot_style.election_id.clone(),
@@ -324,27 +338,45 @@ fn get_area_contests_for_election_ids(
     area_contests_tree.get_contest_matches(&contest_ids)
 }
 
-fn parse_published_ballot_styles(rows: &[BallotStyle]) -> Result<Vec<SequentBallotStyle>> {
-    rows.iter()
-        .map(|published| {
-            let ballot_eml = published.ballot_eml.as_deref().ok_or_else(|| {
-                anyhow!("Published ballot style {} has no ballot EML", published.id)
-            })?;
-            deserialize_str(ballot_eml).map_err(|error| {
-                anyhow!(
-                    "Could not read published ballot style {}: {error:?}",
-                    published.id
-                )
-            })
-        })
-        .collect()
+fn parse_published_ballot_style(published: &BallotStyle) -> Result<SequentBallotStyle> {
+    let ballot_eml = published
+        .ballot_eml
+        .as_deref()
+        .ok_or_else(|| anyhow!("Published ballot style {} has no ballot EML", published.id))?;
+    deserialize_str(ballot_eml).map_err(|error| {
+        anyhow!(
+            "Could not read published ballot style {}: {error:?}",
+            published.id
+        )
+    })
+}
+
+/// Reads the published ballot styles of the elections one at a time and keeps
+/// a summary of each. A style is parsed whole, as the tally execution parses
+/// it, so one the execution can't read stops the tally here.
+async fn read_published_styles(
+    reader: &impl TallyCreationReader,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &[String],
+) -> Result<Vec<PublishedStyleSummary>> {
+    let ballot_styles = reader
+        .published_ballot_styles(tenant_id, election_event_id, election_ids)
+        .await?;
+    pin_mut!(ballot_styles);
+    let mut summaries = Vec::new();
+    while let Some(published) = ballot_styles.try_next().await? {
+        let ballot_style = parse_published_ballot_style(&published)?;
+        summaries.push(PublishedStyleSummary::from(&ballot_style));
+    }
+    Ok(summaries)
 }
 
 /// The ballot boxes that must be sealed before a tally, with their names:
 /// the boxes the close hook seals ([`shared_expected_ballot_boxes`]), plus
 /// every box that already has a seal row.
 fn expected_ballot_boxes(
-    published_ballot_styles: &[SequentBallotStyle],
+    published_ballot_styles: &[PublishedStyleSummary],
     seals: &[BallotBoxSealState],
     elections: &[Election],
     areas: &[Area],
@@ -390,7 +422,7 @@ async fn check_ballot_boxes_sealed(
     election_event: &ElectionEvent,
     tally_type: &TallyType,
     election_ids: &[String],
-    published_ballot_styles: &[SequentBallotStyle],
+    published_ballot_styles: &[PublishedStyleSummary],
     elections: &[Election],
     areas: &[Area],
 ) -> Result<()> {
@@ -442,11 +474,8 @@ async fn check_ballot_boxes_sealed_at_start(
     }
     let election_ids = tally_session.election_ids.clone().unwrap_or_default();
     let snapshot = reader.event_snapshot(tenant_id, election_event_id).await?;
-    let published_ballot_styles = parse_published_ballot_styles(
-        &reader
-            .published_ballot_styles(tenant_id, election_event_id, &election_ids)
-            .await?,
-    )?;
+    let published_ballot_styles =
+        read_published_styles(reader, tenant_id, election_event_id, &election_ids).await?;
     check_ballot_boxes_sealed(
         reader,
         tenant_id,
@@ -551,10 +580,8 @@ pub async fn create_tally_ceremony_with(
     let batch_anonymity_policy = election_event.get_batch_anonymity_policy();
     let tally_pdf_policy = election_event.get_tally_pdf_policy();
     let tally_reports_policy = election_event.get_tally_reports_policy();
-    let published_ballot_style_rows = reader
-        .published_ballot_styles(&tenant_id, &election_event_id, &election_ids)
-        .await?;
-    let published_ballot_styles = parse_published_ballot_styles(&published_ballot_style_rows)?;
+    let published_ballot_styles =
+        read_published_styles(reader, &tenant_id, &election_event_id, &election_ids).await?;
     check_ballot_boxes_sealed(
         reader,
         &tenant_id,
@@ -639,13 +666,11 @@ pub async fn create_tally_ceremony_with(
     let tally_permission_labels: Vec<String> =
         selected_elections_permission_labels.into_iter().collect();
 
-    event!(Level::INFO, "contests {:?}", contests);
     let contest_ids: Vec<String> = contests.clone().into_iter().map(|c| c.id.clone()).collect();
     let area_contests: Vec<AreaContest> = all_area_contests
         .into_iter()
         .filter(|area_contest| contest_ids.contains(&area_contest.contest_id))
         .collect();
-    event!(Level::INFO, "area_contests {:?}", area_contests);
 
     let contests_map: HashMap<String, Contest> = contests
         .into_iter()
@@ -655,16 +680,17 @@ pub async fn create_tally_ceremony_with(
     let basic_areas = areas.iter().map(|area| area.into()).collect();
     let areas_tree = TreeNode::<()>::from_areas(basic_areas)?;
 
-    event!(Level::INFO, "areas_tree {:?}", area_contests);
     let area_contests_tree = areas_tree.get_contests_data_tree(&area_contests);
-
-    event!(Level::INFO, "area_contests_tree {:?}", area_contests_tree);
     let relevant_area_contests =
         get_area_contests_for_election_ids(&contests_map, &area_contests_tree, &election_ids);
     event!(
         Level::INFO,
-        "relevant_area_contests {:?}",
-        relevant_area_contests
+        contests = contests_map.len(),
+        areas = areas.len(),
+        area_contests = area_contests.len(),
+        relevant_area_contests = relevant_area_contests.len(),
+        published_ballot_styles = published_ballot_styles.len(),
+        "Tally scope"
     );
     let mut area_ids: Vec<String> = relevant_area_contests
         .iter()
@@ -856,7 +882,18 @@ pub struct TallyStatusChange {
     pub username: String,
 }
 
-#[instrument(err, skip(hasura_transaction))]
+#[instrument(
+    skip_all,
+    fields(
+        %tenant_id,
+        %election_event_id,
+        tally_session_id = %tally_session.id,
+        ?new_execution_status,
+        %user_id,
+        %username
+    ),
+    err
+)]
 pub async fn update_tally_ceremony(
     hasura_transaction: &Transaction<'_>,
     tenant_id: String,
@@ -1430,8 +1467,8 @@ mod tests {
         }
     }
 
-    fn ballot_style(area_id: &str, contests: Vec<SequentContest>) -> SequentBallotStyle {
-        SequentBallotStyle {
+    fn ballot_style(area_id: &str, contests: Vec<SequentContest>) -> PublishedStyleSummary {
+        PublishedStyleSummary::from(&SequentBallotStyle {
             id: format!("style-{area_id}"),
             tenant_id: "tenant".to_string(),
             election_event_id: "event".to_string(),
@@ -1451,7 +1488,7 @@ mod tests {
             multi_contest_encoding_mode: None,
             ballot_box_key: None,
             voter_credential_issuer: None,
-        }
+        })
     }
 
     #[test]

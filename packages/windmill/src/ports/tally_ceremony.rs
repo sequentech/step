@@ -4,6 +4,7 @@
 
 use crate::domain::tally_ceremony::TallyExecuter;
 use crate::postgres::ballot_box_seal::BallotBoxSealStatus;
+use futures::Stream;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::ceremonies::BatchNumber;
 use sequent_core::types::ceremonies::{TallyCeremonyStatus, TallyExecutionStatus, TallyRunReason};
@@ -80,12 +81,15 @@ pub trait TallyCreationReader: Sync {
         election_event_id: &str,
     ) -> impl Future<Output = anyhow::Result<TallyEventSnapshot>> + Send;
 
+    /// The published ballot styles of the elections, one at a time: memory
+    /// must not grow with the number of areas.
     fn published_ballot_styles(
         &self,
         tenant_id: &str,
         election_event_id: &str,
         election_ids: &[String],
-    ) -> impl Future<Output = anyhow::Result<Vec<BallotStyle>>> + Send;
+    ) -> impl Future<Output = anyhow::Result<impl Stream<Item = anyhow::Result<BallotStyle>> + Send>>
+           + Send;
 
     fn approved_tally_sheets(
         &self,
@@ -181,15 +185,15 @@ pub trait TallySessions: Sync {
         election_event_id: &str,
     ) -> impl Future<Output = anyhow::Result<BatchNumber>> + Send;
 
-    /// Records that `decryption_set` is tallied from the board batch run
-    /// starting at `batch`.
-    fn insert_contest(
+    /// Records that each decryption set is tallied from the board batch run
+    /// starting at its batch. Fails before recording any of them when a batch
+    /// is out of the database's range.
+    fn insert_contests(
         &self,
         tenant_id: &str,
         election_event_id: &str,
         tally_session_id: &str,
-        decryption_set: &DecryptionSet,
-        batch: BatchNumber,
+        contests: &[(DecryptionSet, BatchNumber)],
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 

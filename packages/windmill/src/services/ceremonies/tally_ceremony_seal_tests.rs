@@ -298,6 +298,18 @@ async fn an_event_that_does_not_seal_reads_only_the_event_to_start() {
 }
 
 #[tokio::test]
+async fn a_tally_does_not_start_when_its_ballot_styles_cannot_all_be_read() {
+    let ceremony = closed_event(seal_at_close());
+    for area_id in AREAS {
+        add_seal(&ceremony, area_id, Published);
+    }
+    ceremony.fail(TallyCall::NextPublishedBallotStyle, "connection lost");
+    let error = start(&ceremony, None).await.unwrap_err();
+    assert_eq!(error.to_string(), "connection lost");
+    assert_eq!(stored_status(&ceremony), Some("CONNECTED".into()));
+}
+
+#[tokio::test]
 async fn a_session_without_executions_does_not_read_the_event() {
     let ceremony = InMemoryTallyCeremony::default();
     ceremony.add_session(tally_session(None));

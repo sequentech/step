@@ -9,6 +9,7 @@ use crate::ports::tally_ceremony::{
     TallyEventSnapshot, TallySessions, TrusteeCustody,
 };
 use anyhow::{anyhow, Result};
+use futures::{stream, Stream};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::ceremonies::BatchNumber;
 use sequent_core::types::ceremonies::{TallyCeremonyStatus, TallyExecutionStatus, TallyRunReason};
@@ -33,9 +34,11 @@ pub enum TallyCall {
     MarkCompleted,
     InsertSession,
     NextBatch,
-    InsertContest,
+    InsertContests,
     EventSnapshot,
     PublishedBallotStyles,
+    /// Fails once the stored ballot styles have been read.
+    NextPublishedBallotStyle,
     ApprovedTallySheets,
     BallotBoxSeals,
     GetKeysCeremony,
@@ -588,34 +591,39 @@ impl TallySessions for InMemoryTallyCeremony {
             }))
     }
 
-    async fn insert_contest(
+    async fn insert_contests(
         &self,
         tenant_id: &str,
         election_event_id: &str,
         tally_session_id: &str,
-        (election_id, area_id, contest_id): &DecryptionSet,
-        batch: BatchNumber,
+        contests: &[(DecryptionSet, BatchNumber)],
     ) -> Result<()> {
         let mut state = self.state();
-        state.check(TallyCall::InsertContest)?;
-        let session_id = i32::try_from(batch).map_err(|_| {
-            anyhow!("Tally session batch number exceeds the database integer range")
-        })?;
-        let session_contest = TallySessionContest {
-            id: format!("session-contest-{}", state.session_contests.len() + 1),
-            tenant_id: tenant_id.to_string(),
-            election_event_id: election_event_id.to_string(),
-            area_id: area_id.clone(),
-            contest_id: contest_id.clone(),
-            session_id,
-            created_at: None,
-            last_updated_at: None,
-            labels: None,
-            annotations: None,
-            tally_session_id: tally_session_id.to_string(),
-            election_id: election_id.clone(),
-        };
-        state.session_contests.push(session_contest);
+        state.check(TallyCall::InsertContests)?;
+        let stored = state.session_contests.len();
+        let session_contests = contests
+            .iter()
+            .zip(stored + 1..)
+            .map(|(((election_id, area_id, contest_id), batch), number)| {
+                Ok(TallySessionContest {
+                    id: format!("session-contest-{number}"),
+                    tenant_id: tenant_id.to_string(),
+                    election_event_id: election_event_id.to_string(),
+                    area_id: area_id.clone(),
+                    contest_id: contest_id.clone(),
+                    session_id: i32::try_from(*batch).map_err(|_| {
+                        anyhow!("Tally session batch number exceeds the database integer range")
+                    })?,
+                    created_at: None,
+                    last_updated_at: None,
+                    labels: None,
+                    annotations: None,
+                    tally_session_id: tally_session_id.to_string(),
+                    election_id: election_id.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        state.session_contests.extend(session_contests);
         Ok(())
     }
 }
@@ -695,10 +703,10 @@ impl TallyCreationReader for InMemoryTallyCeremony {
         tenant_id: &str,
         election_event_id: &str,
         election_ids: &[String],
-    ) -> Result<Vec<BallotStyle>> {
+    ) -> Result<impl Stream<Item = Result<BallotStyle>> + Send> {
         let state = self.state();
         state.check(TallyCall::PublishedBallotStyles)?;
-        Ok(state
+        let mut styles: Vec<Result<BallotStyle>> = state
             .ballot_styles
             .iter()
             .filter(|ballot_style| {
@@ -708,7 +716,12 @@ impl TallyCreationReader for InMemoryTallyCeremony {
                     && ballot_style.deleted_at.is_none()
             })
             .cloned()
-            .collect())
+            .map(Ok)
+            .collect();
+        if let Err(error) = state.check(TallyCall::NextPublishedBallotStyle) {
+            styles.push(Err(error));
+        }
+        Ok(stream::iter(styles))
     }
 
     async fn approved_tally_sheets(

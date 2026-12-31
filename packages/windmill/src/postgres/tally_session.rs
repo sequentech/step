@@ -63,7 +63,11 @@ impl TryFrom<Row> for TallySessionWrapper {
     }
 }
 
-#[instrument(skip(hasura_transaction), err)]
+#[instrument(
+    skip_all,
+    fields(%tenant_id, %election_event_id, %tally_session_id, areas = area_ids.len()),
+    err
+)]
 pub async fn insert_tally_session(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
