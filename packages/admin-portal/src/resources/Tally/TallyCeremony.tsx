@@ -31,6 +31,7 @@ import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
 import CellTowerIcon from "@mui/icons-material/CellTower"
 import {ListActions} from "@/components/ListActions"
 import {TallyElectionsList} from "./TallyElectionsList"
+import {InProgressTallyAlert} from "./InProgressTallyAlert"
 import {TallyTrusteesList} from "./TallyTrusteesList"
 import {TallyStyles} from "@/components/styles/TallyStyles"
 import {TallyStartDate} from "./TallyStartDate"
@@ -190,6 +191,7 @@ export const TallyCeremony: React.FC = () => {
 
     const {
         data: tallySession,
+        error: tallySessionError,
         refetch: refetchTallySession,
         dataUpdatedAt: tallySessionDataUpdatedAt,
     } = useGetOne<Sequent_Backend_Tally_Session>(
@@ -891,6 +893,16 @@ export const TallyCeremony: React.FC = () => {
         tally?.configuration?.contest_encryption_policy ===
         EElectionEventContestEncryptionPolicy.MULTIPLE_CONTESTS
 
+    // The wizard starts on its first page. Until an existing session loads, that page
+    // would offer to create another tally.
+    if (tallyId && !tallySession && !tallySessionError) {
+        return (
+            <TallyStyles.WizardContainer>
+                <CircularProgress data-testid="tally-session-loading" />
+            </TallyStyles.WizardContainer>
+        )
+    }
+
     return (
         <TallyStyles.WizardContainer>
             <TallyStyles.ContentWrapper>
@@ -919,6 +931,16 @@ export const TallyCeremony: React.FC = () => {
                     ) : null}
                     {page === WizardSteps.Start && (
                         <>
+                            {!tallyId && (
+                                <InProgressTallyAlert
+                                    tenantId={tenantId}
+                                    electionEventId={record?.id}
+                                    onOpen={(tallySessionId) => {
+                                        setCreatingFlag(null)
+                                        setTallyId(tallySessionId)
+                                    }}
+                                />
+                            )}
                             {nextDisabledReason && isButtonDisabled && (
                                 <Alert severity="warning">{nextDisabledReason}</Alert>
                             )}
