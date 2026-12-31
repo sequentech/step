@@ -8,6 +8,7 @@ import {Box, Button, Stack, Typography} from "@mui/material"
 interface StateMessageProps {
     className?: string
     title: string
+    titleComponent?: React.ElementType
     message: string
     actionLabel?: string
     onAction?: () => void
@@ -16,6 +17,7 @@ interface StateMessageProps {
 export const StateMessage: React.FC<StateMessageProps> = ({
     className,
     title,
+    titleComponent = "h1",
     message,
     actionLabel,
     onAction,
@@ -23,12 +25,10 @@ export const StateMessage: React.FC<StateMessageProps> = ({
     <Box
         className={["seq-results-state-message", className].filter(Boolean).join(" ")}
         sx={{
-            width: "100%",
-            maxWidth: 760,
+            width: "min(760px, 100% - 32px)",
             mx: "auto",
-            my: {xs: 4, md: 8},
-            px: {xs: 2, sm: 3},
-            py: {xs: 4, sm: 5},
+            my: {xs: 2, md: 8},
+            p: {xs: 3, sm: 5},
             border: "1px solid",
             borderColor: "divider",
             borderRadius: 1,
@@ -36,7 +36,11 @@ export const StateMessage: React.FC<StateMessageProps> = ({
         }}
     >
         <Stack className="seq-results-state-message__content" spacing={2} alignItems="flex-start">
-            <Typography className="seq-results-state-message__title" component="h1" variant="h4">
+            <Typography
+                className="seq-results-state-message__title"
+                component={titleComponent}
+                variant="h5"
+            >
                 {title}
             </Typography>
             <Typography className="seq-results-state-message__message" color="text.secondary">

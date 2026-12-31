@@ -4,14 +4,18 @@
 
 import {
     EPublicBallotLookupPolicy,
+    EResultsWebsiteContestTypeFilter,
+    EResultsWebsiteLayout,
     ESupportMaterialsPolicy,
     EVoteNotificationPolicy,
     EVoteNotificationRevotePolicy,
     IElectionEventPresentation,
+    defaultResultsWebsitePolicy,
     getEffectiveSupportMaterialsPolicy,
     getPublicBallotLookupPolicy,
     getVoteNotificationPolicy,
     getVoteNotificationRevotePolicy,
+    parseResultsWebsitePolicy,
 } from "./ElectionEventPresentation"
 
 describe("getEffectiveSupportMaterialsPolicy", () => {
@@ -51,6 +55,41 @@ describe("getPublicBallotLookupPolicy", () => {
         expect(getPublicBallotLookupPolicy(presentation("enabled"))).toBe(
             EPublicBallotLookupPolicy.ENABLED
         )
+    })
+})
+
+describe("parseResultsWebsitePolicy", () => {
+    const policy = defaultResultsWebsitePolicy()
+    const parse = (layout?: unknown) =>
+        parseResultsWebsitePolicy(JSON.stringify({...policy, layout}))
+
+    it("keeps the layout by area, so that saving the policy again doesn't lose it", () => {
+        expect(parse("by_area")).toEqual({...policy, layout: EResultsWebsiteLayout.BY_AREA})
+    })
+
+    it("keeps the annotation with the type of the contests", () => {
+        const withTypes = {...policy, contest_type_annotation: "office"}
+        expect(parseResultsWebsitePolicy(JSON.stringify(withTypes))).toEqual(withTypes)
+    })
+
+    it("keeps whether visitors have to choose a type of contest", () => {
+        const required = {
+            ...policy,
+            contest_type_filter: EResultsWebsiteContestTypeFilter.REQUIRED,
+        }
+        expect(parseResultsWebsitePolicy(JSON.stringify(required))).toEqual(required)
+        expect(
+            parseResultsWebsitePolicy(JSON.stringify({...policy, contest_type_filter: "unknown"}))
+        ).toEqual(policy)
+    })
+
+    it("keeps the last level of areas to publish", () => {
+        const withLastLevel = {...policy, last_area_level: 3}
+        expect(parseResultsWebsitePolicy(JSON.stringify(withLastLevel))).toEqual(withLastLevel)
+    })
+
+    it.each([undefined, null, "by_contest", "unknown"])("has the default layout for %p", (code) => {
+        expect(parse(code)).toEqual(policy)
     })
 })
 

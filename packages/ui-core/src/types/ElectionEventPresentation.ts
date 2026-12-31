@@ -137,10 +137,24 @@ export enum EResultsPublicationStatus {
     SUPERSEDED = "Superseded",
 }
 
+export enum EResultsWebsiteLayout {
+    BY_CONTEST = "by_contest",
+    BY_AREA = "by_area",
+}
+
+export enum EResultsWebsiteContestTypeFilter {
+    OPTIONAL = "optional",
+    REQUIRED = "required",
+}
+
 export interface IResultsWebsitePolicy {
     status: EResultsWebsiteStatus
     access: EResultsWebsiteAccess
     visibility_scope: EResultsWebsiteVisibilityScope
+    layout?: EResultsWebsiteLayout
+    contest_type_annotation?: string
+    contest_type_filter?: EResultsWebsiteContestTypeFilter
+    last_area_level?: number
 }
 
 export const defaultResultsWebsitePolicy = (): IResultsWebsitePolicy => ({
@@ -157,7 +171,15 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
         const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value
         if (!isRecord(parsed)) return undefined
 
-        const {status, access, visibility_scope: visibilityScope} = parsed
+        const {
+            status,
+            access,
+            visibility_scope: visibilityScope,
+            layout,
+            contest_type_annotation: contestTypeAnnotation,
+            contest_type_filter: contestTypeFilter,
+            last_area_level: lastAreaLevel,
+        } = parsed
         if (status !== EResultsWebsiteStatus.ENABLED && status !== EResultsWebsiteStatus.DISABLED) {
             return undefined
         }
@@ -174,7 +196,19 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             return undefined
         }
 
-        return {status, access, visibility_scope: visibilityScope}
+        return {
+            status,
+            access,
+            visibility_scope: visibilityScope,
+            ...(layout === EResultsWebsiteLayout.BY_AREA && {layout}),
+            ...(typeof contestTypeAnnotation === "string" && {
+                contest_type_annotation: contestTypeAnnotation,
+            }),
+            ...(contestTypeFilter === EResultsWebsiteContestTypeFilter.REQUIRED && {
+                contest_type_filter: contestTypeFilter,
+            }),
+            ...(typeof lastAreaLevel === "number" && {last_area_level: lastAreaLevel}),
+        }
     } catch {
         return undefined
     }

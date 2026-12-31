@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::postgres::area::get_areas_by_ids;
 use crate::postgres::document::{delete_documents, get_document};
 use crate::postgres::election_event::{
     get_election_event_by_id, update_election_event_presentation,
@@ -24,16 +25,22 @@ use crate::services::documents::{
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_presentation::change_presentation;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::results_publication_areas::{
+    add_areas, add_contest_types, build_area_lookup, gzip_json, missing_containers,
+    supports_area_lookup,
+};
+use crate::services::results_publication_hidden_areas::{areas_shown_in, hide_areas_below};
 use crate::services::tasks_execution::post;
 use crate::types::results_publication::{
     ConfigureResultsWebsitePolicyInput, ConfigureResultsWebsitePolicyOutput,
     ContestPublicationState, FetchResultsArtifactInput, FetchResultsArtifactOutput,
     PublishResultsWebsiteInput, PublishResultsWebsiteOutput, RefreshResultsPublicationIndexInput,
     RefreshResultsPublicationIndexOutput, ResolveResultsPublicationInput,
-    ResolveResultsPublicationOutput, ResultsManifestArtifact, ResultsManifestArtifacts,
-    ResultsManifestContest, ResultsManifestCustomCss, ResultsPublicationDocuments,
-    ResultsPublicationManifest, ResultsPublicationManifestDocument, ResultsPublicationStatus,
-    ResultsRouteScope, RevokeResultsPublicationInput, RevokeResultsPublicationOutput,
+    ResolveResultsPublicationOutput, ResultsManifestAreaLookup, ResultsManifestArtifact,
+    ResultsManifestArtifacts, ResultsManifestContest, ResultsManifestCustomCss,
+    ResultsPublicationDocuments, ResultsPublicationManifest, ResultsPublicationManifestDocument,
+    ResultsPublicationStatus, ResultsRouteScope, RevokeResultsPublicationInput,
+    RevokeResultsPublicationOutput,
 };
 use crate::types::tasks::ETasksExecution;
 use anyhow::{anyhow, Context, Result};
@@ -43,16 +50,20 @@ use electoral_log::messages::newtypes::{
     ResultsPublicationDetails, ResultsPublicationIdString, ResultsPublicationRouteScopeString,
     ResultsPublicationVisibilityScopeString,
 };
+use futures::{StreamExt, TryStreamExt};
 use rusqlite::{params_from_iter, Connection, OptionalExtension, ToSql};
 use sequent_core::ballot::{
-    ElectionEventPresentation, ElectionPresentation, ResultsWebsiteAccess, ResultsWebsitePolicy,
+    ElectionEventPresentation, ElectionPresentation, ResultsWebsiteAccess,
+    ResultsWebsiteContestTypeFilter, ResultsWebsiteLayout, ResultsWebsitePolicy,
     ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
 };
+use sequent_core::services::date::ISO8601;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::s3;
 use sequent_core::sqlite::election_event::{
     replace_election_event_number_format_policy_sqlite,
+    replace_election_event_presentation_value_sqlite,
     replace_election_event_translation_overrides_sqlite,
 };
 use sequent_core::temp_path::{generate_temp_file, get_file_size};
@@ -64,10 +75,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
-use tracing::error;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tracing::{error, warn};
 
 const RESULTS_PORTAL_CLIENT_ID: &str = "results-portal";
 const LEGACY_RESULTS_PORTAL_CLIENT_ID: &str = "voting-portal";
+const AREA_FILES_UPLOADED_AT_ONCE: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum ResultsPublicationServiceError {
@@ -171,6 +185,15 @@ pub fn results_website_policy(
         .context("Invalid results website policy")
 }
 
+/// The results website policy in an event's stored presentation, or the default one when
+/// there is none. One that can't be read is an error, because the default one would
+/// publish the results of the areas that it hides.
+fn stored_results_website_policy(presentation: Option<&Value>) -> Result<ResultsWebsitePolicy> {
+    let policy = presentation.and_then(|presentation| presentation.get("results_website"));
+    let presentation = ElectionEventPresentation::deserialize(json!({"results_website": policy}))?;
+    Ok(results_website_policy(&presentation)?.unwrap_or_default())
+}
+
 pub fn is_results_website_enabled(presentation: &ElectionEventPresentation) -> Result<bool> {
     Ok(results_website_policy(presentation)?
         .is_some_and(|policy| policy.status == ResultsWebsiteStatus::Enabled))
@@ -227,11 +250,13 @@ pub async fn configure_results_website_policy(
     let election_event = get_election_event_by_id(tx, tenant_id, &input.election_event_id)
         .await
         .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
+    let current_policy = stored_results_website_policy(election_event.presentation.as_ref())
+        .map_err(|err| ResultsPublicationServiceError::BadRequest(format!("{err:#}")))?;
     let presentation = change_presentation(
         election_event.presentation.unwrap_or_default(),
         ElectionEventPresentation {
             results_website: Some(
-                serde_json::to_string(&input.policy())
+                serde_json::to_string(&input.policy(current_policy))
                     .context("Failed to serialize results website policy")?,
             ),
             ..Default::default()
@@ -248,7 +273,7 @@ pub async fn configure_results_website_policy(
     })
 }
 
-fn table_exists(conn: &Connection, table: &str) -> bool {
+pub(super) fn table_exists(conn: &Connection, table: &str) -> bool {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
         [table],
@@ -505,6 +530,33 @@ fn as_sql_params(values: &[String]) -> Vec<&dyn ToSql> {
     values.iter().map(|value| value as &dyn ToSql).collect()
 }
 
+/// Selects the areas that have results in the copy and the areas that contain
+/// them. The areas aren't query parameters, as an event can have more of them
+/// than the parameters SQLite allows.
+fn published_areas_filter(conn: &Connection) -> Result<String> {
+    if !table_exists(conn, "results_area_contest") {
+        return Ok("0".to_string());
+    }
+    let has_containers = publication_source_columns(conn, "area")?
+        .is_some_and(|columns| columns.contains("parent_id"));
+    let containers = if has_containers {
+        "UNION
+        SELECT area.parent_id
+        FROM publication_source.area AS area JOIN published ON area.id = published.id
+        WHERE area.parent_id IS NOT NULL"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "id IN (
+            WITH RECURSIVE published(id) AS (
+                SELECT area_id FROM main.results_area_contest {containers}
+            )
+            SELECT id FROM published
+        )"
+    ))
+}
+
 fn copy_filtered_sqlite(
     source_path: &Path,
     publication: &TallyResultsPublication,
@@ -545,20 +597,6 @@ fn copy_filtered_sqlite(
     )?;
 
     let area_id_param = area_id.map(str::to_string);
-    let area_ids = match area_id_param.as_ref() {
-        Some(area_id) => vec![area_id.clone()],
-        None => query_area_ids(
-            source_path,
-            selected_contests,
-            &publication.results_event_id,
-        )?,
-    };
-    copy_table_rows(
-        &conn,
-        "area",
-        &in_filter("id", &area_ids),
-        as_sql_params(&area_ids),
-    )?;
     copy_table_rows(
         &conn,
         "results_event",
@@ -634,6 +672,11 @@ fn copy_filtered_sqlite(
             params.push(area_id as &dyn ToSql);
         }
         copy_table_rows(&conn, table, &filter, params)?;
+    }
+
+    match area_id_param.as_ref() {
+        Some(area_id) => copy_table_rows(&conn, "area", "id = ?", vec![area_id])?,
+        None => copy_table_rows(&conn, "area", &published_areas_filter(&conn)?, vec![])?,
     }
 
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
@@ -1020,6 +1063,7 @@ fn expected_publication_public_paths(
             &publication.election_event_id,
             &format!("{base}/manifest-v{}.json", publication.version),
         ),
+        area_lookup_public_path(publication),
     ]);
     if include_latest {
         paths.insert(event_public_path(
@@ -1133,7 +1177,17 @@ async fn source_sqlite_file(
     get_document_as_temp_file(&publication.tenant_id, &document).await
 }
 
-/// The settings of an event's presentation that its published results take
+/// The settings that brand an event. Its published results take them from the
+/// event as it is now, so that they look like the event's voting portal.
+const BRANDING_SETTINGS: &[&str] = &[
+    "css",
+    "logo_url",
+    "favicon_url",
+    "page_title",
+    "platform_branding_policy",
+];
+
+/// Other settings of an event's presentation that its published results take
 /// from the event as it is now.
 #[derive(Default, Deserialize)]
 struct CurrentPresentationSettings {
@@ -1141,9 +1195,9 @@ struct CurrentPresentationSettings {
     number_format_policy: Option<Value>,
 }
 
-/// The tally stored the event's presentation as it was then. Its translations
-/// and number format may have changed since, and the published results use
-/// the current ones, as the event stores them: a number format this version
+/// The tally stored the event's presentation as it was then. Its branding,
+/// translations and number format may have changed since, and the published
+/// results use the current ones, as the event stores them: a number format this version
 /// doesn't know still reaches a results website that knows it, and a setting
 /// this version can't read doesn't stop the publication.
 fn refresh_presentation_snapshot(
@@ -1151,12 +1205,25 @@ fn refresh_presentation_snapshot(
     election_event_id: &str,
     current_presentation: Option<Value>,
 ) -> Result<()> {
+    let source_connection = Connection::open(source_path)?;
+    for setting in BRANDING_SETTINGS {
+        replace_election_event_presentation_value_sqlite(
+            &source_connection,
+            election_event_id,
+            setting,
+            current_presentation
+                .as_ref()
+                .and_then(|presentation| presentation.get(setting))
+                .filter(|value| !value.is_null())
+                .cloned(),
+        )?;
+    }
+
     let current_settings: CurrentPresentationSettings = current_presentation
         .map(serde_json::from_value)
         .transpose()
         .context("Failed to read the event's presentation")?
         .unwrap_or_default();
-    let source_connection = Connection::open(source_path)?;
     replace_election_event_translation_overrides_sqlite(
         &source_connection,
         election_event_id,
@@ -1179,6 +1246,21 @@ fn publication_base_path(publication: &TallyResultsPublication) -> String {
     }
 }
 
+/// The folder of the files of a version that is laid out by area. A version is
+/// deleted by the start of its paths, so its number isn't at the end: the folder
+/// of version 1 would also match the one of version 10.
+fn area_lookup_public_path(publication: &TallyResultsPublication) -> String {
+    event_public_path(
+        &publication.tenant_id,
+        &publication.election_event_id,
+        &format!(
+            "{}/v{}-areas",
+            publication_base_path(publication),
+            publication.version
+        ),
+    )
+}
+
 fn build_manifest(
     publication: &TallyResultsPublication,
     contests: Vec<ResultsManifestContest>,
@@ -1198,6 +1280,7 @@ fn build_manifest(
         tally_session_execution_id: publication.tally_session_execution_id.clone(),
         results_event_id: publication.results_event_id.clone(),
         version: publication.version,
+        published_at: Some(ISO8601::to_string(&ISO8601::now())),
         access: publication.access,
         visibility_scope: publication.visibility_scope,
         default_locale: Some(language_config.default_locale.clone()),
@@ -1209,21 +1292,76 @@ fn build_manifest(
     }
 }
 
-async fn publish_public_artifacts(
+/// Adds the areas that contain others and that the tally left out.
+async fn add_missing_containers(
     tx: &Transaction<'_>,
     publication: &TallyResultsPublication,
     source_path: &Path,
-    selected_contests: &[String],
-    contests: Vec<ResultsManifestContest>,
-    custom_css: ResultsManifestCustomCss,
-    language_config: &ManifestLanguageConfig,
-) -> Result<(Value, ResultsPublicationManifest)> {
-    let base = publication_base_path(publication);
-    let sqlite_name = format!("{base}/full-v{}.sqlite", publication.version);
-    let manifest_name = format!("{base}/manifest-v{}.json", publication.version);
-    let latest_manifest_name = format!("{base}/manifest-latest.json");
-    let sqlite = copy_filtered_sqlite(source_path, publication, selected_contests, None)?;
-    let sqlite_path = sqlite.path().to_string_lossy().to_string();
+) -> Result<()> {
+    loop {
+        let containers = get_areas_by_ids(
+            tx,
+            &publication.tenant_id,
+            &publication.election_event_id,
+            &missing_containers(source_path)?,
+        )
+        .await?;
+        if containers.is_empty() {
+            return Ok(());
+        }
+        add_areas(source_path, &containers)?;
+    }
+}
+
+/// Uploads the files of a website that is laid out by area while they are
+/// built, so that they are never all in memory.
+async fn publish_area_lookup(
+    publication: &TallyResultsPublication,
+    database: &Path,
+    contest_type_filter: ResultsWebsiteContestTypeFilter,
+) -> Result<ResultsManifestAreaLookup> {
+    let public_path = area_lookup_public_path(publication);
+    let bucket = s3::get_public_bucket()?;
+    let (sender, files) = mpsc::channel(AREA_FILES_UPLOADED_AT_ONCE);
+
+    let build = tokio::task::spawn_blocking({
+        let database = database.to_path_buf();
+        let public_path = public_path.clone();
+        move || {
+            build_area_lookup(&database, public_path, contest_type_filter, |name, file| {
+                sender
+                    .blocking_send((name, file))
+                    .context("The upload of the results by area stopped")
+            })
+        }
+    });
+    let upload = ReceiverStream::new(files)
+        .map(|(name, file)| {
+            s3::upload_gzipped_json_to_s3(
+                format!("{public_path}/{name}"),
+                bucket.clone(),
+                file,
+                "public, max-age=86400, immutable",
+            )
+        })
+        .buffer_unordered(AREA_FILES_UPLOADED_AT_ONCE)
+        .try_collect::<()>();
+
+    let (area_lookup, ()) = tokio::try_join!(async { build.await? }, upload)?;
+    Ok(area_lookup)
+}
+
+async fn publish_full_sqlite(
+    tx: &Transaction<'_>,
+    publication: &TallyResultsPublication,
+    sqlite: &Path,
+) -> Result<ResultsManifestArtifact> {
+    let sqlite_name = format!(
+        "{}/full-v{}.sqlite",
+        publication_base_path(publication),
+        publication.version
+    );
+    let sqlite_path = sqlite.to_string_lossy().to_string();
     let sqlite_size = get_file_size(&sqlite_path)?;
     let sqlite_document = upload_and_return_public_event_document(
         tx,
@@ -1237,17 +1375,59 @@ async fn publish_public_artifacts(
     )
     .await?;
 
-    let full_sqlite = ResultsManifestArtifact {
+    Ok(ResultsManifestArtifact {
         document_id: Some(sqlite_document.id),
         public_path: Some(event_public_path(
             &publication.tenant_id,
             &publication.election_event_id,
             &sqlite_name,
         )),
-    };
-    let artifacts = ResultsManifestArtifacts {
-        full_sqlite: Some(full_sqlite.clone()),
-        areas: None,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn publish_public_artifacts(
+    tx: &Transaction<'_>,
+    publication: &TallyResultsPublication,
+    source_path: &Path,
+    selected_contests: &[String],
+    contests: Vec<ResultsManifestContest>,
+    custom_css: ResultsManifestCustomCss,
+    language_config: &ManifestLanguageConfig,
+    policy: &ResultsWebsitePolicy,
+) -> Result<(Value, ResultsPublicationManifest)> {
+    let base = publication_base_path(publication);
+    let manifest_name = format!("{base}/manifest-v{}.json", publication.version);
+    let latest_manifest_name = format!("{base}/manifest-latest.json");
+    let sqlite = copy_filtered_sqlite(source_path, publication, selected_contests, None)?;
+
+    let mut is_by_area = policy.layout == ResultsWebsiteLayout::ByArea;
+    if is_by_area && !supports_area_lookup(sqlite.path())? {
+        warn!(
+            publication_id = publication.id,
+            "Preferential contests and weighted votes can't be laid out by area: using the default layout"
+        );
+        is_by_area = false;
+    }
+
+    let (contests, artifacts) = if is_by_area {
+        if let Some(annotation) = &policy.contest_type_annotation {
+            add_contest_types(sqlite.path(), source_path, annotation)?;
+        }
+        // The contests are in the files of the areas that have them.
+        let artifacts = ResultsManifestArtifacts {
+            area_lookup: Some(
+                publish_area_lookup(publication, sqlite.path(), policy.contest_type_filter).await?,
+            ),
+            ..Default::default()
+        };
+        (Vec::new(), artifacts)
+    } else {
+        let artifacts = ResultsManifestArtifacts {
+            full_sqlite: Some(publish_full_sqlite(tx, publication, sqlite.path()).await?),
+            ..Default::default()
+        };
+        (contests, artifacts)
     };
     let manifest = build_manifest(
         publication,
@@ -1285,7 +1465,7 @@ async fn publish_public_artifacts(
                 &latest_manifest_name,
             )),
         }),
-        full_sqlite: Some(full_sqlite),
+        full_sqlite: artifacts.full_sqlite,
         area_sqlite: None,
     };
 
@@ -1324,18 +1504,18 @@ async fn publish_private_artifacts(
                 false,
             )
             .await?;
-            area_documents.insert(
-                area_id,
-                ResultsManifestArtifact {
-                    document_id: Some(document.id),
-                    public_path: None,
-                },
-            );
+            let artifact = ResultsManifestArtifact {
+                document_id: Some(document.id),
+                public_path: None,
+            };
+            for voter_area_id in areas_shown_in(source_path, &area_id)? {
+                area_documents.insert(voter_area_id, artifact.clone());
+            }
         }
 
         let artifacts = ResultsManifestArtifacts {
-            full_sqlite: None,
             areas: Some(area_documents.clone()),
+            ..Default::default()
         };
         let manifest = build_manifest(
             publication,
@@ -1373,7 +1553,7 @@ async fn publish_private_artifacts(
     };
     let artifacts = ResultsManifestArtifacts {
         full_sqlite: Some(full_sqlite.clone()),
-        areas: None,
+        ..Default::default()
     };
     let manifest = build_manifest(
         publication,
@@ -1500,6 +1680,14 @@ pub async fn publish_results_website_artifacts(
         get_election_event_by_id(tx, &publication.tenant_id, &publication.election_event_id)
             .await?
             .presentation;
+    let policy = stored_results_website_policy(current_presentation.as_ref())?;
+    if policy.layout == ResultsWebsiteLayout::ByArea || policy.last_area_level.is_some() {
+        add_missing_containers(tx, &publication, &source_path).await?;
+    }
+    if let Some(last_area_level) = policy.last_area_level {
+        let database = source_path.clone();
+        tokio::task::spawn_blocking(move || hide_areas_below(&database, last_area_level)).await??;
+    }
     refresh_presentation_snapshot(
         &source_path,
         &publication.election_event_id,
@@ -1509,7 +1697,7 @@ pub async fn publish_results_website_artifacts(
     let custom_css = query_manifest_custom_css(&source_path, &publication)?;
     let language_config = query_manifest_language_config(&source_path, &publication)?;
 
-    let (documents, manifest) = if publication.access == ResultsWebsiteAccess::Public {
+    let uploads = if publication.access == ResultsWebsiteAccess::Public {
         publish_public_artifacts(
             tx,
             &publication,
@@ -1518,8 +1706,9 @@ pub async fn publish_results_website_artifacts(
             contests,
             custom_css,
             &language_config,
+            &policy,
         )
-        .await?
+        .await
     } else {
         publish_private_artifacts(
             tx,
@@ -1530,7 +1719,14 @@ pub async fn publish_results_website_artifacts(
             custom_css,
             &language_config,
         )
-        .await?
+        .await
+    };
+    let (documents, manifest) = match uploads {
+        Ok(uploads) => uploads,
+        Err(err) => {
+            discard_publication_artifacts(tx, &publication).await;
+            return Err(err);
+        }
     };
 
     // The artifacts are uploaded without the tally-session row lock, which
@@ -1552,13 +1748,7 @@ pub async fn publish_results_website_artifacts(
             documents: documents.clone(),
             ..publication.clone()
         };
-        if let Err(cleanup_err) = delete_superseded_publication_artifacts(tx, &uploaded).await {
-            error!(
-                error = ?cleanup_err,
-                publication_id = publication.id,
-                "Failed to delete the artifacts of a publication whose source changed"
-            );
-        }
+        discard_publication_artifacts(tx, &uploaded).await;
         return Err(err);
     }
 
@@ -1570,6 +1760,21 @@ pub async fn publish_results_website_artifacts(
     )
     .await?;
     Ok(())
+}
+
+/// Deletes what a publication uploaded before it failed, which nothing else would
+/// delete.
+async fn discard_publication_artifacts(
+    tx: &Transaction<'_>,
+    publication: &TallyResultsPublication,
+) {
+    if let Err(cleanup_err) = delete_superseded_publication_artifacts(tx, publication).await {
+        error!(
+            error = ?cleanup_err,
+            publication_id = publication.id,
+            "Failed to delete the artifacts of a publication that failed"
+        );
+    }
 }
 
 async fn validate_publication_source(
@@ -1609,24 +1814,19 @@ async fn upload_latest_public_manifest(publication: &TallyResultsPublication) ->
         .manifest
         .as_ref()
         .ok_or_else(|| anyhow!("Published results publication has no manifest"))?;
-    let (_manifest_file, manifest_path, _manifest_size) =
-        write_json_file("results-manifest-latest", manifest)?;
     let latest_manifest_name = format!(
         "{}/manifest-latest.json",
         publication_base_path(publication)
     );
-    s3::upload_file_to_s3(
+    s3::upload_gzipped_json_to_s3(
         event_public_path(
             &publication.tenant_id,
             &publication.election_event_id,
             &latest_manifest_name,
         ),
-        false,
         s3::get_public_bucket()?,
-        "application/json".to_string(),
-        manifest_path,
-        Some("no-store, max-age=0".to_string()),
-        Some("manifest-latest.json".to_string()),
+        gzip_json(manifest)?,
+        "no-store, max-age=0",
     )
     .await
 }
@@ -2273,7 +2473,10 @@ pub async fn refresh_results_publication_index_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::read::GzDecoder;
     use sequent_core::types::number_format::NumberFormatPolicy;
+    use std::io::Read;
+    use std::num::NonZeroU32;
 
     fn row_count(conn: &Connection, table: &str) -> Result<i64> {
         Ok(
@@ -2298,6 +2501,10 @@ mod tests {
             status: ResultsWebsiteStatus::Enabled,
             access: ResultsWebsiteAccess::Authenticated,
             visibility_scope: ResultsWebsiteVisibilityScope::AreaBased,
+            layout: ResultsWebsiteLayout::ByContest,
+            contest_type_annotation: None,
+            contest_type_filter: ResultsWebsiteContestTypeFilter::Optional,
+            last_area_level: None,
         };
         let presentation = ElectionEventPresentation {
             results_website: Some(serde_json::to_string(&policy)?),
@@ -2306,6 +2513,70 @@ mod tests {
 
         assert_eq!(results_website_policy(&presentation)?, Some(policy));
         assert!(is_results_website_enabled(&presentation)?);
+        Ok(())
+    }
+
+    #[test]
+    fn configuring_the_policy_keeps_the_other_settings_of_the_event() -> Result<()> {
+        let input = ConfigureResultsWebsitePolicyInput {
+            election_event_id: "event-1".to_string(),
+            status: ResultsWebsiteStatus::Enabled,
+            access: ResultsWebsiteAccess::Public,
+            visibility_scope: ResultsWebsiteVisibilityScope::FullEvent,
+        };
+        let policy_of_an_event_with = |stored_policy: Value| -> Result<Value> {
+            let presentation = json!({"results_website": stored_policy.to_string()});
+            let current_policy = stored_results_website_policy(Some(&presentation))?;
+            Ok(serde_json::to_value(input.policy(current_policy))?)
+        };
+        let policy = json!({
+            "status": "enabled",
+            "access": "public",
+            "visibility_scope": "full_event",
+        });
+        let mut policy_by_area = policy.clone();
+        policy_by_area["layout"] = json!("by_area");
+        policy_by_area["contest_type_annotation"] = json!("office");
+        policy_by_area["contest_type_filter"] = json!("required");
+        policy_by_area["last_area_level"] = json!(3);
+
+        assert_eq!(policy_of_an_event_with(policy.clone())?, policy);
+        assert_eq!(
+            policy_of_an_event_with(policy_by_area.clone())?,
+            policy_by_area
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_policy_that_cannot_be_read_is_not_taken_for_the_default_one() -> Result<()> {
+        let policy = |last_area_level: Value| {
+            let policy = json!({
+                "status": "enabled",
+                "access": "public",
+                "visibility_scope": "full_event",
+                "last_area_level": last_area_level,
+            });
+            // The rest of the presentation doesn't matter.
+            json!({"locked_down": "a-newer-lockdown", "results_website": policy.to_string()})
+        };
+
+        for unreadable in [json!(0), json!(-1), json!(2.5), json!("2")] {
+            assert!(stored_results_website_policy(Some(&policy(unreadable))).is_err());
+        }
+        let unfinished = json!({"results_website": "{"});
+        assert!(stored_results_website_policy(Some(&unfinished)).is_err());
+
+        let last_area_level = |presentation: Option<&Value>| {
+            anyhow::Ok(stored_results_website_policy(presentation)?.last_area_level)
+        };
+        assert_eq!(
+            last_area_level(Some(&policy(json!(2))))?,
+            NonZeroU32::new(2)
+        );
+        for without_level in [None, Some(&json!({})), Some(&policy(Value::Null))] {
+            assert_eq!(last_area_level(without_level)?, None);
+        }
         Ok(())
     }
 
@@ -2383,10 +2654,35 @@ mod tests {
     }
 
     #[test]
+    fn published_results_use_the_events_current_branding() -> Result<()> {
+        let publication = test_publication();
+        let source = tally_snapshot_with_event_presentation(
+            r#"{"css":"tally","logo_url":"tally","favicon_url":"tally","elections_order":"custom"}"#,
+        )?;
+
+        refresh_presentation_snapshot(
+            source.path(),
+            &publication.election_event_id,
+            Some(json!({
+                "css": "current",
+                "logo_url": null,
+                "page_title": "current",
+                "elections_order": "random",
+            })),
+        )?;
+
+        assert_eq!(
+            published_event_presentation(&publication, &source)?,
+            json!({"css": "current", "page_title": "current", "elections_order": "custom"})
+        );
+        Ok(())
+    }
+
+    #[test]
     fn published_results_use_the_events_current_number_format() -> Result<()> {
         let publication = test_publication();
         let source = tally_snapshot_with_event_presentation(
-            r#"{"css":"tally-css","i18n":{"en":{"resultsPortal:key":"tally"}}}"#,
+            r#"{"elections_order":"custom","i18n":{"en":{"resultsPortal:key":"tally"}}}"#,
         )?;
 
         refresh_presentation_snapshot(
@@ -2403,7 +2699,7 @@ mod tests {
         );
         assert_eq!(
             published,
-            json!({"css": "tally-css", "number_format_policy": "period-comma"})
+            json!({"elections_order": "custom", "number_format_policy": "period-comma"})
         );
         Ok(())
     }
@@ -2417,7 +2713,7 @@ mod tests {
             Some(json!({"number_format_policy": null})),
         ] {
             let source = tally_snapshot_with_event_presentation(
-                r#"{"css":"tally-css","number_format_policy":"space-comma"}"#,
+                r#"{"elections_order":"custom","number_format_policy":"space-comma"}"#,
             )?;
 
             refresh_presentation_snapshot(
@@ -2428,7 +2724,7 @@ mod tests {
 
             assert_eq!(
                 published_event_presentation(&publication, &source)?,
-                json!({"css": "tally-css"})
+                json!({"elections_order": "custom"})
             );
         }
         Ok(())
@@ -2438,7 +2734,7 @@ mod tests {
     fn published_results_keep_a_number_format_this_version_does_not_know() -> Result<()> {
         let publication = test_publication();
         let source = tally_snapshot_with_event_presentation(
-            r#"{"css":"tally-css","number_format_policy":"space-comma"}"#,
+            r#"{"elections_order":"custom","number_format_policy":"space-comma"}"#,
         )?;
 
         refresh_presentation_snapshot(
@@ -2449,7 +2745,7 @@ mod tests {
 
         assert_eq!(
             published_event_presentation(&publication, &source)?,
-            json!({"css": "tally-css", "number_format_policy": "a-newer-format"})
+            json!({"elections_order": "custom", "number_format_policy": "a-newer-format"})
         );
         Ok(())
     }
@@ -2458,7 +2754,7 @@ mod tests {
     fn published_results_take_the_current_settings_of_a_presentation_this_version_cannot_read(
     ) -> Result<()> {
         let publication = test_publication();
-        let source = tally_snapshot_with_event_presentation(r#"{"css":"tally-css"}"#)?;
+        let source = tally_snapshot_with_event_presentation(r#"{"elections_order":"custom"}"#)?;
 
         refresh_presentation_snapshot(
             source.path(),
@@ -2473,7 +2769,7 @@ mod tests {
         assert_eq!(
             published_event_presentation(&publication, &source)?,
             json!({
-                "css": "tally-css",
+                "elections_order": "custom",
                 "i18n": {"en": {"resultsPortal:key": "current"}},
                 "number_format_policy": "period-comma",
             })
@@ -2679,5 +2975,204 @@ mod tests {
             .any(|bytes| bytes == OTHER_AREA_SENTINEL.as_bytes()));
 
         Ok(())
+    }
+
+    #[test]
+    fn filtered_sqlite_has_any_number_of_areas_with_results_and_those_that_contain_them(
+    ) -> Result<()> {
+        // More than the parameters SQLite allows in a query.
+        const AREA_COUNT: i64 = 33_000;
+        let source = generate_temp_file("results-publication-source", ".sqlite")?;
+        Connection::open(source.path())?.execute_batch(&format!(
+            "CREATE TABLE area (id TEXT, election_event_id TEXT, parent_id TEXT);
+            CREATE TABLE results_area_contest (
+                contest_id TEXT, election_id TEXT, area_id TEXT, results_event_id TEXT
+            );
+            INSERT INTO area VALUES
+                ('region', 'event-1', NULL),
+                ('town', 'event-1', 'region'),
+                ('town-without-results', 'event-1', 'region');
+            WITH RECURSIVE number(n) AS (
+                SELECT 1 UNION ALL SELECT n + 1 FROM number WHERE n < {AREA_COUNT}
+            )
+            INSERT INTO area SELECT 'area-' || n, 'event-1', 'town' FROM number;
+            INSERT INTO results_area_contest
+                SELECT 'contest-1', 'election-1', id, 'results-event-1'
+                FROM area WHERE parent_id = 'town';"
+        ))?;
+
+        let publication = test_publication();
+        let target = copy_filtered_sqlite(
+            source.path(),
+            &publication,
+            &publication.published_contest_ids,
+            None,
+        )?;
+
+        let conn = Connection::open(target.path())?;
+        assert_eq!(row_count(&conn, "results_area_contest")?, AREA_COUNT);
+        assert_eq!(row_count(&conn, "area")?, AREA_COUNT + 2);
+        assert_eq!(row_count(&conn, "area WHERE id IN ('region', 'town')")?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_areas_are_in_none_of_the_published_files() -> Result<()> {
+        const HIDDEN: &str = "MUST-NEVER-BE-PUBLISHED";
+        let source = generate_temp_file("results-publication-source", ".sqlite")?;
+        Connection::open(source.path())?.execute_batch(
+            r#"
+                CREATE TABLE election_event (id TEXT, presentation TEXT);
+                CREATE TABLE election (id TEXT, election_event_id TEXT, presentation TEXT);
+                CREATE TABLE contest (
+                    id TEXT, election_id TEXT, presentation TEXT, counting_algorithm TEXT,
+                    winning_candidates_num INTEGER, is_acclaimed BOOLEAN
+                );
+                CREATE TABLE candidate (id TEXT, contest_id TEXT, presentation TEXT);
+                CREATE TABLE area (
+                    id TEXT, election_event_id TEXT, name TEXT, description TEXT, parent_id TEXT
+                );
+                CREATE TABLE results_election (
+                    election_id TEXT, results_event_id TEXT, total_voters INTEGER
+                );
+                CREATE TABLE results_contest (
+                    election_id TEXT, contest_id TEXT, results_event_id TEXT, total_votes INTEGER
+                );
+                CREATE TABLE results_contest_candidate (
+                    election_id TEXT, contest_id TEXT, candidate_id TEXT, results_event_id TEXT,
+                    cast_votes INTEGER
+                );
+                CREATE TABLE results_election_area (
+                    election_id TEXT, area_id TEXT, results_event_id TEXT, name TEXT
+                );
+                CREATE TABLE results_area_contest (
+                    election_id TEXT, contest_id TEXT, area_id TEXT, results_event_id TEXT,
+                    total_votes INTEGER, total_auditable_votes INTEGER,
+                    total_valid_votes INTEGER, total_blank_votes INTEGER,
+                    labels TEXT, annotations TEXT
+                );
+                CREATE TABLE results_area_contest_candidate (
+                    election_id TEXT, contest_id TEXT, candidate_id TEXT, area_id TEXT,
+                    results_event_id TEXT, cast_votes INTEGER, cast_votes_percent REAL,
+                    winning_position INTEGER, labels TEXT
+                );
+
+                INSERT INTO election_event VALUES ('event-1', '{}');
+                INSERT INTO election VALUES ('election-1', 'event-1', '{}');
+                INSERT INTO contest VALUES
+                    ('contest-1', 'election-1', '{}', 'plurality-at-large', 1, NULL);
+                INSERT INTO candidate VALUES ('candidate-1', 'contest-1', '{}');
+                INSERT INTO area VALUES
+                    ('region', 'event-1', 'Region', NULL, NULL),
+                    ('town', 'event-1', 'Town', NULL, 'region'),
+                    ('1-MUST-NEVER-BE-PUBLISHED', 'event-1', 'Street MUST-NEVER-BE-PUBLISHED', NULL, 'town'),
+                    ('2-MUST-NEVER-BE-PUBLISHED', 'event-1', NULL, 'MUST-NEVER-BE-PUBLISHED', 'town'),
+                    ('island', 'event-1', 'Island', NULL, NULL);
+                INSERT INTO results_election VALUES ('election-1', 'results-event-1', 60);
+                INSERT INTO results_contest VALUES
+                    ('election-1', 'contest-1', 'results-event-1', 60);
+                INSERT INTO results_contest_candidate VALUES
+                    ('election-1', 'contest-1', 'candidate-1', 'results-event-1', 55);
+                INSERT INTO results_election_area
+                    SELECT 'election-1', id, 'results-event-1', name FROM area;
+                INSERT INTO results_area_contest
+                    SELECT 'election-1', 'contest-1', id, 'results-event-1', 10 * rowid,
+                        0, 10 * rowid, 0, NULL, NULL
+                    FROM area WHERE id <> 'region';
+                INSERT INTO results_area_contest_candidate
+                    SELECT 'election-1', 'contest-1', 'candidate-1', id, 'results-event-1',
+                        9 * rowid, 0.9, 1, NULL
+                    FROM area WHERE id <> 'region';
+            "#,
+        )?;
+        let publication = test_publication();
+        let published = |area_id: Option<&str>| {
+            copy_filtered_sqlite(
+                source.path(),
+                &publication,
+                &publication.published_contest_ids,
+                area_id,
+            )
+        };
+        let has_hidden_areas = |content: &[u8]| {
+            content
+                .windows(HIDDEN.len())
+                .any(|bytes| bytes == HIDDEN.as_bytes())
+        };
+        assert!(has_hidden_areas(&fs::read(published(None)?.path())?));
+
+        hide_areas_below(source.path(), NonZeroU32::new(2).context("No level")?)?;
+
+        // For everybody, with the layout by contest.
+        let database = published(None)?;
+        assert!(!has_hidden_areas(&fs::read(database.path())?));
+        let conn = Connection::open(database.path())?;
+        assert_eq!(row_count(&conn, "area")?, 3);
+        for (table, count, published_counts) in [
+            ("results_contest", "total_votes", vec![60]),
+            ("results_contest_candidate", "cast_votes", vec![55]),
+            ("results_area_contest", "total_votes", vec![90, 50]),
+            ("results_area_contest_candidate", "cast_votes", vec![81, 45]),
+        ] {
+            let counts: Vec<i64> = conn
+                .prepare(&format!("SELECT {count} FROM {table}"))?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(counts, published_counts, "{table}");
+        }
+
+        // For everybody, with the layout by area.
+        let mut files = HashMap::new();
+        let filter = ResultsWebsiteContestTypeFilter::Optional;
+        let area_lookup =
+            build_area_lookup(database.path(), String::new(), filter, |name, file| {
+                let mut content = Vec::new();
+                GzDecoder::new(&file[..]).read_to_end(&mut content)?;
+                files.insert(name, content);
+                Ok(())
+            })?;
+        assert!(!has_hidden_areas(&serde_json::to_vec(&area_lookup)?));
+        for (name, content) in &files {
+            assert!(!has_hidden_areas(content), "{name}");
+        }
+        assert_eq!(
+            serde_json::from_slice::<Value>(&files["areas.json"])?,
+            json!([
+                ["region", null, "Region"],
+                ["town", 0, "Town"],
+                ["island", null, "Island"],
+            ])
+        );
+
+        // For the voters of an area.
+        let area_ids = query_area_ids(
+            source.path(),
+            &publication.published_contest_ids,
+            &publication.results_event_id,
+        )?;
+        assert_eq!(area_ids, ["island", "town"]);
+        assert!(!has_hidden_areas(&fs::read(
+            published(Some("town"))?.path()
+        )?));
+        Ok(())
+    }
+
+    #[test]
+    fn cleaning_up_a_version_matches_no_file_of_another() {
+        let paths = |version| {
+            let publication = TallyResultsPublication {
+                version,
+                ..test_publication()
+            };
+            expected_publication_public_paths(&publication, false)
+        };
+
+        for path in paths(1) {
+            // Files are listed by prefix, without its last slash on some storages.
+            let prefix = path.trim_end_matches('/');
+            for other in paths(10) {
+                assert!(!other.starts_with(prefix), "{prefix} matches {other}");
+            }
+        }
     }
 }

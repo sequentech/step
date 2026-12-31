@@ -48,14 +48,10 @@ jest.mock("@sequentech/ui-core", () => ({
 }))
 
 jest.mock("@sequentech/ui-essentials", () => ({
-    TALLY_RESULTS_PIE_HEIGHT: 170,
     TALLY_RESULTS_PIE_PANEL_WIDTH: 360,
-    pieChartNumberFormatOptions: jest.requireActual<typeof import("@sequentech/ui-essentials")>(
-        "../../../ui-essentials/src/components/TallyResults/utils"
-    ).pieChartNumberFormatOptions,
-    withEscapedChartText: jest.requireActual<typeof import("@sequentech/ui-essentials")>(
-        "../../../ui-essentials/src/services/chartOptions"
-    ).withEscapedChartText,
+    PieChart: jest.requireActual<typeof import("@sequentech/ui-essentials")>(
+        "../../../ui-essentials/src/components/TallyResults/PieChart"
+    ).PieChart,
 }))
 
 jest.mock("@/services/resultLabels", () => ({

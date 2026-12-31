@@ -59,11 +59,15 @@ const roundNavigationButtonSx = {
     },
 } as const
 
-const roundHeaderSx = {
-    fontWeight: 600,
+const roundWidthSx = {
     width: PREFERENTIAL_ROUND_COLUMN_WIDTH,
     minWidth: PREFERENTIAL_ROUND_COLUMN_WIDTH,
     maxWidth: PREFERENTIAL_ROUND_COLUMN_WIDTH,
+} as const
+
+const roundHeaderSx = {
+    ...roundWidthSx,
+    fontWeight: 600,
     whiteSpace: "nowrap",
     backgroundColor: "#FBFBFB",
     border: "1px solid #fff",
@@ -87,17 +91,13 @@ const candidateCellSx = {
     border: "1px solid #fff",
     fontWeight: 500,
     maxWidth: 180,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+    overflowWrap: "anywhere",
 } as const
 
 const classToken = (value: string | number) => String(value).replace(/[^a-zA-Z0-9_-]/g, "-")
 
 const roundOutcomeCellSx = (hasOutcome: boolean) => ({
-    width: PREFERENTIAL_ROUND_COLUMN_WIDTH,
-    minWidth: PREFERENTIAL_ROUND_COLUMN_WIDTH,
-    maxWidth: PREFERENTIAL_ROUND_COLUMN_WIDTH,
+    ...roundWidthSx,
     backgroundColor: hasOutcome ? "#F9F9FF" : "#E0E0E0",
     border: "1px solid #fff",
 })
@@ -392,8 +392,9 @@ export const PreferentialCandidateResults: React.FC<PreferentialCandidateResults
                                                         className="seq-tally-results-preferential-results__round-outcome"
                                                         direction="row"
                                                         alignItems="center"
-                                                        justifyContent="flex-start"
-                                                        spacing={2}
+                                                        flexWrap="wrap"
+                                                        columnGap={2}
+                                                        rowGap={0.5}
                                                     >
                                                         <Box
                                                             className="seq-tally-results-preferential-results__round-votes"

@@ -5,6 +5,7 @@
 export {CandidateResults, CandidateResultsChart} from "./CandidateResults"
 export {ParticipationSummary, ParticipationSummaryChart} from "./ParticipationSummary"
 export {ParticipationByChannel} from "./ParticipationByChannel"
+export {PieChart} from "./PieChart"
 export {PreferentialCandidateResults} from "./PreferentialCandidateResults"
 export {default, ResultsAndParticipation} from "./ResultsAndParticipation"
 export {defaultResultsAndParticipationLabels} from "./types"
@@ -23,4 +24,4 @@ export type {
     ResultsParticipationSummary,
     VotesByChannel,
 } from "./types"
-export {pieChartNumberFormatOptions, sortCandidateResults} from "./utils"
+export {sortCandidateResults} from "./utils"

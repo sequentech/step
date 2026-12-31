@@ -5,7 +5,6 @@
 import React from "react"
 import {Box, Paper, Typography} from "@mui/material"
 import ReactApexChart, {Props as ApexChartProps} from "react-apexcharts"
-import {TALLY_RESULTS_PIE_PANEL_WIDTH} from "./constants"
 
 export const Chart = ((ReactApexChart as unknown as {default?: React.ComponentType<ApexChartProps>})
     .default ?? ReactApexChart) as React.ComponentType<ApexChartProps>
@@ -18,24 +17,25 @@ export const ChartPanel: React.FC<{
     <Paper
         className={["seq-tally-results-chart-panel", className].filter(Boolean).join(" ")}
         variant="outlined"
-        sx={{
-            p: 2,
-            width: "100%",
-            maxWidth: {xs: "100%", md: TALLY_RESULTS_PIE_PANEL_WIDTH},
-        }}
+        sx={{p: 2}}
     >
-        <Typography
-            className="seq-tally-results-chart-panel__title"
-            variant="body1"
-            sx={{color: "grey.600", fontSize: "16px", fontWeight: 400}}
-        >
-            {title}
-        </Typography>
-        <Box
-            className="seq-tally-results-chart-panel__body"
-            sx={{borderTop: "1px solid", borderColor: "divider", mt: 2, pt: 2}}
-        >
-            {children}
-        </Box>
+        {title && (
+            <Typography
+                className="seq-tally-results-chart-panel__title"
+                variant="body1"
+                sx={{
+                    color: "grey.600",
+                    fontSize: "16px",
+                    fontWeight: 400,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                    mb: 2,
+                    pb: 2,
+                }}
+            >
+                {title}
+            </Typography>
+        )}
+        <Box className="seq-tally-results-chart-panel__body">{children}</Box>
     </Paper>
 )

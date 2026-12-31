@@ -40,6 +40,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_path_to_error::Error;
 use std::hash::Hash;
+use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::{collections::HashMap, default::Default};
 use strand::elgamal::Ciphertext;
@@ -1136,6 +1137,63 @@ pub enum ResultsWebsiteVisibilityScope {
     AreaBased,
 }
 
+/// How the results website lets visitors reach the results.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+    Display,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ResultsWebsiteLayout {
+    /// Visitors pick an election, one of its contests and one of its areas.
+    #[default]
+    ByContest,
+    /// Visitors look up their area and see the results of its contests. Only
+    /// those results are downloaded, which suits events with many areas.
+    ByArea,
+}
+
+/// Whether the visitors of a results website choose a type of contest.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+    Display,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ResultsWebsiteContestTypeFilter {
+    /// They see the contests of every type until they choose one.
+    #[default]
+    Optional,
+    /// They don't see any contest until they choose its type.
+    Required,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 #[derive(
     BorshSerialize,
     BorshDeserialize,
@@ -1152,6 +1210,20 @@ pub struct ResultsWebsitePolicy {
     pub status: ResultsWebsiteStatus,
     pub access: ResultsWebsiteAccess,
     pub visibility_scope: ResultsWebsiteVisibilityScope,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub layout: ResultsWebsiteLayout,
+    /// The key of the contests' annotation with their type, which visitors can
+    /// filter the results by. Only the layout by area has that filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contest_type_annotation: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub contest_type_filter: ResultsWebsiteContestTypeFilter,
+    /// The last level of the tree of areas to publish, from 1 for the areas
+    /// that no other contains. The results of the areas below it are only
+    /// published added to those of the area at that level that contains them.
+    /// Without it, the results of every area are published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_area_level: Option<NonZeroU32>,
 }
 
 fn deserialize_optional_json_string<'de, D>(

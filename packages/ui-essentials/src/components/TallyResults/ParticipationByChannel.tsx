@@ -14,14 +14,15 @@ import {
     TableRow,
     Typography,
 } from "@mui/material"
-import type {Props as ApexChartProps} from "react-apexcharts"
 import {
-    RESPONSIVE_PIE_OPTIONS,
-    TALLY_RESULTS_PIE_HEIGHT,
-    TALLY_RESULTS_PIE_PANEL_WIDTH,
+    CHART_AND_TABLE_STYLE,
+    CHART_COLORS,
+    CHART_COLUMN_STYLE,
+    CHART_REST_COLOR,
+    TABLE_COLUMN_STYLE,
 } from "./constants"
-import {Chart, ChartPanel} from "./ChartPanel"
-import {withEscapedChartText} from "../../services/chartOptions"
+import {ChartPanel} from "./ChartPanel"
+import {PieChart} from "./PieChart"
 import {
     PARTICIPATION_CHANNEL_ORDER,
     formatNumber,
@@ -38,7 +39,7 @@ import type {
     ResultsAndParticipationLabels,
     ResultsParticipationSummary,
 } from "./types"
-import {mergeLabels, pieChartNumberFormatOptions, toFiniteNumber} from "./utils"
+import {mergeLabels, toFiniteNumber} from "./utils"
 
 interface ParticipationByChannelProps {
     result: ResultsParticipationSummary
@@ -122,72 +123,45 @@ export const ParticipationByChannel: React.FC<ParticipationByChannelProps> = ({
     )
     const chartData = useMemo(
         () =>
-            rows.map(({channel, total}) => ({
+            rows.map(({channel, total}, index) => ({
                 label: channelLabel(channel, mergedLabels),
                 value: total,
+                color: CHART_COLORS[index] ?? CHART_REST_COLOR,
             })),
         [rows, mergedLabels]
-    )
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {position: "right"},
-                responsive: RESPONSIVE_PIE_OPTIONS,
-                ...pieChartNumberFormatOptions(policy),
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData, policy]
     )
 
     if (rows.length === 0) return null
 
     return (
         <Box className="seq-tally-results-participation-by-channel" sx={{mt: 4}}>
-            <Typography component="h3" variant="h6" sx={{mb: 2, ml: 1}}>
+            <Typography component="h3" variant="h6" sx={{mb: 2}}>
                 {mergedLabels.participationByChannel}
             </Typography>
             <Box
                 className="seq-tally-results-participation-by-channel__content"
-                sx={{
-                    display: "flex",
-                    flexDirection: {xs: "column", lg: "row"},
-                    gap: 4,
-                    alignItems: "flex-start",
-                }}
+                sx={CHART_AND_TABLE_STYLE}
             >
                 <Box
                     className="seq-tally-results-participation-by-channel__chart-column"
-                    sx={{
-                        flex: {xs: "1 1 auto", lg: `0 0 ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`},
-                        width: {xs: "100%", lg: TALLY_RESULTS_PIE_PANEL_WIDTH},
-                        maxWidth: "100%",
-                    }}
+                    sx={CHART_COLUMN_STYLE}
                 >
                     <ChartPanel
                         title={chartName ?? mergedLabels.participationByChannel}
                         className="seq-tally-results-participation-by-channel-chart"
                     >
-                        <Chart
+                        <PieChart
                             className="seq-tally-results-participation-by-channel-chart__chart"
-                            options={chartOptions.options}
-                            series={chartOptions.series}
-                            type="pie"
-                            width="100%"
-                            height={TALLY_RESULTS_PIE_HEIGHT}
+                            slices={chartData}
                         />
                     </ChartPanel>
                 </Box>
                 <Box
                     className="seq-tally-results-participation-by-channel__table-column"
-                    sx={{flex: "1 1 auto", minWidth: 0, width: "100%"}}
+                    sx={TABLE_COLUMN_STYLE}
                 >
-                    <TableContainer
-                        component={Paper}
-                        sx={{border: "1px solid", borderColor: "divider"}}
-                    >
-                        <Table sx={{minWidth: {xs: 300, sm: 500}, tableLayout: "fixed"}}>
+                    <TableContainer component={Paper} variant="outlined">
+                        <Table sx={{tableLayout: "fixed"}}>
                             <TableHead>
                                 <TableRow>
                                     <TableCell>{mergedLabels.channel}</TableCell>

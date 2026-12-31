@@ -13,8 +13,8 @@ import {
     TableHead,
     TableRow,
     Typography,
+    useTheme,
 } from "@mui/material"
-import ReactApexChart, {Props as ApexChartProps} from "react-apexcharts"
 import {
     formatNumber,
     formatPercentOne,
@@ -22,12 +22,7 @@ import {
     useNumberFormat,
     type ENumberFormatPolicy,
 } from "@sequentech/ui-core"
-import {
-    pieChartNumberFormatOptions,
-    TALLY_RESULTS_PIE_HEIGHT,
-    TALLY_RESULTS_PIE_PANEL_WIDTH,
-    withEscapedChartText,
-} from "@sequentech/ui-essentials"
+import {PieChart, TALLY_RESULTS_PIE_PANEL_WIDTH} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import {ResultsRow} from "@/types/results"
 import {translatedLabel} from "@/services/resultLabels"
@@ -52,9 +47,6 @@ const sameId = (left: unknown, right: unknown): boolean =>
     right !== undefined &&
     String(left) === String(right)
 
-const Chart = ((ReactApexChart as unknown as {default?: React.ComponentType<ApexChartProps>})
-    .default ?? ReactApexChart) as React.ComponentType<ApexChartProps>
-
 const finiteNumber = (value: unknown): number | null => {
     if (typeof value === "number") {
         return Number.isFinite(value) ? value : null
@@ -78,7 +70,7 @@ const GeneralInformationChart: React.FC<GeneralInformationChartProps> = ({
     result,
 }) => {
     const {t} = useTranslation()
-    const {policy} = useNumberFormat()
+    const {palette} = useTheme()
     const chartData = useMemo(() => {
         const eligibleCensus = finiteNumber(result.elegible_census)
         const totalVoters = finiteNumber(result.total_voters)
@@ -87,46 +79,22 @@ const GeneralInformationChart: React.FC<GeneralInformationChartProps> = ({
             return []
         }
 
+        const nonVoters = {
+            label: t("resultsPortal.resultsAndParticipation.nonVoters"),
+            value: Math.max(eligibleCensus - totalVoters, 0),
+            color: palette.grey[400],
+        }
         const representedData = [
             {
                 label: t("resultsPortal.summary.totalVotesCounted"),
                 value: totalVoters,
+                color: palette.primary.main,
             },
-            {
-                label: t("resultsPortal.resultsAndParticipation.nonVoters"),
-                value: Math.max(eligibleCensus - totalVoters, 0),
-            },
+            nonVoters,
         ].filter((item) => item.value > 0)
 
-        return representedData.length > 0
-            ? representedData
-            : [
-                  {
-                      label: t("resultsPortal.resultsAndParticipation.nonVoters"),
-                      value: 100,
-                  },
-              ]
-    }, [result.elegible_census, result.total_voters, t])
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {position: "right"},
-                responsive: [
-                    {
-                        breakpoint: 480,
-                        options: {
-                            chart: {width: 200},
-                            legend: {position: "bottom"},
-                        },
-                    },
-                ],
-                ...pieChartNumberFormatOptions(policy),
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData, policy]
-    )
+        return representedData.length > 0 ? representedData : [{...nonVoters, value: 100}]
+    }, [palette, result.elegible_census, result.total_voters, t])
 
     if (chartData.length === 0) {
         return null
@@ -143,27 +111,13 @@ const GeneralInformationChart: React.FC<GeneralInformationChartProps> = ({
             ].join(" ")}
             data-election-id={String(result.election_id)}
             variant="outlined"
-            sx={{p: 2, width: "100%", maxWidth: TALLY_RESULTS_PIE_PANEL_WIDTH}}
+            sx={{p: 2}}
         >
-            <Typography
-                className="seq-results-summary__chart-title"
-                variant="body1"
-                sx={{color: "grey.600", fontSize: "16px", fontWeight: 400}}
-            >
+            <Typography className="seq-results-summary__chart-title" sx={{fontWeight: 600, mb: 1}}>
                 {electionName}
             </Typography>
-            <Box
-                className="seq-results-summary__chart-body"
-                sx={{borderTop: "1px solid", borderColor: "divider", mt: 2, pt: 2}}
-            >
-                <Chart
-                    className="seq-results-summary__pie"
-                    options={chartOptions.options}
-                    series={chartOptions.series}
-                    type="pie"
-                    width="100%"
-                    height={TALLY_RESULTS_PIE_HEIGHT}
-                />
+            <Box className="seq-results-summary__chart-body">
+                <PieChart className="seq-results-summary__pie" slices={chartData} />
             </Box>
         </Paper>
     )
@@ -182,7 +136,7 @@ export const ResultsSummary: React.FC<ResultsSummaryProps> = ({
     )
 
     return (
-        <Box className="seq-results-summary" component="section" sx={{mt: {xs: 3, md: 5}}}>
+        <Box className="seq-results-summary" component="section">
             <Typography
                 className="seq-results-summary__title"
                 component="h2"
@@ -194,45 +148,19 @@ export const ResultsSummary: React.FC<ResultsSummaryProps> = ({
             <Box
                 className="seq-results-summary__content"
                 sx={{
-                    display: "flex",
-                    flexDirection: {xs: "column", lg: "row"},
-                    gap: 4,
-                    alignItems: "flex-start",
+                    display: "grid",
+                    gridTemplateColumns: {
+                        xs: "minmax(0, 1fr)",
+                        lg:
+                            resultsElections.length === 1
+                                ? `minmax(0, 1fr) ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`
+                                : "minmax(0, 1fr)",
+                    },
+                    alignItems: "start",
+                    gap: 2,
                 }}
             >
-                <Box
-                    className="seq-results-summary__charts"
-                    sx={{
-                        display: "flex",
-                        flex: {
-                            xs: "1 1 auto",
-                            lg: `0 0 ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`,
-                        },
-                        flexDirection: "column",
-                        gap: 2,
-                        width: {xs: "100%", lg: TALLY_RESULTS_PIE_PANEL_WIDTH},
-                        maxWidth: "100%",
-                    }}
-                >
-                    {resultsElections.map((result) => {
-                        const election = elections.find((row) => sameId(row.id, result.election_id))
-                        const electionName =
-                            stringOrUndefined(result.name) ??
-                            translatedLabel(election, locale, t("resultsPortal.summary.election"))
-
-                        return (
-                            <GeneralInformationChart
-                                key={`${result.election_id}-${result.id}`}
-                                electionName={electionName}
-                                result={result}
-                            />
-                        )
-                    })}
-                </Box>
-                <Box
-                    className="seq-results-summary__table-column"
-                    sx={{flex: "1 1 auto", minWidth: 0, width: "100%"}}
-                >
+                <Box className="seq-results-summary__table-column">
                     <TableContainer
                         className="seq-results-summary__table-container"
                         sx={{
@@ -246,7 +174,6 @@ export const ResultsSummary: React.FC<ResultsSummaryProps> = ({
                         <Table
                             className="seq-results-summary__table"
                             aria-label={t("resultsPortal.summary.ariaLabel")}
-                            sx={{minWidth: 680}}
                         >
                             <TableHead className="seq-results-summary__table-head">
                                 <TableRow className="seq-results-summary__heading-row">
@@ -343,6 +270,29 @@ export const ResultsSummary: React.FC<ResultsSummaryProps> = ({
                             </TableBody>
                         </Table>
                     </TableContainer>
+                </Box>
+                <Box
+                    className="seq-results-summary__charts"
+                    sx={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))",
+                        gap: 2,
+                    }}
+                >
+                    {resultsElections.map((result) => {
+                        const election = elections.find((row) => sameId(row.id, result.election_id))
+                        const electionName =
+                            stringOrUndefined(result.name) ??
+                            translatedLabel(election, locale, t("resultsPortal.summary.election"))
+
+                        return (
+                            <GeneralInformationChart
+                                key={`${result.election_id}-${result.id}`}
+                                electionName={electionName}
+                                result={result}
+                            />
+                        )
+                    })}
                 </Box>
             </Box>
         </Box>

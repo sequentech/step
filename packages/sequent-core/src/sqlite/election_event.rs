@@ -130,7 +130,7 @@ pub fn replace_election_event_number_format_policy_sqlite(
 /// Sets one field of the stored election event presentation to
 /// `replacement`, or removes it when there is none, keeping every other
 /// field.
-fn replace_election_event_presentation_value_sqlite(
+pub fn replace_election_event_presentation_value_sqlite(
     sqlite_connection: &Connection,
     election_event_id: &str,
     key: &str,

@@ -113,8 +113,7 @@ const TabRow: React.FC<{
             borderBottom: 1,
             borderColor: "divider",
             display: "flex",
-            flexDirection: "row",
-            justifyContent: "flex-start",
+            flexWrap: {xs: "wrap", sm: "nowrap"},
             alignItems: "center",
             minWidth: 0,
         }}
@@ -123,7 +122,7 @@ const TabRow: React.FC<{
             className={`${className}__label`}
             variant="body2"
             component="div"
-            sx={{width: 88, flexShrink: 0}}
+            sx={{width: {xs: "100%", sm: 112}, flexShrink: 0, pt: {xs: 1.5, sm: 0}}}
         >
             {label}.
         </Typography>
@@ -133,7 +132,11 @@ const TabRow: React.FC<{
             variant="scrollable"
             scrollButtons="auto"
             onChange={(_, index) => onSelect(index)}
-            sx={{flex: 1, minWidth: 0}}
+            sx={{
+                "flex": "1 1 50%",
+                "minWidth": 0,
+                "& .MuiTabs-scrollButtons.Mui-disabled": {display: "none"},
+            }}
         >
             {options.map((option) => (
                 <Tab

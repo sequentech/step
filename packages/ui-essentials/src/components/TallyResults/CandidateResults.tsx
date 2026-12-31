@@ -3,20 +3,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useMemo} from "react"
-import {Box, Typography} from "@mui/material"
+import {Box, Typography, useMediaQuery, useTheme} from "@mui/material"
 import {DataGrid, GridColDef, GridRenderCellParams} from "@mui/x-data-grid"
-import type {Props as ApexChartProps} from "react-apexcharts"
 import {useNumberFormat, type ENumberFormatPolicy} from "@sequentech/ui-core"
 import {
-    CANDIDATE_CHART_COLORS,
+    CHART_AND_TABLE_STYLE,
+    CHART_COLORS,
+    CHART_COLUMN_STYLE,
+    CHART_REST_COLOR,
     DATA_GRID_INITIAL_STATE,
     DATA_GRID_PAGE_SIZE_OPTIONS,
-    RESPONSIVE_PIE_OPTIONS,
-    TALLY_RESULTS_PIE_HEIGHT,
-    TALLY_RESULTS_PIE_PANEL_WIDTH,
+    MAX_CANDIDATES_REPRESENTED,
+    TABLE_COLUMN_STYLE,
 } from "./constants"
-import {Chart, ChartPanel} from "./ChartPanel"
-import {withEscapedChartText} from "../../services/chartOptions"
+import {ChartPanel} from "./ChartPanel"
+import {PieChart} from "./PieChart"
 import type {
     CandidateResultRow,
     NumericValue,
@@ -27,7 +28,6 @@ import {
     buildCandidateChartData,
     mergeLabels,
     percentOrDash,
-    pieChartNumberFormatOptions,
     toFiniteNumber,
     valueOrDash,
 } from "./utils"
@@ -52,19 +52,40 @@ const winningPositionComparator = (left: NumericValue, right: NumericValue) => {
     return leftPosition - rightPosition
 }
 
+// Long names and headings take more lines instead of being cut.
+const gridStyle = {
+    "fontSize": {xs: 13, sm: 14},
+    "overflowWrap": "anywhere",
+    "& .MuiDataGrid-cell, & .MuiDataGrid-columnHeader": {px: {xs: "5px", sm: 2}},
+    "& .MuiDataGrid-cell": {py: 1.75},
+    "& .MuiDataGrid-cellEmpty": {p: 0},
+    "& .MuiDataGrid-columnHeaderTitle": {
+        lineHeight: 1.3,
+        whiteSpace: "normal",
+        hyphens: "auto",
+    },
+    "& .MuiDataGrid-columnHeader--sorted": {color: "text.primary"},
+    "& .MuiDataGrid-columnSeparator, & .MuiDataGrid-iconButtonContainer": {
+        display: {xs: "none", sm: "flex"},
+    },
+    "& .MuiDataGrid-columnHeader--last .MuiDataGrid-columnSeparator": {display: "none"},
+    "& .MuiDataGrid-columnHeader--alignRight .MuiDataGrid-columnHeaderTitle": {textAlign: "right"},
+}
+
 const classToken = (value: string | number) => String(value).replace(/[^a-zA-Z0-9_-]/g, "-")
 
 const useCandidateResultColumns = (
     labels: ResultsAndParticipationLabels,
-    policy: ENumberFormatPolicy
+    policy: ENumberFormatPolicy,
+    isNarrow: boolean
 ): GridColDef<CandidateResultRow>[] =>
     useMemo(
         () => [
             {
                 field: "name",
                 headerName: labels.options,
-                flex: 1,
-                minWidth: 180,
+                flex: 2,
+                minWidth: isNarrow ? 80 : 160,
                 editable: false,
                 align: "left",
                 headerClassName: "seq-tally-results-candidate-results__name-heading",
@@ -73,8 +94,7 @@ const useCandidateResultColumns = (
             {
                 field: "castVotes",
                 headerName: labels.castVotes,
-                flex: 1,
-                minWidth: 140,
+                ...(isNarrow ? {width: 76} : {flex: 1, minWidth: 110}),
                 editable: false,
                 renderCell: (props: GridRenderCellParams<CandidateResultRow, NumericValue>) =>
                     valueOrDash(props.value, policy),
@@ -85,9 +105,8 @@ const useCandidateResultColumns = (
             },
             {
                 field: "castVotesPercent",
-                headerName: labels.castVotesPercent,
-                flex: 1,
-                minWidth: 150,
+                headerName: isNarrow ? "%" : labels.castVotesPercent,
+                ...(isNarrow ? {width: 62} : {flex: 1, minWidth: 110}),
                 editable: false,
                 renderCell: (props: GridRenderCellParams<CandidateResultRow, NumericValue>) =>
                     percentOrDash(props.value, policy),
@@ -99,8 +118,7 @@ const useCandidateResultColumns = (
             {
                 field: "winningPosition",
                 headerName: labels.winningPosition,
-                flex: 1,
-                minWidth: 150,
+                ...(isNarrow ? {width: 70} : {flex: 1, minWidth: 100}),
                 editable: false,
                 renderCell: (props: GridRenderCellParams<CandidateResultRow, NumericValue>) =>
                     valueOrDash(props.value, policy),
@@ -111,7 +129,14 @@ const useCandidateResultColumns = (
                 cellClassName: "seq-tally-results-candidate-results__position-cell",
             },
         ],
-        [labels.options, labels.castVotes, labels.castVotesPercent, labels.winningPosition, policy]
+        [
+            isNarrow,
+            labels.options,
+            labels.castVotes,
+            labels.castVotesPercent,
+            labels.winningPosition,
+            policy,
+        ]
     )
 
 export const CandidateResultsChart: React.FC<CandidateResultsChartProps> = ({
@@ -120,25 +145,13 @@ export const CandidateResultsChart: React.FC<CandidateResultsChartProps> = ({
     labels,
 }) => {
     const mergedLabels = useMemo(() => mergeLabels(labels), [labels])
-    const {policy} = useNumberFormat()
     const chartData = useMemo(
-        () => buildCandidateChartData(results, mergedLabels),
+        () =>
+            buildCandidateChartData(results, mergedLabels).map((item, index) => ({
+                ...item,
+                color: index < MAX_CANDIDATES_REPRESENTED ? CHART_COLORS[index] : CHART_REST_COLOR,
+            })),
         [results, mergedLabels]
-    )
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {
-                    position: "right",
-                },
-                responsive: RESPONSIVE_PIE_OPTIONS,
-                colors: CANDIDATE_CHART_COLORS,
-                ...pieChartNumberFormatOptions(policy),
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData, policy]
     )
 
     if (!results.length || !chartData.length) {
@@ -147,14 +160,7 @@ export const CandidateResultsChart: React.FC<CandidateResultsChartProps> = ({
 
     return (
         <ChartPanel title={chartName} className="seq-tally-results-candidate-chart">
-            <Chart
-                className="seq-tally-results-candidate-chart__chart"
-                options={chartOptions.options}
-                series={chartOptions.series}
-                type="pie"
-                width="100%"
-                height={TALLY_RESULTS_PIE_HEIGHT}
-            />
+            <PieChart className="seq-tally-results-candidate-chart__chart" slices={chartData} />
         </ChartPanel>
     )
 }
@@ -166,12 +172,12 @@ export const CandidateResults: React.FC<CandidateResultsProps> = ({
 }) => {
     const mergedLabels = useMemo(() => mergeLabels(labels), [labels])
     const {policy} = useNumberFormat()
+    const isNarrow = useMediaQuery(useTheme().breakpoints.down("sm"))
     const hasCandidateChartData = useMemo(
         () => candidates.some((candidate) => (toFiniteNumber(candidate.castVotes) ?? 0) > 0),
         [candidates]
     )
-    const columns = useCandidateResultColumns(mergedLabels, policy)
-    const gridHeight = Math.min(Math.max(candidates.length * 52 + 116, 260), 680)
+    const columns = useCandidateResultColumns(mergedLabels, policy, isNarrow)
 
     return (
         <Box
@@ -182,7 +188,7 @@ export const CandidateResults: React.FC<CandidateResultsProps> = ({
                 className="seq-tally-results-candidate-results__title"
                 variant="h6"
                 component="div"
-                sx={{mt: 6, ml: 1}}
+                sx={{mt: 3}}
             >
                 {mergedLabels.candidateResults}
             </Typography>
@@ -190,25 +196,12 @@ export const CandidateResults: React.FC<CandidateResultsProps> = ({
             {candidates.length ? (
                 <Box
                     className="seq-tally-results-candidate-results__content"
-                    sx={{
-                        display: "flex",
-                        flexDirection: {xs: "column", lg: "row"},
-                        gap: 4,
-                        alignItems: "flex-start",
-                    }}
+                    sx={{...CHART_AND_TABLE_STYLE, mt: 2}}
                 >
                     {hasCandidateChartData && (
                         <Box
                             className="seq-tally-results-candidate-results__chart-column"
-                            sx={{
-                                flex: {
-                                    xs: "1 1 auto",
-                                    lg: `0 0 ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`,
-                                },
-                                mt: 2,
-                                width: {xs: "100%", lg: TALLY_RESULTS_PIE_PANEL_WIDTH},
-                                maxWidth: "100%",
-                            }}
+                            sx={CHART_COLUMN_STYLE}
                         >
                             <CandidateResultsChart
                                 results={candidates}
@@ -219,18 +212,11 @@ export const CandidateResults: React.FC<CandidateResultsProps> = ({
                     )}
                     <Box
                         className="seq-tally-results-candidate-results__grid-column"
-                        sx={{
-                            flex: "1 1 auto",
-                            alignItems: "center",
-                            mt: 2,
-                            minWidth: 0,
-                            width: "100%",
-                            height: gridHeight,
-                        }}
+                        sx={{...TABLE_COLUMN_STYLE, display: "flex", flexDirection: "column"}}
                     >
                         <DataGrid
                             className="seq-tally-results-candidate-results__grid"
-                            sx={{mt: 0}}
+                            sx={gridStyle}
                             rows={candidates}
                             columns={columns}
                             getRowId={(row) => row.id}
@@ -239,8 +225,11 @@ export const CandidateResults: React.FC<CandidateResultsProps> = ({
                                     id
                                 )}`
                             }
+                            getRowHeight={() => "auto"}
                             initialState={DATA_GRID_INITIAL_STATE}
                             pageSizeOptions={DATA_GRID_PAGE_SIZE_OPTIONS}
+                            hideFooter={candidates.length <= DATA_GRID_PAGE_SIZE_OPTIONS[0]}
+                            disableColumnMenu={isNarrow}
                             disableRowSelectionOnClick
                         />
                     </Box>

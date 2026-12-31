@@ -62,7 +62,8 @@ export const fetchPublicIndex = async (
     }
 
     const response = await fetch(url, {cache: "no-store"})
-    if (response.status === 404) {
+    // S3 answers 403 for a missing file when the reader can't list the bucket.
+    if (response.status === 404 || response.status === 403) {
         return null
     }
     if (!response.ok) {

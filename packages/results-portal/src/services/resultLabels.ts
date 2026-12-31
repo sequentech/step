@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {isTranslatablePresentation, translateFromPresentation} from "@sequentech/ui-core"
+import {TFunction} from "i18next"
 import {ResultsJson, ResultsRow, ResultsSerializedJson} from "@/types/results"
 
 const isResultsJson = (value: unknown): value is ResultsJson => {
@@ -40,7 +41,8 @@ export const parseMaybeJson = (
 export const translatedLabel = (
     row: ResultsRow | undefined,
     locale: string,
-    fallback = "-"
+    fallback = "-",
+    key: "name" | "description" = "name"
 ): string => {
     if (!row) {
         return fallback
@@ -50,10 +52,14 @@ export const translatedLabel = (
     const presentation = isTranslatablePresentation(parsedPresentation)
         ? parsedPresentation
         : undefined
-    const translated = translateFromPresentation({...row, presentation}, "name", locale)
+    const translated = translateFromPresentation({...row, presentation}, key, locale)
 
     return typeof translated === "string" && translated.length ? translated : fallback
 }
+
+/** A type of contest is whatever the event calls it, which can also have its own text. */
+export const contestTypeLabel = (type: string, t: TFunction): string =>
+    t(`resultsPortal.areaLookup.contestType.${type}`, {defaultValue: type})
 
 export const manifestTitle = (
     title: string | Record<string, string> | undefined,

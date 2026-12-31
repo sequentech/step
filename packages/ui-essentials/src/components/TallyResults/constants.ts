@@ -17,27 +17,27 @@ export const DATA_GRID_INITIAL_STATE = {
 
 export const DATA_GRID_PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 
-export const RESPONSIVE_PIE_OPTIONS = [
-    {
-        breakpoint: 480,
-        options: {
-            chart: {
-                width: 200,
-            },
-            legend: {
-                position: "bottom",
-            },
-        },
-    },
+/** In this order, neighbours can be told apart with colour blindness. */
+export const CHART_COLORS = [
+    "#1F6AD1",
+    "#F47230",
+    "#00B894",
+    "#F2A600",
+    "#EE7FAC",
+    "#008A17",
+    "#6A4CE2",
+    "#D93A3B",
 ]
+export const CHART_REST_COLOR = "#BDBDBD"
 
-export const CANDIDATE_CHART_COLORS = [
-    "#008FFBFF",
-    "#FF0000",
-    "#dfdf01ff",
-    "#079107ff",
-    "#FF8000",
-    "#706565ff",
-]
+/** A chart beside its table or, without room for both, above it. */
+export const CHART_AND_TABLE_STYLE = {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+    gap: 3,
+}
+export const CHART_COLUMN_STYLE = {flex: `1 1 ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`, minWidth: 0}
+export const TABLE_COLUMN_STYLE = {flex: "999 1 480px", minWidth: 0}
 
-export const PREFERENTIAL_ROUND_COLUMN_WIDTH = 320
+export const PREFERENTIAL_ROUND_COLUMN_WIDTH = {xs: 180, sm: 320}

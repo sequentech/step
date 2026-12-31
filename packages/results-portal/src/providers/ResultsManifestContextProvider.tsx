@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {createContext, useCallback, useContext, useMemo, useState} from "react"
+import {IElectionEventPresentation} from "@sequentech/ui-core"
 import {ResultsManifest} from "@/types/results"
 
 interface ResultsManifestContextValue {
@@ -12,6 +13,9 @@ interface ResultsManifestContextValue {
         manifest: Pick<ResultsManifest, "available_languages" | "default_locale"> | undefined
     ) => void
     resetManifestLanguageConfig: () => void
+    /** Undefined until the event is known. */
+    eventPresentation?: Partial<IElectionEventPresentation>
+    setEventPresentation: (presentation?: Partial<IElectionEventPresentation>) => void
 }
 
 const DEFAULT_LANGUAGE_CONFIG = {
@@ -46,12 +50,15 @@ const ResultsManifestContext = createContext<ResultsManifestContextValue>({
     ...DEFAULT_LANGUAGE_CONFIG,
     setManifestLanguageConfig: () => undefined,
     resetManifestLanguageConfig: () => undefined,
+    setEventPresentation: () => undefined,
 })
 
 export const ResultsManifestContextProvider: React.FC<{children: React.ReactNode}> = ({
     children,
 }) => {
     const [languageConfig, setLanguageConfig] = useState(DEFAULT_LANGUAGE_CONFIG)
+    const [eventPresentation, setEventPresentation] =
+        useState<Partial<IElectionEventPresentation>>()
 
     const setManifestLanguageConfig = useCallback(
         (manifest: Pick<ResultsManifest, "available_languages" | "default_locale"> | undefined) =>
@@ -69,8 +76,10 @@ export const ResultsManifestContextProvider: React.FC<{children: React.ReactNode
             ...languageConfig,
             setManifestLanguageConfig,
             resetManifestLanguageConfig,
+            eventPresentation,
+            setEventPresentation,
         }),
-        [languageConfig, setManifestLanguageConfig, resetManifestLanguageConfig]
+        [languageConfig, setManifestLanguageConfig, resetManifestLanguageConfig, eventPresentation]
     )
 
     return (

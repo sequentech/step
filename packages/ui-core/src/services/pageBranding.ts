@@ -8,7 +8,7 @@ import {
     IElectionEventPresentation,
 } from "../types/ElectionEventPresentation"
 
-type Presentation = IElectionEventPresentation | null | undefined
+type Presentation = Partial<IElectionEventPresentation> | null | undefined
 
 export const PLATFORM_BRANDING_HIDDEN_CLASS = "platform-branding-hidden"
 
