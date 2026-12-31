@@ -32,7 +32,11 @@ RUN cargo build --release
 
 FROM debian:bookworm
 # Some shared libraries (extra-runtime-dependencies) may need to be installed:
-RUN apt-get update && apt-get install -y --no-install-recommends libssl3 && rm -rf /var/lib/apt/lists/*
+# glibc is named so that apt upgrades it: the base image can be older than
+# Debian's fix for CVE-2026-136270. The build stops if it still is.
+RUN apt-get update && apt-get install -y --no-install-recommends libssl3 libc6 libc-bin \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.36-9+deb12u15 \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/target/release/bb_helper /usr/bin
 
