@@ -704,6 +704,54 @@ class TemplateSyntaxTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void loginsWithoutALocaleSkipLanguageSelection() throws IOException, TemplateException {
+    // Keycloak omits the locale bean when internationalization is disabled.
+    Map<String, Object> model = realmWith("language_detection_policy", "force-default");
+    Map<String, Object> realm = (Map<String, Object>) model.get("realm");
+    for (boolean enabled : List.of(false, true)) {
+      realm.put("internationalizationEnabled", enabled);
+      for (String portal : List.of("sequent.admin-portal", "sequent.voting-portal")) {
+        String html = renderLogin(portal, model);
+
+        assertTrue(html.contains("id=\"kc-form-login\""));
+        assertFalse(html.contains(" lang=\""));
+        assertFalse(html.contains("id=\"kc-locale\""));
+        assertFalse(html.contains("enforceDefaultLocale"));
+      }
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void localizedLoginsKeepTheSelectorAndForcedLanguage() throws IOException, TemplateException {
+    Map<String, Object> model = realmWith("language_detection_policy", "force-default");
+    Map<String, Object> realm = (Map<String, Object>) model.get("realm");
+    realm.put("internationalizationEnabled", true);
+    ((Map<String, String>) realm.get("attributes")).put("forced_language_code", "es");
+    model.put(
+        "locale",
+        Map.of(
+            "current", "English",
+            "currentLanguageTag", "en",
+            "supported",
+                List.of(
+                    Map.of("languageTag", "en", "url", "/login?kc_locale=en", "label", "English"),
+                    Map.of(
+                        "languageTag", "es", "url", "/login?kc_locale=es", "label", "Español"))));
+
+    for (String portal : List.of("sequent.admin-portal", "sequent.voting-portal")) {
+      String html = renderLogin(portal, model);
+
+      assertTrue(html.contains(" lang=\"en\""));
+      assertTrue(html.contains("data-lang=\"en\""));
+      assertTrue(html.contains("data-lang=\"es\""));
+      assertTrue(html.contains("var internalLocale = \"es\""));
+      assertTrue(html.contains("\"languageTag\": \"es\""));
+    }
+  }
+
+  @Test
   void localeSelectorIconsAreMarkedDecorative() throws IOException {
     // Two data-URI icons sit inside a button that already carries its own visible label. The
     // aria-hidden inside the encoded SVG applies to the image's own document, not to the img
@@ -1259,7 +1307,6 @@ class TemplateSyntaxTest {
                     Map.entry("registrationAction", "/register"),
                     Map.entry("loginUrl", "/login"))),
             Map.entry("social", Map.of("providers", List.of())),
-            Map.entry("locale", Map.of("supported", List.of(), "currentLanguageTag", "en")),
             Map.entry(
                 "auth",
                 Map.of(
