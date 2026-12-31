@@ -4,3 +4,5 @@ pyzipper==0.3.6
 psycopg2==2.9.10
 python-dotenv==1.0.1
 Faker==13.3.4
+# pyzipper dependency, pinned to a release with the CVE-2023-52323 fix
+pycryptodomex==3.23.0
