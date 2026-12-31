@@ -1559,7 +1559,10 @@ pub(super) fn covered_registered_voters(
     contests: Option<&[&InputContestConfig]>,
     areas: &AreaNodes<'_>,
 ) -> u64 {
-    let contests: Option<Vec<(String, Vec<String>)>> = contests.map(|contests| {
+    // An area's report covers that area alone. Listing its contest's areas
+    // for each of them would take the square of their number.
+    let listed_contests = contests.filter(|_| area_id.is_none());
+    let contests: Option<Vec<(String, Vec<String>)>> = listed_contests.map(|contests| {
         contests
             .iter()
             .map(|contest| {
