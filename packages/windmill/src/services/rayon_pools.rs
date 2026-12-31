@@ -7,11 +7,11 @@
 //! Rayon's global pool is shared by every caller in the process, including
 //! short, latency-sensitive work such as the crypto core's serialization of
 //! the ballots posted to a tally board and its proof checks when a board is
-//! read. A caller outside rayon that
-//! hands work to the global pool blocks until a pool thread is free. If the
-//! pool's threads are all busy with long jobs (each rendering a PDF with a
-//! browser, or running a whole tally pipe), that caller waits for as long as
-//! those jobs last, and a stream of such jobs can starve it for good.
+//! read. A caller outside rayon that hands work to the global pool blocks until
+//! a pool thread is free. If the pool's threads are all busy with long jobs
+//! (each rendering a PDF with a browser, or running a whole tally pipe), that
+//! caller waits for as long as those jobs last, and a stream of such jobs can
+//! starve it for good.
 //!
 //! Long-running work therefore runs on one of the bounded pools below and
 //! leaves the global pool to short CPU-bound work. Each pool's size comes from
