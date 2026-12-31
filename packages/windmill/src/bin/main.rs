@@ -18,6 +18,7 @@ use windmill::services::celery_app::{self as celery_cfg, Queue};
 use windmill::services::electoral_log_outbox::{DeliverySettings, RelaySettings};
 use windmill::services::electoral_log_queue::DispatcherSettings;
 use windmill::services::probe::{setup_probe, AppName};
+use windmill::services::rayon_pools::WORKER_STACK_BYTES;
 use windmill::services::tasks_semaphore::init_semaphore;
 
 // jemalloc returns freed memory to the operating system once its decay time
@@ -110,7 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rt = Builder::new_multi_thread()
         .enable_all()
         .worker_threads(worker_threads)
-        .thread_stack_size(8 * 1024 * 1024)
+        .thread_stack_size(WORKER_STACK_BYTES)
         .build()?;
 
     // 2) Run your async code on it

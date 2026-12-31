@@ -20,6 +20,11 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::OnceLock;
 use tracing::{info, warn};
 
+/// Stack of the worker's threads, and of those of the pools below. A pool
+/// thread runs a whole tally pipe, and takes other jobs on top of it while it
+/// waits, so it gets the worker's stack instead of the default of 2 MiB.
+pub const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+
 /// Thread name prefix of the pool that renders documents (HTML to PDF).
 pub const PDF_RENDER_THREAD_PREFIX: &str = "windmill-pdf-render";
 /// Environment variable with the number of PDF rendering threads.
@@ -71,6 +76,7 @@ fn get_or_build(
 pub fn build_pool(prefix: &'static str, threads: usize) -> Result<ThreadPool> {
     ThreadPoolBuilder::new()
         .num_threads(threads.max(1))
+        .stack_size(WORKER_STACK_BYTES)
         .thread_name(move |index| format!("{prefix}-{index}"))
         .build()
         .map_err(|err| anyhow!("{err}"))
@@ -167,6 +173,18 @@ pub(crate) mod tests {
         let name = pool.install(|| std::thread::current().name().map(str::to_string));
         assert!(name.unwrap().starts_with("test-pool-"));
         assert_eq!(pool.current_num_threads(), 2);
+    }
+
+    /// Overflowing the stack would abort the test program.
+    #[test]
+    fn a_job_can_use_the_stack_of_a_worker_thread() {
+        const USED_BYTES: usize = WORKER_STACK_BYTES / 2;
+        let pool = build_pool("test-pool-stack", 1).unwrap();
+        let used = pool.install(|| {
+            let used = [1u8; USED_BYTES];
+            std::hint::black_box(&used).len()
+        });
+        assert_eq!(used, USED_BYTES);
     }
 
     #[test]
