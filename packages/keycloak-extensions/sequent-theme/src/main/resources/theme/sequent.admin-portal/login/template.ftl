@@ -5,8 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <#macro registrationLayout bodyClass="" displayInfo=false displayMessage=true displayRequiredFields=false displayCard=true displaySocialProviders=false>
+<#local hasLocale = realm.internationalizationEnabled && locale??>
 <!DOCTYPE html>
-<html class="${properties.kcHtmlClass!}"<#if realm.internationalizationEnabled> lang="${locale.currentLanguageTag}"</#if> translate="no">
+<html class="${properties.kcHtmlClass!}"<#if hasLocale> lang="${locale.currentLanguageTag}"</#if> translate="no">
 
 <head>
     <meta charset="utf-8">
@@ -86,7 +87,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                 </span>
                 <span class="value">${properties.systemHash}</span>
             </div>
-            <#if realm.internationalizationEnabled  && locale.supported?size gt 1>
+            <#if hasLocale && locale.supported?size gt 1>
                 <div class="${properties.kcLocaleMainClass!}" id="kc-locale">
                     <div id="kc-locale-wrapper" class="${properties.kcLocaleWrapperClass!}">
                         <div id="kc-locale-dropdown" class="menu-button-links ${properties.kcLocaleDropDownClass!}">
@@ -218,6 +219,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         <p>${kcSanitize(msg("loginFooter"))?no_esc}</p>
     </div>
   </main>
+<#if hasLocale>
 <script>
     (function () {
         function getCookie(name) {
@@ -377,6 +379,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         });
     })();
 </script>
+</#if>
 </body>
 </html>
 </#macro>
