@@ -1731,7 +1731,7 @@ pub async fn execute_tally_session_wrapped(
     }
 
     // base temp folder
-    let base_tempdir = tempdir()?;
+    let base_tempdir = Arc::new(tempdir()?);
     if compute_results {
         export_auditable_ballots(
             hasura_transaction,
@@ -1743,7 +1743,7 @@ pub async fn execute_tally_session_wrapped(
 
     let status = if compute_results && !plaintexts_data.is_empty() {
         match run_velvet_tally(
-            base_tempdir.path().to_path_buf(),
+            &base_tempdir,
             &plaintexts_data,
             &cast_votes_count,
             &tally_sheets,

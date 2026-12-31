@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 use strand::hash::hash_sha256;
 use tempfile::tempdir;
 use tracing::{info, instrument};
@@ -161,7 +162,7 @@ async fn generate_template_document(
     )
     .await?;
 
-    let tally_path = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+    let tally_path = Arc::new(extract_archive_to_temp_dir(tar_gz_file.path(), false)?);
     drop(tar_gz_file);
 
     // `tally_path` removes the extracted tally when this function returns.
@@ -191,7 +192,7 @@ async fn generate_template_document(
     )
     .await?;
 
-    call_velvet(tally_path_path.clone(), &first_pipe_id).await?;
+    call_velvet(&tally_path, &first_pipe_id).await?;
 
     let election_path = step_path.join(format!("election__{election_id}"));
 

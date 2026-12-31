@@ -12,6 +12,7 @@ use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
 use crate::services::cast_votes::ElectionCastVotes;
 use crate::services::ceremonies::tally_ballot_styles::TallyBallotStyle;
 use crate::services::consolidation::acm_json::get_acm_key_pair;
+use crate::services::cpu_bound::spawn_cpu_bound;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_dates::get_election_dates;
 use crate::services::rayon_pools::tally_pipe_pool;
@@ -61,7 +62,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use strand::{backend::ristretto::RistrettoCtx, context::Ctx};
-use tempfile::{NamedTempFile, TempPath};
+use tempfile::{NamedTempFile, TempDir, TempPath};
 use tokio::runtime::Handle;
 use tokio::task;
 use tracing::{event, info, instrument, warn, Level};
@@ -548,9 +549,22 @@ pub fn create_election_configs_blocking(
     Ok(())
 }
 
+/// Runs `work`, which reads and writes the tally's folder, on a blocking
+/// thread. The work can't be interrupted: when the run is stopped (it lost its
+/// lock) it goes on until it ends. It holds the folder until then, so that the
+/// folder is removed after the last file is written, not under the work.
+async fn run_in_tally_folder<F, R>(tally_folder: &Arc<TempDir>, work: F) -> Result<R>
+where
+    F: FnOnce(&Path) -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let tally_folder = Arc::clone(tally_folder);
+    spawn_cpu_bound(move || work(tally_folder.path())).await
+}
+
 #[instrument(skip_all, err)]
 pub async fn create_election_configs(
-    base_tempdir: PathBuf,
+    tally_folder: &Arc<TempDir>,
     area_contests: &[AreaContestDataType],
     cast_votes_count: &[ElectionCastVotes],
     basic_areas: Vec<TreeNodeArea>,
@@ -604,10 +618,9 @@ pub async fn create_election_configs(
 
     let event = election_event.clone();
 
-    // Spawn the task
-    let handle = tokio::task::spawn_blocking(move || {
+    run_in_tally_folder(tally_folder, move |base_tempdir| {
         create_election_configs_blocking(
-            &base_tempdir,
+            base_tempdir,
             election_ballot_styles,
             &cast_votes_count,
             &scheduled_events,
@@ -616,10 +629,8 @@ pub async fn create_election_configs(
             &default_language,
             &event,
         )
-    });
-
-    // Await the result
-    handle.await?
+    })
+    .await?
 }
 
 #[instrument(err)]
@@ -638,7 +649,8 @@ pub fn generate_initial_state(base_tally_path: &PathBuf, pipe_id: &str) -> Resul
 }
 
 #[instrument(err)]
-pub async fn call_velvet(base_tally_path: PathBuf, pipe_id: &str) -> Result<State> {
+pub async fn call_velvet(tally_folder: &Arc<TempDir>, pipe_id: &str) -> Result<State> {
+    let base_tally_path = tally_folder.path().to_path_buf();
     let mut state_opt = Some(generate_initial_state(&base_tally_path, pipe_id)?);
 
     // Use a loop to handle state processing
@@ -662,20 +674,15 @@ pub async fn call_velvet(base_tally_path: PathBuf, pipe_id: &str) -> Result<Stat
         // never starves other users of the global rayon pool.
         let pool = tally_pipe_pool()?;
 
-        // Move the state into a block for mutable borrow
-        let handle = tokio::task::spawn_blocking({
-            let mut state = state_opt
-                .take()
-                .ok_or_else(|| anyhow!("Failed to take state for execution"))?;
-
-            move || {
-                let result = pool.install(|| state.exec_next());
-                (state, result)
-            }
-        });
-
-        // Await the result and handle JoinError explicitly
-        let (new_state, result) = handle.await.map_err(|err| anyhow!("{}", err))?;
+        // The step takes the state and gives it back.
+        let mut state = state_opt
+            .take()
+            .ok_or_else(|| anyhow!("Failed to take state for execution"))?;
+        let (new_state, result) = run_in_tally_folder(tally_folder, move |_| {
+            let result = pool.install(|| state.exec_next());
+            (state, result)
+        })
+        .await?;
         result?; // Check the result of exec_next()
         state_opt = Some(new_state); // Restore state for the next iteration
     }
@@ -1058,7 +1065,7 @@ async fn populate_sqlite_election_event_data(
 
 #[instrument(skip_all, err)]
 pub async fn run_velvet_tally(
-    base_tally_path: PathBuf,
+    tally_folder: &Arc<TempDir>,
     area_contests: &Vec<AreaContestDataType>,
     cast_votes_count: &Vec<ElectionCastVotes>,
     tally_sheets: &Vec<TallySheet>,
@@ -1073,15 +1080,16 @@ pub async fn run_velvet_tally(
     tie_resolutions: HashMap<String, Vec<TallySessionResolutionData>>,
 ) -> Result<State> {
     let basic_areas: Vec<TreeNodeArea> = areas.iter().map(|area| area.into()).collect();
+    let base_tally_path = tally_folder.path();
     prepare_tally_inputs(
-        &base_tally_path,
+        base_tally_path,
         area_contests,
         tally_sheets,
         tally_session,
         &tie_resolutions,
     )?;
     create_election_configs(
-        base_tally_path.clone(),
+        tally_folder,
         area_contests,
         cast_votes_count,
         basic_areas,
@@ -1090,7 +1098,7 @@ pub async fn run_velvet_tally(
     .await?;
 
     let database_document_id = populate_sqlite_election_event_data(
-        base_tally_path.as_path(),
+        base_tally_path,
         hasura_transaction,
         tally_session,
         areas,
@@ -1098,7 +1106,7 @@ pub async fn run_velvet_tally(
     .await?;
 
     create_config_file(
-        base_tally_path.clone(),
+        base_tally_path.to_path_buf(),
         report_content_template,
         report_system_template,
         pdf_options,
@@ -1107,7 +1115,7 @@ pub async fn run_velvet_tally(
         tally_type,
     )
     .await?;
-    call_velvet(base_tally_path.clone(), "decode-ballots").await
+    call_velvet(tally_folder, "decode-ballots").await
 }
 
 #[cfg(test)]
@@ -1128,6 +1136,42 @@ mod tests {
     use velvet::pipes::pipe_inputs::{ElectionConfig, MALFORMED_PLAINTEXT_LINE};
     use velvet::pipes::pipe_name::PipeNameOutputDir;
     use walkdir::WalkDir;
+
+    /// A run that loses its lock is stopped while one of its steps may still
+    /// be writing to the tally's folder.
+    #[tokio::test]
+    async fn a_stopped_run_leaves_no_tally_folder_behind() {
+        let tally_folder = Arc::new(tempfile::tempdir().unwrap());
+        let path = tally_folder.path().to_path_buf();
+        let (started, step_started) = tokio::sync::oneshot::channel();
+        let (stopped, run_stopped) = std::sync::mpsc::channel();
+        let (written, step_written) = tokio::sync::oneshot::channel();
+        let run = tokio::spawn(async move {
+            run_in_tally_folder(&tally_folder, move |folder| {
+                started.send(()).unwrap();
+                run_stopped.recv().unwrap();
+                let output = folder.join("output");
+                fs::create_dir_all(&output).unwrap();
+                fs::write(output.join("ballots.csv"), "a ballot").unwrap();
+                written.send(()).unwrap();
+            })
+            .await
+        });
+        step_started.await.unwrap();
+        run.abort();
+        assert!(run.await.unwrap_err().is_cancelled());
+        stopped.send(()).unwrap();
+        step_written.await.unwrap();
+
+        let removed = async {
+            while path.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), removed)
+            .await
+            .expect("the folder is removed once the step ends");
+    }
 
     #[derive(Clone, Copy)]
     enum Choice {
@@ -1267,19 +1311,19 @@ mod tests {
             plaintext_batches: Vec<PlaintextBatch>,
             cast_weight: u64,
         ) -> BTreeMap<String, serde_json::Value> {
-            let dir = tempfile::tempdir().unwrap();
-            self.tally_in(dir.path(), plaintext_batches, cast_weight)
+            let tally_folder = Arc::new(tempfile::tempdir().unwrap());
+            self.tally_in(&tally_folder, plaintext_batches, cast_weight)
                 .await
         }
 
-        /// `tally`, with `base` as velvet's input and output directory.
+        /// `tally`, with velvet's input and output in `tally_folder`.
         async fn tally_in(
             &self,
-            base: &Path,
+            tally_folder: &Arc<TempDir>,
             plaintext_batches: Vec<PlaintextBatch>,
             cast_weight: u64,
         ) -> BTreeMap<String, serde_json::Value> {
-            let base = base.to_path_buf();
+            let base = tally_folder.path();
             let area_contest = AreaContestDataType {
                 plaintext_batches,
                 contest: Arc::new(self.contest.clone()),
@@ -1317,7 +1361,7 @@ mod tests {
             };
             let area_contests = vec![area_contest];
             prepare_tally_inputs(
-                &base,
+                base,
                 &area_contests,
                 &vec![],
                 &tally_session,
@@ -1325,7 +1369,7 @@ mod tests {
             )
             .unwrap();
             create_election_configs_blocking(
-                &base,
+                base,
                 collect_election_ballot_styles(&area_contests),
                 &[],
                 &vec![],
@@ -1368,7 +1412,7 @@ mod tests {
             )
             .unwrap();
 
-            call_velvet(base.clone(), "decode-ballots").await.unwrap();
+            call_velvet(tally_folder, "decode-ballots").await.unwrap();
 
             let output = base
                 .join("output")
@@ -1597,14 +1641,14 @@ mod tests {
             ContestEncryptionPolicy::MULTIPLE_CONTESTS,
         ] {
             let fixture = fixture(policy.clone());
-            let dir = tempfile::tempdir().unwrap();
+            let tally_folder = Arc::new(tempfile::tempdir().unwrap());
 
             fixture
-                .tally_in(dir.path(), fixture.weight_batches(&earlier), 3)
+                .tally_in(&tally_folder, fixture.weight_batches(&earlier), 3)
                 .await;
-            fs::remove_dir_all(dir.path().join("input")).unwrap();
+            fs::remove_dir_all(tally_folder.path().join("input")).unwrap();
             let rerun = fixture
-                .tally_in(dir.path(), fixture.weight_batches(&current), 1)
+                .tally_in(&tally_folder, fixture.weight_batches(&current), 1)
                 .await;
 
             assert_eq!(
