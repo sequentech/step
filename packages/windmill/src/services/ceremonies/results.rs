@@ -20,6 +20,7 @@ use crate::postgres::tally_provenance::{
     TallyFileKind,
 };
 use crate::services::ceremonies::result_documents::save_result_documents;
+use crate::services::ceremonies::results_database::prepare_to_read_in_parts;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -590,6 +591,7 @@ pub async fn populate_results_tables(
                     .await
                 })?;
                 sqlite_transaction.commit()?;
+                prepare_to_read_in_parts(&database_path);
                 Ok(process_result)
             })?;
         results_event_id_opt

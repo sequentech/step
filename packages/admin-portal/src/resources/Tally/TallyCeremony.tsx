@@ -1229,7 +1229,11 @@ export const TallyCeremony: React.FC = () => {
                             ) : null}
 
                             {canSeeResultsWebsitePublication ? (
-                                <Accordion sx={{width: "100%"}}>
+                                // It has a row for each contest, so it's built when it first opens.
+                                <Accordion
+                                    sx={{width: "100%"}}
+                                    slotProps={{transition: {mountOnEnter: true}}}
+                                >
                                     <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                                         <WizardStyles.AccordionTitle>
                                             {t("tally.resultsPublication.sectionTitle")}

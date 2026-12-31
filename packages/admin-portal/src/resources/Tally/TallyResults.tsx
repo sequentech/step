@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {memo, useCallback, useMemo} from "react"
-import {Identifier, RaRecord} from "react-admin"
-import {Typography} from "@mui/material"
+import {Box, Typography} from "@mui/material"
 import {useTranslation} from "react-i18next"
 import {useAtomValue} from "jotai"
 import {
@@ -37,6 +36,7 @@ import {useKeysPermissions} from "../ElectionEvent/useKeysPermissions"
 import {getDefaultElectionLang} from "@/hooks/useDefaultElectionLang"
 import {TallyResultsSectionGlobal} from "./TallyResultsSectionGlobal"
 import {TallyResultsSectionArea} from "./TallyResultsSectionArea"
+import {AreaContest, useAreaContest} from "./areaResults"
 import {convertContestsArray} from "./utils"
 import {LoadingResults} from "./TallyElectionsResults"
 
@@ -70,6 +70,36 @@ const parseDocuments = (rawDocuments: unknown): IResultDocuments | null => {
     }
 }
 
+interface AreaActionsProps {
+    areaContest: AreaContest
+    contestName: string
+    electionEventId: string
+    tallySessionId: string
+}
+
+const AreaActions: React.FC<AreaActionsProps> = ({
+    areaContest,
+    contestName,
+    electionEventId,
+    tallySessionId,
+}) => {
+    const {data, isReady} = useAreaContest(areaContest)
+    const documents = parseDocuments(data[0]?.documents)
+    if (!documents) return null
+
+    return (
+        // The menu of the earlier area keeps its place until this one is ready.
+        <Box sx={{visibility: isReady ? "visible" : "hidden"}}>
+            <ExportElectionMenu
+                documentsList={[{documents, name: contestName, class_type: "contest-area"}]}
+                electionEventId={electionEventId}
+                itemName={contestName}
+                tallySessionId={tallySessionId}
+            />
+        </Box>
+    )
+}
+
 const withoutNestedContestData = (contest: TallyContestRow): Sequent_Backend_Contest => ({
     ...contest,
     candidates: [],
@@ -85,8 +115,8 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
         const aliasRenderer = useAliasRenderer()
         const {canExportCeremony} = useKeysPermissions()
 
-        const areas: Array<RaRecord<Identifier>> | undefined = useMemo(
-            () => tallyData?.sequent_backend_area?.map((area): RaRecord<Identifier> => area),
+        const areaById = useMemo(
+            () => new Map(tallyData?.sequent_backend_area?.map((area) => [area.id, area])),
             [tallyData?.sequent_backend_area]
         )
 
@@ -206,14 +236,12 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
                     },
                     ...contestAreas.map((areaContest) => ({
                         id: areaContest.area_id,
-                        label: aliasRenderer(
-                            areas?.find((item) => item.id === areaContest.area_id)
-                        ),
+                        label: aliasRenderer(areaById.get(areaContest.area_id)),
                         data: areaContest,
                     })),
                 ]
             },
-            [aliasRenderer, areas, tallyData?.sequent_backend_area_contest, t]
+            [aliasRenderer, areaById, tallyData?.sequent_backend_area_contest, t]
         )
 
         const getElectionDocuments = useCallback(
@@ -294,35 +322,6 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
             [getContestAlias, resultsEventId, tallyData?.sequent_backend_results_contest]
         )
 
-        const getAreaDocuments = useCallback(
-            (selection: TallyResultsSelection): IResultDocumentsData | null => {
-                const contestId = selection.contestId
-                const electionId = selection.electionId
-                const areaId = selection.areaId
-                if (!contestId || !electionId || !areaId) return null
-
-                const resultsContest = tallyData?.sequent_backend_results_area_contest?.find(
-                    (areaContest) =>
-                        areaContest.contest_id === contestId &&
-                        areaContest.election_id === electionId &&
-                        areaContest.area_id === areaId &&
-                        (!resultsEventId || areaContest.results_event_id === resultsEventId)
-                )
-                const documents = parseDocuments(resultsContest?.documents)
-
-                return documents
-                    ? {
-                          documents,
-                          name: selection.contest?.data
-                              ? getContestAlias(selection.contest.data, selection.electionId)
-                              : "contest",
-                          class_type: "contest-area",
-                      }
-                    : null
-            },
-            [getContestAlias, resultsEventId, tallyData?.sequent_backend_results_area_contest]
-        )
-
         const renderElectionActions = useCallback(
             (selection: TallyResultsSelection) => {
                 const documentsList = getElectionDocuments(selection)
@@ -386,9 +385,11 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
 
         const renderAreaActions = useCallback(
             (selection: TallyResultsSelection) => {
-                const documents = getAreaDocuments(selection)
+                const {electionId, contestId, areaId} = selection
                 if (
-                    !documents ||
+                    !electionId ||
+                    !contestId ||
+                    !areaId ||
                     !selection.election?.data?.election_event_id ||
                     !canExportCeremony ||
                     !tally?.id
@@ -397,19 +398,19 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
                 }
 
                 return (
-                    <ExportElectionMenu
-                        documentsList={[documents]}
-                        electionEventId={selection.election.data.election_event_id}
-                        itemName={
+                    <AreaActions
+                        areaContest={{areaId, contestId, electionId, resultsEventId}}
+                        contestName={
                             selection.contest?.data
-                                ? getContestAlias(selection.contest.data, selection.electionId)
+                                ? getContestAlias(selection.contest.data, electionId)
                                 : "contest"
                         }
+                        electionEventId={selection.election.data.election_event_id}
                         tallySessionId={tally.id}
                     />
                 )
             },
-            [getContestAlias, canExportCeremony, getAreaDocuments, tally?.id]
+            [getContestAlias, canExportCeremony, resultsEventId, tally?.id]
         )
 
         const renderResult = useCallback(

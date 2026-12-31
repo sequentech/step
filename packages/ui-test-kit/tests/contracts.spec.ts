@@ -505,8 +505,10 @@ for (const [path, method, allowed] of [
     ["/favicon-96x96.png", "GET", true],
     ["/favicon.ico", "GET", true],
     ["/sequent.png", "GET", true],
+    ["/875.js", "GET", true],
     ["/favicon.svg", "POST", false],
     ["/unexpected.png", "GET", false],
+    ["/unexpected.js", "GET", false],
     ["https://external.invalid/favicon.svg", "GET", false],
 ] as const) {
     test(`portal routing ${allowed ? "allows" : "rejects"} ${method} ${path} as other`, async () => {

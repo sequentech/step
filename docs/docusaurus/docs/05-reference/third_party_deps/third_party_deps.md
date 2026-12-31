@@ -55,6 +55,7 @@ The admin portal is a React-based web application for administrative functions.
 | @mui/x-data-grid | 8.17.0 | MIT | The Community plan edition of the MUI X Data Grid components. |
 | @react-page/react-admin | 5.4.5 | MIT | see the ReactAdmin example in the docs |
 | @reduxjs/toolkit | 1.9.5 | MIT | The official, opinionated, batteries-included toolset for efficient Redux development |
+| @sqlite.org/sqlite-wasm | 3.50.4-build1 | Apache-2.0 | SQLite Wasm conveniently wrapped as an ES Module. |
 | @tinymce/tinymce-react | ^4.3.2 | MIT | Official TinyMCE React Component |
 | @types/diff | ^5.0.8 | MIT | Stub TypeScript definitions entry for diff, which provides its own types definitions |
 | antd | ^5.21.5 | MIT | An enterprise-class UI design language and React components implementation |
@@ -89,7 +90,6 @@ The admin portal is a React-based web application for administrative functions.
 | react-js-cron | ^5.0.1 | MIT | A React cron editor with antd inspired by jqCron |
 | react-redux | 8.1.2 | MIT | Official React bindings for Redux |
 | react-router | 7.9.5 | MIT | Declarative routing for React |
-| sql.js | ^1.13.0 | MIT | SQLite library with support for opening and writing databases, prepared statements, and more. This SQLite library is in pure javascript (compiled with emscripten). |
 | stream-browserify | ^3.0.0 | MIT | the stream module from node core for browsers |
 | tinymce | ^7.0.0 | GPL-2.0-or-later | Web based JavaScript HTML WYSIWYG editor control. |
 | util | ^0.12.5 | MIT | Node.js's util module for all engines |

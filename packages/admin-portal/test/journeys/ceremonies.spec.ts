@@ -489,7 +489,7 @@ async function completedTally(page: Page, portal: AdminPortal, returnedElectionI
     expect(portal.graphql.callsTo("GetTaskById")[0].variables).toEqual({task_id: taskId})
 }
 
-/** Real SQLite bytes, loaded by the production portal's own SQL.js/WASM path. */
+/** Real SQLite bytes, loaded by the production portal's own WASM path. */
 async function resultsDatabase(
     event: Record<string, unknown>,
     election: Record<string, unknown>,
@@ -563,7 +563,13 @@ async function resultsDatabase(
         for (const [name, rows] of Object.entries(dataset)) {
             // Empty tables still expose every column used by the production filtered reads.
             const columns = [
-                ...new Set(["id", ...Object.keys(scope), ...rows.flatMap(Object.keys)]),
+                ...new Set([
+                    "id",
+                    "name",
+                    "documents",
+                    ...Object.keys(scope),
+                    ...rows.flatMap(Object.keys),
+                ]),
             ]
             db.run(`CREATE TABLE "${name}" (${columns.map((column) => `"${column}"`).join(", ")})`)
             for (const row of rows) {

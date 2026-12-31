@@ -285,6 +285,14 @@ describe("latest tally session execution per session", () => {
     })
 })
 
+describe("publications of the results", () => {
+    it("don't bring what they have for each contest and area", () => {
+        const columns = print(list("sequent_backend_tally_results_publication").query)
+        expect(columns).toContain("published_contest_ids")
+        expect(columns).not.toMatch(/contest_publication_state|documents|manifest/)
+    })
+})
+
 describe("scheduled events", () => {
     it("lists only active rows: a sent notification, stored archived, never shows (Follow-up 2)", () => {
         const built = list("sequent_backend_scheduled_event", {

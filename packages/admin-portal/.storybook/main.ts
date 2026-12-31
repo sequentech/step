@@ -76,7 +76,7 @@ const adminConfig = {
                     ...muiDeepImports,
                     "ra-i18n-polyglot",
                     "jotai",
-                    "sql.js",
+                    "@sqlite.org/sqlite-wasm",
                     "idb",
                     "ra-data-hasura",
                     "react-admin-json-view",

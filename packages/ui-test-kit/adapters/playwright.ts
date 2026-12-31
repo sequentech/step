@@ -64,6 +64,8 @@ export async function routePortal(
                 (request.isNavigationRequest() ||
                     ["script", "stylesheet", "image", "font"].includes(request.resourceType()) ||
                     /\.wasm$/.test(url.pathname) ||
+                    // The bundle that a worker imports isn't reported as a script.
+                    /^\/\d+\.js$/.test(url.pathname) ||
                     /^\/wbraid-trustee\/snippets\/wasm-bindgen-rayon-[a-f0-9]+\/src\/workerHelpers\.no-bundler\.js$/.test(
                         url.pathname
                     ) ||

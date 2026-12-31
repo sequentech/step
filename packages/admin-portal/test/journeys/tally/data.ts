@@ -336,7 +336,7 @@ export function tallyWorld(portal: AdminPortal) {
     return state
 }
 
-/** Real SQLite bytes, read by the production portal through its own SQL.js/WASM loader. */
+/** Real SQLite bytes, read by the production portal through its own WASM loader. */
 export async function sqlite(dataset: Record<string, Row[]>, scope: Row): Promise<Uint8Array> {
     const require = createRequire(import.meta.url)
     const sql = await initSqlJs({locateFile: (file) => require.resolve(`sql.js/dist/${file}`)})
