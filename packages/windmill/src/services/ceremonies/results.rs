@@ -25,6 +25,7 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use rusqlite::Connection;
 use rusqlite::Transaction as SqliteTransaction;
+use sequent_core::ballot::TallyReportsPolicy;
 use sequent_core::sqlite::results_event::find_results_event_sqlite;
 use sequent_core::types::ceremonies::{TallySessionDocuments, TallyType};
 use sequent_core::types::hasura::core::TallySessionExecution;
@@ -558,6 +559,7 @@ pub async fn populate_results_tables(
     is_empty: bool,
     force_new_id: bool,
     execution_complete: bool,
+    tally_reports_policy: TallyReportsPolicy,
 ) -> Result<(Option<String>, Option<TallySessionDocuments>)> {
     let velvet_output_dir = base_tally_path.join("output");
     let base_database_path = velvet_output_dir.join(PipeNameOutputDir::GenerateDatabase.as_ref());

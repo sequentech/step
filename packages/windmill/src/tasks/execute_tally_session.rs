@@ -1772,6 +1772,11 @@ pub async fn execute_tally_session_wrapped(
         // Derived initialization artifacts may only use a completed board read,
         // never a forced or partial tally pass.
         is_execution_completed,
+        tally_session
+            .configuration
+            .as_ref()
+            .map(|configuration| configuration.get_tally_reports_policy())
+            .unwrap_or_default(),
     )
     .await?;
 
