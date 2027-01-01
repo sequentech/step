@@ -1,0 +1,882 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Camera check</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --fg:#14161a; --mut:#5f6670; --line:#dde1e6; --acc:#1a5fb4; --acc-fg:#fff;
+          --good:#0a7d32; --good-bg:#e3f5e9; --warn:#8a5a00; --warn-bg:#fff2cc; --bad:#b3261e; --bad-bg:#fde7e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1012; --card:#1a1c20; --fg:#eceef1; --mut:#9aa1ab; --line:#2e3238; --acc:#7fb0ff; --acc-fg:#0b1a33;
+          --good:#6fdc95; --good-bg:#12301d; --warn:#ffd36b; --warn-bg:#3a2e0d; --bad:#ff8f86; --bad-bg:#3d1714; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px 16px 48px; font:16px/1.45 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); -webkit-text-size-adjust:100%; }
+  main { max-width: 760px; margin: 0 auto; }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:12px; }
+  h1 { font-size:24px; margin:0; } h1 + p { margin:2px 0 0; color:var(--mut); }
+  header a { color:var(--acc); font-size:15px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin:12px 0; }
+  .step { display:flex; align-items:center; gap:10px; margin:0 0 12px; font-size:18px; }
+  .step .n { flex:none; width:30px; height:30px; border-radius:50%; background:var(--acc); color:var(--acc-fg); display:grid; place-items:center; font-weight:700; font-size:15px; }
+  .warnbox { background:var(--bad-bg); color:var(--bad); border-radius:12px; padding:12px; margin:12px 0; }
+  /* step 1: camera choice */
+  .choice { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .choice button { min-height:96px; padding:14px 10px; border-radius:14px; border:2px solid var(--line); background:var(--card); color:var(--fg);
+                   font:inherit; text-align:center; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; }
+  .choice button b { font-size:18px; } .choice button span { color:var(--mut); font-size:14px; }
+  .choice button svg { width:34px; height:34px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .choice button[aria-pressed="true"] { border-color:var(--acc); box-shadow:0 0 0 2px var(--acc) inset; }
+  .choice button[aria-pressed="true"] svg { color:var(--acc); }
+  .choice .tag { font-size:12px; color:var(--mut); }
+  /* step 2 */
+  ol.how { margin:0; padding-left:22px; } ol.how li { margin:4px 0; }
+  .tip { color:var(--mut); font-size:14px; margin:10px 0 0; }
+  /* step 3 */
+  .bigbtn { width:100%; min-height:60px; border-radius:14px; border:0; background:var(--acc); color:var(--acc-fg); font:600 19px -apple-system, system-ui, sans-serif; cursor:pointer; }
+  .bigbtn:disabled { opacity:.55; }
+  .btn { min-height:48px; padding:10px 16px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--fg); font:inherit; cursor:pointer; }
+  .btn.small { min-height:40px; padding:6px 12px; font-size:14px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0 0; }
+  .row > .btn { flex:1 1 160px; }
+  .preview { position:relative; margin:0 0 12px; border-radius:12px; overflow:hidden; background:#000; }
+  .preview video { display:block; width:100%; max-height:60vh; object-fit:contain; background:#000; }
+  .preview video.mirror { transform:scaleX(-1); }
+  .guide { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border:3px solid rgba(255,255,255,.85); box-shadow:0 0 0 9999px rgba(0,0,0,.25); pointer-events:none; }
+  .guide.passport { width:82%; max-height:85%; aspect-ratio:125/88; border-radius:10px; }
+  .guide.face { height:70%; aspect-ratio:3/4; border-radius:50%; }
+  .overlay { position:absolute; left:0; right:0; top:0; padding:10px 12px; color:#fff; font-weight:600; text-shadow:0 1px 3px rgba(0,0,0,.8); text-align:center; }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:10px 0 0; }
+  .bar > div { height:100%; width:0; background:var(--acc); transition:width .2s linear; }
+  .status { color:var(--mut); font-size:14px; margin-top:8px; min-height:1.2em; }
+  /* step 4 / readiness */
+  .verdict { display:flex; gap:12px; align-items:flex-start; border-radius:14px; padding:14px; }
+  .verdict .badge { flex:none; font-weight:700; font-size:15px; padding:6px 12px; border-radius:999px; white-space:nowrap; }
+  .verdict h3 { margin:0; font-size:19px; } .verdict p { margin:4px 0 0; }
+  .v-good { background:var(--good-bg); } .v-good .badge { background:var(--good); color:var(--card); }
+  .v-might_struggle { background:var(--warn-bg); } .v-might_struggle .badge { background:var(--warn); color:var(--card); }
+  .v-wont_work { background:var(--bad-bg); } .v-wont_work .badge { background:var(--bad); color:var(--card); }
+  ul.checks { list-style:none; margin:12px 0 0; padding:0; }
+  ul.checks li { display:grid; grid-template-columns:22px 1fr auto; gap:4px 10px; padding:12px 0; border-top:1px solid var(--line); }
+  ul.checks .dot { width:14px; height:14px; border-radius:50%; margin-top:4px; }
+  .d-good { background:var(--good); } .d-might_struggle { background:var(--warn); } .d-wont_work { background:var(--bad); }
+  ul.checks .lbl { font-weight:600; } ul.checks .vw { font-size:14px; font-weight:600; text-align:right; }
+  .t-good { color:var(--good); } .t-might_struggle { color:var(--warn); } .t-wont_work { color:var(--bad); }
+  ul.checks .why { grid-column:2 / 4; color:var(--mut); font-size:15px; }
+  ul.checks .fix { grid-column:2 / 4; font-size:15px; } ul.checks .fix::before { content:"Fix: "; font-weight:600; }
+  .saved { color:var(--mut); font-size:13px; margin-top:10px; }
+  .ready-row { display:grid; grid-template-columns:1fr auto; gap:2px 10px; padding:10px 0; border-top:1px solid var(--line); }
+  .ready-row .sub { grid-column:1 / 3; color:var(--mut); font-size:14px; }
+  /* details */
+  details.debug > summary { cursor:pointer; font-weight:600; font-size:17px; min-height:44px; display:flex; align-items:center; }
+  details.debug h4 { margin:18px 0 6px; font-size:15px; }
+  details.debug label { font-size:15px; }
+  select, textarea { font:inherit; max-width:100%; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  select { min-height:44px; padding:6px 10px; }
+  textarea { width:100%; min-height:70px; font:13px ui-monospace, monospace; padding:8px; }
+  pre { margin:0; font:12px/1.35 ui-monospace, monospace; white-space:pre-wrap; word-break:break-word; max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:8px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:5px 6px; text-align:left; vertical-align:top; }
+  tr.best td { background:var(--warn-bg); font-weight:600; }
+  .scroll { overflow-x:auto; }
+  .mut { color:var(--mut); font-size:13px; }
+  .ok { color:var(--good); } .bad { color:var(--bad); }
+  .stats { display:flex; gap:18px; flex-wrap:wrap; }
+  .big { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+  canvas#spark { width:100%; height:60px; border:1px solid var(--line); border-radius:10px; }
+  /* share popup */
+  .sharebtn { min-height:44px; padding:8px 16px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--acc); font:600 15px -apple-system, system-ui, sans-serif; cursor:pointer; }
+  .hdr-r { display:flex; gap:12px; align-items:center; }
+  #shareDlg { position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.6); display:flex; align-items:flex-start; justify-content:center; overflow:auto; padding:16px; }
+  #shareDlg .box { background:#fff; color:#111; border-radius:18px; padding:16px; width:100%; max-width:820px; margin:auto; }
+  #shareDlg .box h2 { margin:0 0 4px; font-size:20px; } #shareDlg .box p { margin:0 0 12px; color:#555; font-size:15px; }
+  .qrs { display:grid; grid-template-columns:1fr; gap:16px; }
+  @media (min-width:640px) { .qrs { grid-template-columns:1fr 1fr; } }
+  figure.qr { margin:0; text-align:center; border:1px solid #ddd; border-radius:14px; padding:12px; }
+  figure.qr figcaption { font-weight:700; font-size:19px; margin-bottom:8px; }
+  figure.qr img { width:100%; max-width:340px; aspect-ratio:1; image-rendering:pixelated; display:block; margin:0 auto; }
+  .qurl { font:15px ui-monospace, monospace; word-break:break-all; margin-top:8px; }
+  #shareClose { width:100%; min-height:52px; margin-top:14px; border:0; border-radius:12px; background:#1a5fb4; color:#fff; font:600 18px -apple-system, system-ui, sans-serif; cursor:pointer; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>Camera check</h1><p>Will enrollment work on this device?</p></div>
+  <div class="hdr-r"><button class="sharebtn" id="shareBtn">Share</button><a href="/">Home</a></div>
+</header>
+<div id="shareDlg" hidden role="dialog" aria-modal="true" aria-labelledby="shareT"><div class="box"><h2 id="shareT">Open this page on another device</h2><p>Scan the code for the network that device is on. Accept the certificate warning, then pick a camera.</p><div class="qrs"><figure class="qr"><figcaption>Wi-Fi SequentDemo</figcaption><img alt="QR code for https://192.168.8.173:8443/camera-debug" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNzAiIGhlaWdodD0iMzcwIiBjbGFzcz0ic2Vnbm8iPjxnIHRyYW5zZm9ybT0ic2NhbGUoMTApIj48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMCAwaDM3djM3aC0zN3oiLz48cGF0aCBjbGFzcz0icXJsaW5lIiBzdHJva2U9IiMwMDAiIGQ9Ik00IDQuNWg3bTEgMGgxbTEgMGgxbTEgMGgzbTUgMGgxbTEgMGg3bS0yOSAxaDFtNSAwaDFtMiAwaDFtMSAwaDNtMiAwaDFtNSAwaDFtNSAwaDFtLTI5IDFoMW0xIDBoM20xIDBoMW0xIDBoMm0xIDBoNW0xIDBoMm0xIDBoMW0xIDBoMW0xIDBoM20xIDBoMW0tMjkgMWgxbTEgMGgzbTEgMGgxbTMgMGgxbTIgMGgybTIgMGgxbTEgMGgybTEgMGgxbTEgMGgzbTEgMGgxbS0yOSAxaDFtMSAwaDNtMSAwaDFtMiAwaDJtMSAwaDJtMyAwaDFtMiAwaDFtMSAwaDFtMSAwaDNtMSAwaDFtLTI5IDFoMW01IDBoMW0xIDBoMW0zIDBoMW0xIDBoMW0zIDBoMW0xIDBoMW0xIDBoMW01IDBoMW0tMjkgMWg3bTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGg3bS0yMCAxaDNtMiAwaDFtMSAwaDFtMiAwaDFtLTIwIDFoMW0xIDBoMW0zIDBoMm0yIDBoMW0xIDBoMW0yIDBoMm0xIDBoMm0zIDBoMW0yIDBoMW0xIDBoMW0tMjkgMWgxbTIgMGgxbTEgMGgxbTQgMGgzbTIgMGgybTEgMGgybTEgMGgybTQgMGgybS0yOCAxaDFtMSAwaDFtMSAwaDVtMSAwaDFtMyAwaDFtMSAwaDFtMSAwaDFtMSAwaDNtMSAwaDJtMSAwaDFtLTI5IDFoNG0xIDBoMW0xIDBoMW0xIDBoMm0xIDBoMW0xIDBoMW0xIDBoMW0yIDBoM20xIDBoM20tMjYgMWgybTIgMGgxbTEgMGgxbTIgMGgzbTEgMGgybTEgMGgxbTEgMGgybTEgMGgzbTQgMGgxbS0yOSAxaDFtMSAwaDFtMSAwaDFtMiAwaDFtMiAwaDNtMiAwaDFtMiAwaDJtMSAwaDJtNCAwaDJtLTI5IDFoM20xIDBoM200IDBoNW0yIDBoMm0yIDBoMm00IDBoMW0tMjkgMWgybTIgMGgybTEgMGgxbTEgMGgxbTEgMGgybTUgMGgxbTMgMGgxbS0yMyAxaDFtMiAwaDFtMSAwaDNtMiAwaDJtMSAwaDRtMSAwaDJtMSAwaDJtNSAwaDFtLTI4IDFoMm0xIDBoMW0yIDBoMW0yIDBoNG0xIDBoM20xIDBoMW0xIDBoMm0zIDBoM20tMjkgMWgzbTEgMGgxbTEgMGgxbTEgMGgzbTEgMGgxbTIgMGgybTIgMGgzbTIgMGgybTIgMGgxbS0yNyAxaDFtMiAwaDFtMyAwaDJtMiAwaDFtMSAwaDFtMiAwaDNtMyAwaDFtLTI1IDFoNW0xIDBoNW0yIDBoMW0xIDBoMW00IDBoNm0xIDBoMW0tMjAgMWg0bTMgMGgybTMgMGgxbTMgMGgzbTEgMGgxbS0yOSAxaDdtMSAwaDFtMSAwaDJtMSAwaDNtMiAwaDFtMSAwaDFtMSAwaDFtMSAwaDFtMyAwaDFtLTI5IDFoMW01IDBoMW03IDBoMW0xIDBoMW0xIDBoMW0xIDBoMW0zIDBoMW0yIDBoMm0tMjkgMWgxbTEgMGgzbTEgMGgxbTMgMGg3bTIgMGg3bTIgMGgxbS0yOSAxaDFtMSAwaDNtMSAwaDFtMyAwaDJtMSAwaDRtNiAwaDRtMSAwaDFtLTI5IDFoMW0xIDBoM20xIDBoMW0xIDBoMm0yIDBoMW0yIDBoMW0xIDBoM20xIDBoMW0xIDBoMm0yIDBoMm0tMjkgMWgxbTUgMGgxbTIgMGgybTIgMGgybTEgMGgxbTEgMGg2bS0yNCAxaDdtMSAwaDFtMSAwaDRtMiAwaDFtMiAwaDNtMSAwaDJtMyAwaDEiLz48L2c+PC9zdmc+Cg=="><div class="qurl">https://192.168.8.173:8443/camera-debug</div></figure><figure class="qr"><figcaption>Ethernet / wired</figcaption><img alt="QR code for https://10.27.27.123:8443/camera-debug" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNzAiIGhlaWdodD0iMzcwIiBjbGFzcz0ic2Vnbm8iPjxnIHRyYW5zZm9ybT0ic2NhbGUoMTApIj48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMCAwaDM3djM3aC0zN3oiLz48cGF0aCBjbGFzcz0icXJsaW5lIiBzdHJva2U9IiMwMDAiIGQ9Ik00IDQuNWg3bTUgMGgxbTEgMGgxbTEgMGgxbTIgMGgxbTIgMGg3bS0yOSAxaDFtNSAwaDFtMiAwaDJtMyAwaDJtNiAwaDFtNSAwaDFtLTI5IDFoMW0xIDBoM20xIDBoMW0xIDBoNW0xIDBoMW0zIDBoMW0zIDBoMW0xIDBoM20xIDBoMW0tMjkgMWgxbTEgMGgzbTEgMGgxbTEgMGgxbTIgMGg1bTEgMGg0bTEgMGgxbTEgMGgzbTEgMGgxbS0yOSAxaDFtMSAwaDNtMSAwaDFtMSAwaDFtMSAwaDFtNSAwaDFtMiAwaDFtMiAwaDFtMSAwaDNtMSAwaDFtLTI5IDFoMW01IDBoMW0xIDBoMW0xIDBoMW0yIDBoNG01IDBoMW01IDBoMW0tMjkgMWg3bTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGg3bS0yMSAxaDFtMSAwaDFtMyAwaDNtMSAwaDJtLTIwIDFoMW0xIDBoNW0yIDBoMW01IDBoMW0xIDBoNG0xIDBoNW0tMjIgMWgxbTIgMGg0bTQgMGgxbTIgMGgxbTIgMGgxbTEgMGgxbTMgMGgxbS0yOSAxaDFtMSAwaDFtMSAwaDFtMSAwaDJtMSAwaDFtNSAwaDFtMSAwaDJtMSAwaDFtLTIwIDFoM20xIDBoMW0xIDBoMm0xIDBoMW0xIDBoMW0yIDBoMm0yIDBoMW0yIDBoMW0xIDBoMm0xIDBoMW0tMjcgMWg2bTIgMGgybTEgMGgxbTIgMGgxbTEgMGgybTEgMGgybTEgMGgxbTEgMGgybS0yNyAxaDFtMSAwaDJtNCAwaDNtMiAwaDFtMiAwaDRtMSAwaDJtMSAwaDFtMyAwaDFtLTI5IDFoMW0xIDBoMm0yIDBoMm0xIDBoMW0yIDBoNm00IDBoMW0yIDBoMm0tMjcgMWgzbTUgMGgxbTEgMGgybTEgMGgxbTEgMGgybTIgMGgxbTEgMGgzbTMgMGgxbS0yNiAxaDJtMiAwaDFtMyAwaDFtMSAwaDFtMSAwaDFtMiAwaDFtMiAwaDJtMyAwaDJtLTI3IDFoMW0xIDBoMW0xIDBoMm0zIDBoMW0yIDBoMW01IDBoMm0yIDBoMW0xIDBoMW0xIDBoMW0xIDBoMW0tMjkgMWgxbTEgMGgxbTIgMGg0bTEgMGgxbTQgMGg0bTEgMGgybTIgMGgxbTEgMGgxbS0yNyAxaDFtMSAwaDFtNSAwaDFtMiAwaDFtMiAwaDJtNSAwaDJtMSAwaDFtMiAwaDFtLTI4IDFoMW0xIDBoMm0xIDBoMm0yIDBoMm00IDBoMW0xIDBoMW0yIDBoNW0xIDBoM20tMjEgMWgxbTEgMGgxbTIgMGgybTEgMGgxbTEgMGgzbTMgMGg1bS0yOSAxaDdtNCAwaDFtMSAwaDNtMiAwaDNtMSAwaDFtMSAwaDNtLTI3IDFoMW01IDBoMW0xIDBoMm0zIDBoMW02IDBoMW0zIDBoMW0yIDBoMm0tMjkgMWgxbTEgMGgzbTEgMGgxbTEgMGgybTEgMGgybTEgMGg0bTIgMGg1bTEgMGgxbS0yNyAxaDFtMSAwaDNtMSAwaDFtMSAwaDVtMyAwaDNtMSAwaDJtMSAwaDFtMSAwaDRtLTI5IDFoMW0xIDBoM20xIDBoMW0xIDBoMW0xIDBoMW0xIDBoMm0xIDBoMm0yIDBoMm0xIDBoMW0xIDBoNG0tMjggMWgxbTUgMGgxbTIgMGgybTQgMGgybTMgMGgxbTIgMGgybTIgMGgxbS0yOCAxaDdtMSAwaDNtMyAwaDJtMSAwaDFtNCAwaDFtMSAwaDMiLz48L2c+PC9zdmc+Cg=="><div class="qurl">https://10.27.27.123:8443/camera-debug</div></figure></div><button id="shareClose">Close</button></div></div>
+<div id="secure" class="warnbox" hidden>The camera needs a secure page. Open the <b>https://…:8443</b> address instead.</div>
+
+<section class="card" aria-labelledby="s1">
+  <h2 class="step" id="s1"><span class="n">1</span>Pick a camera</h2>
+  <div class="choice" role="group" aria-label="Camera">
+    <button id="pickBack" aria-pressed="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 13h6M15 9.5h3v4h-3z"/></svg>
+      <b>Back camera</b><span>passport scan</span>
+    </button>
+    <button id="pickFront" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>
+      <b>Front camera</b><span>face check</span>
+    </button>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="s2">
+  <h2 class="step" id="s2"><span class="n">2</span><span id="s2title">Hold the passport</span></h2>
+  <ol class="how" id="how"></ol>
+  <p class="tip" id="tip"></p>
+</section>
+
+<section class="card" aria-labelledby="s3">
+  <h2 class="step" id="s3"><span class="n">3</span>Run the check</h2>
+  <div class="preview" id="previewBox" hidden>
+    <video id="v" playsinline muted autoplay></video>
+    <div class="guide passport" id="guide"></div>
+    <div class="overlay" id="overlay"></div>
+  </div>
+  <button class="bigbtn" id="runCheck">Start back camera check</button>
+  <div class="row" id="cancelRow" hidden><button class="btn" id="cancel">Cancel</button></div>
+  <div class="bar" id="barBox" hidden><div id="bar"></div></div>
+  <div class="status" id="status" aria-live="polite"></div>
+</section>
+
+<section class="card" aria-labelledby="s4" id="resultCard" hidden>
+  <h2 class="step" id="s4"><span class="n">4</span>Result</h2>
+  <div id="result"></div>
+  <div class="row">
+    <button class="btn" id="again">Run again</button>
+    <button class="btn" id="other">Test the front camera</button>
+  </div>
+  <div class="saved" id="saved"></div>
+</section>
+
+<section class="card" id="readyCard" hidden aria-labelledby="rt">
+  <h2 class="step" id="rt" style="margin-bottom:6px">Enrollment readiness on this device</h2>
+  <div id="ready"></div>
+  <div class="row"><button class="btn small" id="clearReady">Clear results</button></div>
+</section>
+
+<section class="card">
+<details class="debug" id="debug">
+  <summary>Details for debugging</summary>
+  <p class="mut">Everything measured, for troubleshooting. Each finished check is saved on the laptop (settings and numbers only, no image).</p>
+
+  <h4>Last check: measurements</h4>
+  <div class="scroll"><table id="measTable"><tbody><tr><td class="mut">Run a check first.</td></tr></tbody></table></div>
+
+  <h4>Camera</h4>
+  <div class="row" style="margin-top:0">
+    <select id="cam" aria-label="Camera device"><option value="">Automatic (by side)</option></select>
+    <button class="btn small" id="refresh">List cameras</button>
+  </div>
+  <p class="mut">Automatic uses the side picked in step 1, as enrollment does. Pick a device only to test a specific lens.</p>
+
+  <h4>Zoom / reframing (Center Stage)</h4>
+  <div class="stats">
+    <div><div class="mut">frame-to-frame scale</div><div class="big" id="sc">–</div></div>
+    <div><div class="mut">cumulative scale</div><div class="big" id="cum">–</div></div>
+    <div><div class="mut">reframing events</div><div class="big" id="ev">0</div></div>
+    <div><div class="mut">max deviation</div><div class="big" id="maxdev">–</div></div>
+  </div>
+  <canvas id="spark" width="600" height="60"></canvas>
+  <div class="mut" id="method"></div>
+
+  <h4>Live track</h4>
+  <pre id="live">–</pre>
+  <h4>Settings change log</h4>
+  <pre id="log"></pre>
+
+  <h4>Advanced: test other camera settings</h4>
+  <p class="mut">Runs the side picked in step 1 with other constraints. The preview shows in step 3.</p>
+  <div class="row" style="margin-top:0">
+    <select id="preset" aria-label="Preset"></select>
+    <button class="btn small" id="run">Run preset</button>
+    <button class="btn small" id="runall">Run all (~6 s each)</button>
+    <button class="btn small" id="stop">Stop</button>
+  </div>
+  <details style="margin-top:10px"><summary class="mut">Custom constraints (JSON for the <code>video</code> member)</summary>
+    <textarea id="custom">{"facingMode": {"ideal": "environment"}, "width": {"ideal": 1280}, "height": {"ideal": 720}}</textarea>
+    <div class="row"><button class="btn small" id="runcustom">Run custom</button></div>
+  </details>
+  <div class="row">
+    <button class="btn small" id="capture">Save snapshot now</button>
+    <label><input type="checkbox" id="saveimg"> also save a still image</label>
+    <span id="capstatus" class="mut"></span>
+  </div>
+  <h4>Summary per preset</h4>
+  <div class="scroll"><table id="summary"><thead><tr><th>preset</th><th>side</th><th>delivered</th><th>aspect</th><th>stable</th><th>events</th><th>max dev</th><th>mean dev</th><th>notes</th></tr></thead><tbody></tbody></table></div>
+  <p class="mut">Stable = 0 reframing events and max scale deviation &lt; 3%. Best = stable with the highest pixel count.</p>
+</details>
+</section>
+<canvas id="work" hidden></canvas>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ua = navigator.userAgent, platform = navigator.platform, mtp = navigator.maxTouchPoints || 0;
+// Same rule as production platform detection.
+const isIPad = /\biPad\b/.test(ua) || (platform === "MacIntel" && mtp > 1);
+const isIOS = isIPad || /iPhone|iPod/.test(ua);
+const isApple = isIOS || /Macintosh/.test(ua);   // Center Stage only exists on Apple devices
+const deviceKind = isIPad ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? "Android" : /Macintosh/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : "device";
+if (!window.isSecureContext) $("secure").hidden = false;
+
+// ---------------------------------------------------------------- verdicts
+const GOOD = "good", WARN = "might_struggle", BAD = "wont_work";
+const VLABEL = { [GOOD]: "Good", [WARN]: "Might struggle", [BAD]: "Won't work" };
+const VRANK = { [GOOD]: 0, [WARN]: 1, [BAD]: 2 };
+const worst = list => list.reduce((a, b) => (VRANK[b] > VRANK[a] ? b : a), GOOD);
+
+// ---------------------------------------------------------------- side (back / front)
+let facing = "back";                       // "back" | "front"
+const fm = () => (facing === "back" ? "environment" : "user");
+const sideName = f => (f === "back" ? "back" : "front");
+const PURPOSE = { back: "passport scan", front: "face check" };
+
+// The main check uses the same request as the enrollment flow.
+const MAIN = {
+  back: { id: "check-back", name: "Enrollment passport scan (back, ideal 1280x720)", v: () => ({ facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }) },
+  front: { id: "check-front", name: "Enrollment face check (front, liveness default)", v: () => ({ facingMode: "user" }) },
+};
+const DURATION = { back: 7000, front: 8000 };
+
+const HOW = {
+  back: {
+    title: "Hold the passport",
+    steps: ["Open the passport at the photo page.", "Hold it flat, about 20 cm (8 in) from the back camera, so the page fills the frame.", "Keep it still until the check finishes (7 seconds)."],
+    tip: "Use normal room light and avoid reflections on the page.",
+  },
+  front: {
+    title: "Look at the screen",
+    steps: ["Hold the device at arm's length, face in the oval.", "Keep the device still and slowly turn your head left and right.", "Keep going until the check finishes (8 seconds)."],
+    tip: "On iPad: test once with Center Stage on and once off (Control Center → Video Effects), to see the difference.",
+  },
+};
+
+function setFacing(f) {
+  if (checking) return;
+  facing = f;
+  $("pickBack").setAttribute("aria-pressed", f === "back");
+  $("pickFront").setAttribute("aria-pressed", f === "front");
+  const h = HOW[f];
+  $("s2title").textContent = h.title;
+  $("how").innerHTML = h.steps.map(s => "<li>" + esc(s) + "</li>").join("");
+  $("tip").textContent = h.tip;
+  $("runCheck").textContent = "Start " + sideName(f) + " camera check";
+  $("guide").className = "guide " + (f === "back" ? "passport" : "face");
+  $("v").classList.toggle("mirror", f === "front");
+  $("other").textContent = "Test the " + (f === "back" ? "front" : "back") + " camera";
+  $("custom").value = JSON.stringify({ facingMode: { ideal: fm() }, width: { ideal: 1280 }, height: { ideal: 720 } });
+  if ($("cam").value) $("cam").value = "";   // a picked device belongs to the other side
+}
+$("pickBack").onclick = () => setFacing("back");
+$("pickFront").onclick = () => setFacing("front");
+
+// ---------------------------------------------------------------- advanced presets (use the side picked in step 1)
+const PRESETS = [
+  { id: "prod-doc-front", name: "1. Production document-scan 1920x1080", v: () => ({ facingMode: { ideal: fm() }, width: { ideal: 1920 }, height: { ideal: 1080 } }) },
+  { id: "liveness-approx", name: "2. Liveness default (approx)", v: () => ({ facingMode: fm() }) },
+  { id: "exact-720", name: "3a. 1280x720 exact", v: () => ({ facingMode: fm(), width: { exact: 1280 }, height: { exact: 720 } }), fallback: "ideal-720" },
+  { id: "ideal-720", name: "3b. 1280x720 ideal (Scanovate)", v: () => ({ facingMode: fm(), width: { ideal: 1280 }, height: { ideal: 720 } }) },
+  { id: "fixed-1080", name: "4. 1920x1080", v: () => ({ facingMode: fm(), width: { ideal: 1920 }, height: { ideal: 1080 } }) },
+  { id: "ar43-1440", name: "5a. 4:3 1920x1440", v: () => ({ facingMode: fm(), aspectRatio: { ideal: 4 / 3 }, width: { ideal: 1920 }, height: { ideal: 1440 } }) },
+  { id: "ar43-960", name: "5b. 4:3 1280x960", v: () => ({ facingMode: fm(), aspectRatio: { ideal: 4 / 3 }, width: { ideal: 1280 }, height: { ideal: 960 } }) },
+  { id: "ar43-480", name: "5c. 4:3 640x480", v: () => ({ facingMode: fm(), aspectRatio: { ideal: 4 / 3 }, width: { ideal: 640 }, height: { ideal: 480 } }) },
+  { id: "ar169", name: "6. 16:9 aspectRatio", v: () => ({ facingMode: fm(), aspectRatio: { ideal: 16 / 9 } }) },
+  { id: "resize-none", name: "7a. resizeMode none", v: () => ({ facingMode: fm(), resizeMode: "none" }) },
+  { id: "resize-none-720", name: "7b. resizeMode none + 1280x720", v: () => ({ facingMode: fm(), resizeMode: "none", width: { ideal: 1280 }, height: { ideal: 720 } }) },
+  { id: "facing-user", name: "8a. facingMode exact", v: () => ({ facingMode: { exact: fm() } }) },
+  { id: "device-id", name: "8b. exact deviceId of picked camera", v: () => (selectedDevice() ? { deviceId: { exact: selectedDevice() } } : { facingMode: fm() }) },
+  { id: "hires-43", name: "9. High-res 4:3 (4032x3024)", v: () => ({ facingMode: fm(), width: { ideal: 4032 }, height: { ideal: 3024 } }) },
+];
+const sel = $("preset");
+PRESETS.forEach((p, i) => sel.add(new Option(p.name, i)));
+const selectedDevice = () => $("cam").value || null;
+
+let stream = null, track = null, current = null, results = {}, logLines = [], lastSettingsKey = "";
+let stats = null, runAllAbort = false, streamGen = 0, checking = false, checkAbort = false;
+
+function resetStats() {
+  stats = { started: Date.now(), startedPerf: performance.now(), samples: [], events: 0, cum: 1, maxDev: 0, sumDev: 0, n: 0, faceW: [], faceTries: 0, lastEventAt: 0,
+            frames: [], sharp: [], bright: [], glare: [], ticks: 0, camBase: null, camChanges: 0, camKinds: [] };
+  prevFrame = null; spark = [];
+  $("ev").textContent = "0"; $("sc").textContent = "–"; $("cum").textContent = "–"; $("maxdev").textContent = "–";
+}
+
+function stopStream() {
+  streamGen++;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; track = null;
+  $("v").srcObject = null;
+  $("previewBox").hidden = true;
+}
+
+async function gum(c) { return navigator.mediaDevices.getUserMedia(c); }
+
+async function start(preset, constraintsVideo, opts = {}) {
+  stopStream();
+  current = { preset, facing, constraints: { video: constraintsVideo, audio: false }, error: null, errorName: null, fellBack: null };
+  resetStats();
+  $("status").textContent = "Starting the " + sideName(facing) + " camera…";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    current.error = "NotSupportedError: no camera API (needs https)"; current.errorName = "NotSupportedError";
+    $("status").textContent = "The camera isn't available on this page."; record(); return false;
+  }
+  try {
+    stream = await gum(current.constraints);
+  } catch (e) {
+    current.error = e.name + ": " + e.message; current.errorName = e.name;
+    let fb = null;
+    if (preset.fallback) { const p = PRESETS.find(x => x.id === preset.fallback); fb = { name: p.name, v: p.v() }; }
+    else if (opts.sizeFallback && e.name !== "NotAllowedError") {
+      const v = { ...constraintsVideo }; delete v.width; delete v.height; delete v.aspectRatio;
+      fb = { name: "same side, no size", v };
+    }
+    if (fb) {
+      current.fellBack = fb.name;
+      current.constraints = { video: fb.v, audio: false };
+      try { stream = await gum(current.constraints); }
+      catch (e2) { current.error += " | fallback " + e2.name + ": " + e2.message; current.errorName = e2.name; }
+    }
+    if (!stream) { $("status").textContent = "The camera didn't start (" + current.errorName + ")."; record(); return false; }
+  }
+  track = stream.getVideoTracks()[0];
+  const v = $("v"); v.srcObject = stream;
+  $("previewBox").hidden = false;
+  await v.play().catch(() => {});
+  startFrameCounter(v, streamGen);
+  lastSettingsKey = "";
+  logLine("start [" + facing + "] " + preset.name + (current.fellBack ? " (fell back to " + current.fellBack + ")" : ""));
+  $("status").textContent = "Running: " + preset.name + (current.error ? " (after error " + current.errorName + ")" : "");
+  if ($("cam").options.length <= 1) listCameras();
+  return true;
+}
+
+function startFrameCounter(v, gen) {
+  if (!("requestVideoFrameCallback" in HTMLVideoElement.prototype)) return;
+  const cb = now => {
+    if (gen !== streamGen || !track) return;
+    stats.frames.push(now); if (stats.frames.length > 600) stats.frames.shift();
+    v.requestVideoFrameCallback(cb);
+  };
+  v.requestVideoFrameCallback(cb);
+}
+
+let videoDevs = [];
+async function listCameras() {
+  try {
+    if (!stream) { const s = await gum({ video: true }); s.getTracks().forEach(t => t.stop()); }
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    videoDevs = devs.map(d => ({ label: d.label, deviceId: d.deviceId }));
+    const keep = $("cam").value, c = $("cam");
+    c.innerHTML = ""; c.add(new Option("Automatic (by side)", ""));
+    devs.forEach((d, i) => c.add(new Option(d.label || "camera " + (i + 1), d.deviceId)));
+    if (keep && devs.some(d => d.deviceId === keep)) c.value = keep;
+  } catch (e) { $("status").textContent = "Couldn't list cameras: " + e.message; }
+}
+
+function logLine(s) {
+  const t = stats ? ((Date.now() - stats.started) / 1000).toFixed(1) + "s" : "";
+  logLines.push(new Date().toLocaleTimeString() + " " + t + " " + s);
+  if (logLines.length > 300) logLines.shift();
+  $("log").textContent = logLines.slice().reverse().join("\n");
+}
+
+function snapshot() {
+  const s = track ? track.getSettings() : {};
+  return {
+    label: track && track.label, readyState: track && track.readyState,
+    settings: s,
+    capabilities: track && track.getCapabilities ? track.getCapabilities() : null,
+    constraints: track && track.getConstraints ? track.getConstraints() : null,
+    video: { w: $("v").videoWidth, h: $("v").videoHeight },
+    userAgent: ua, platform, maxTouchPoints: mtp, isIPad, devicePixelRatio: devicePixelRatio,
+    screen: { w: screen.width, h: screen.height, orientation: screen.orientation && screen.orientation.type },
+  };
+}
+
+function refreshLive() {
+  if (!track) return;
+  const snap = snapshot();
+  $("live").textContent = JSON.stringify({ side: facing, preset: current && current.preset.name, requested: current && current.constraints.video, ...snap }, null, 1);
+  const s = snap.settings;
+  const key = [s.width, s.height, s.zoom, s.aspectRatio, s.frameRate, s.resizeMode, snap.video.w, snap.video.h].join("|");
+  if (key !== lastSettingsKey) {
+    logLine("settings w=" + s.width + " h=" + s.height + " zoom=" + s.zoom + " ar=" + (s.aspectRatio && s.aspectRatio.toFixed(3)) + " fps=" + s.frameRate + " resize=" + s.resizeMode + " video=" + snap.video.w + "x" + snap.video.h);
+    if (lastSettingsKey && current) current.settingsChanges = (current.settingsChanges || 0) + 1;
+    lastSettingsKey = key;
+  }
+}
+
+// ---------------------------------------------------------------- scale estimation (reframing / Center Stage)
+const W = 160; let H = 120, prevFrame = null, spark = [];
+const work = $("work"), wctx = work.getContext("2d", { willReadFrequently: true });
+const faceDetector = ("FaceDetector" in window) ? (() => { try { return new FaceDetector({ fastMode: true, maxDetectedFaces: 1 }); } catch (e) { return null; } })() : null;
+$("method").textContent = "Method: " + (faceDetector ? "FaceDetector (face width) + " : "") + "SAD best-match scale 0.90–1.10 (±4px shift) of centre crop vs previous frame, 160px greyscale, every 200 ms. Event = |frame scale − 1| ≥ 2%. Sharpness = variance of the Laplacian on the centre half of the frame (scaled to ≤480 px wide); light = mean grey level 0–255; glare = share of pixels ≥ 250.";
+
+function grabGray() {
+  const v = $("v"); if (!v.videoWidth) return null;
+  H = Math.round(W * v.videoHeight / v.videoWidth);
+  if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
+  wctx.drawImage(v, 0, 0, W, H);
+  const d = wctx.getImageData(0, 0, W, H).data, g = new Float32Array(W * H);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  return g;
+}
+function sample(img, x, y) {
+  if (x < 0 || y < 0 || x > W - 1.001 || y > H - 1.001) return -1;
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * W + x0;
+  return (img[i] * (1 - fx) + img[i + 1] * fx) * (1 - fy) + (img[i + W] * (1 - fx) + img[i + W + 1] * fx) * fy;
+}
+// Returns s such that cur(p) ≈ prev(c + (p - c)/s + t): s > 1 = zoomed in.
+function bestScale(prev, cur) {
+  const cx = W / 2, cy = H / 2, x0 = Math.round(W * 0.2), x1 = Math.round(W * 0.8), y0 = Math.round(H * 0.2), y1 = Math.round(H * 0.8);
+  let best = { s: 1, e: Infinity, dx: 0, dy: 0 };
+  const evalAt = (s, dx, dy) => {
+    let e = 0, n = 0;
+    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+      const p = sample(prev, cx + (x - cx) / s + dx, cy + (y - cy) / s + dy);
+      if (p < 0) continue; e += Math.abs(cur[y * W + x] - p); n++;
+    }
+    return n ? e / n : Infinity;
+  };
+  for (let s = 0.90; s <= 1.1001; s += 0.01) for (let dy = -4; dy <= 4; dy += 2) for (let dx = -4; dx <= 4; dx += 2) {
+    const e = evalAt(s, dx, dy); if (e < best.e) best = { s, e, dx, dy };
+  }
+  for (let s = best.s - 0.009; s <= best.s + 0.0091; s += 0.0025) {
+    const e = evalAt(s, best.dx, best.dy); if (e < best.e) best = { ...best, s, e };
+  }
+  return best;
+}
+
+// Sharpness / light / glare on the centre half of the frame.
+const qc = document.createElement("canvas"), qctx = qc.getContext("2d", { willReadFrequently: true });
+function measureImage() {
+  const v = $("v"), vw = v.videoWidth, vh = v.videoHeight; if (!vw) return null;
+  const cw = Math.round(vw / 2), ch = Math.round(vh / 2), sx = Math.round((vw - cw) / 2), sy = Math.round((vh - ch) / 2);
+  const tw = Math.min(480, cw), th = Math.max(3, Math.round(ch * tw / cw));
+  if (qc.width !== tw || qc.height !== th) { qc.width = tw; qc.height = th; }
+  qctx.drawImage(v, sx, sy, cw, ch, 0, 0, tw, th);
+  const d = qctx.getImageData(0, 0, tw, th).data, n = tw * th, g = new Float32Array(n);
+  let sum = 0, sat = 0;
+  for (let i = 0, j = 0; j < n; i += 4, j++) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; g[j] = y; sum += y; if (y >= 250) sat++; }
+  let ls = 0, lq = 0, ln = 0;
+  for (let y = 1; y < th - 1; y++) for (let x = 1; x < tw - 1; x++) {
+    const i = y * tw + x, L = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - tw] - g[i + tw];
+    ls += L; lq += L * L; ln++;
+  }
+  const mean = ls / ln;
+  return { sharp: lq / ln - mean * mean, bright: sum / n, glare: sat / n };
+}
+
+async function tick() {
+  if (!track || track.readyState !== "live") return;
+  refreshLive();
+  const g = grabGray(); if (!g) return;
+  const settled = Date.now() - stats.started > 1000;
+  stats.ticks++;
+  if (settled) {   // real camera changes (lens / resolution / zoom), not image content
+    const s = track.getSettings(), cam = { width: s.width, height: s.height, zoom: s.zoom, deviceId: s.deviceId };
+    if (!stats.camBase) stats.camBase = cam;
+    else {
+      const kinds = [];
+      if (cam.deviceId !== stats.camBase.deviceId) kinds.push("lens");
+      if (cam.width !== stats.camBase.width || cam.height !== stats.camBase.height) kinds.push("resolution");
+      if (cam.zoom !== stats.camBase.zoom) kinds.push("zoom");
+      if (kinds.length) { stats.camChanges++; kinds.forEach(k => { if (!stats.camKinds.includes(k)) stats.camKinds.push(k); }); logLine("camera change: " + kinds.join("+")); stats.camBase = cam; }
+    }
+  }
+  if (faceDetector && settled) {
+    stats.faceTries++;
+    try { const f = await faceDetector.detect($("v")); if (f[0]) stats.faceW.push(f[0].boundingBox.width / $("v").videoWidth); } catch (e) {}
+  }
+  if (settled && stats.ticks % 3 === 0) {
+    const q = measureImage();
+    if (q) { stats.sharp.push(q.sharp); stats.bright.push(q.bright); stats.glare.push(q.glare); if (stats.sharp.length > 200) { stats.sharp.shift(); stats.bright.shift(); stats.glare.shift(); } }
+  }
+  if (prevFrame && prevFrame.length === g.length) {
+    const b = bestScale(prevFrame, g), dev = Math.abs(b.s - 1);
+    stats.cum *= b.s; stats.n++; stats.sumDev += dev; stats.maxDev = Math.max(stats.maxDev, Math.abs(stats.cum - 1), dev);
+    // Ignore the first second after (re)start: AE/AF settling.
+    if (dev >= 0.02 && settled && Date.now() - stats.lastEventAt > 600) {
+      stats.events++; stats.lastEventAt = Date.now(); logLine("reframe event scale=" + b.s.toFixed(3) + " shift=" + b.dx + "," + b.dy);
+    }
+    stats.samples.push({ t: Date.now() - stats.started, s: +b.s.toFixed(4), cum: +stats.cum.toFixed(4), dx: b.dx, dy: b.dy });
+    if (stats.samples.length > 600) stats.samples.shift();
+    spark.push(stats.cum); if (spark.length > 150) spark.shift();
+    $("sc").textContent = b.s.toFixed(3); $("cum").textContent = stats.cum.toFixed(3);
+    $("ev").textContent = stats.events; $("maxdev").textContent = (stats.maxDev * 100).toFixed(1) + "%";
+    drawSpark();
+  }
+  prevFrame = g;
+}
+function drawSpark() {
+  const c = $("spark"), x = c.getContext("2d"), w = c.width, h = c.height;
+  x.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+  const y = v => h / 2 - (v - 1) / 0.1 * (h / 2); // ±10%
+  x.strokeStyle = css.getPropertyValue("--line"); x.beginPath(); x.moveTo(0, y(1)); x.lineTo(w, y(1)); x.stroke();
+  x.setLineDash([3, 3]); [1.03, 0.97].forEach(v => { x.beginPath(); x.moveTo(0, y(v)); x.lineTo(w, y(v)); x.stroke(); }); x.setLineDash([]);
+  x.strokeStyle = css.getPropertyValue("--acc"); x.lineWidth = 2; x.beginPath();
+  spark.forEach((v, i) => { const px = i / 149 * w, py = Math.max(0, Math.min(h, y(v))); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.stroke();
+}
+let busy = false;
+setInterval(async () => { if (busy) return; busy = true; try { await tick(); } finally { busy = false; } }, 200);
+
+// ---------------------------------------------------------------- results (presets table)
+function zoomStats() {
+  const fw = stats.faceW, fmean = fw.length ? fw.reduce((a, b) => a + b, 0) / fw.length : null;
+  return {
+    samples: stats.n, reframing_events: stats.events,
+    max_scale_deviation: +stats.maxDev.toFixed(4), mean_scale_deviation: stats.n ? +(stats.sumDev / stats.n).toFixed(4) : null,
+    final_cumulative_scale: +stats.cum.toFixed(4),
+    face_width_ratio: fw.length ? { n: fw.length, mean: +fmean.toFixed(4), min: +Math.min(...fw).toFixed(4), max: +Math.max(...fw).toFixed(4) } : null,
+    settings_changes: (current && current.settingsChanges) || 0,
+  };
+}
+function record() {
+  if (!current) return;
+  const s = track ? track.getSettings() : {}, z = stats ? zoomStats() : {};
+  const w = s.width || $("v").videoWidth, h = s.height || $("v").videoHeight;
+  const stable = !!track && z.reframing_events === 0 && z.max_scale_deviation < 0.03 && z.samples > 3;
+  const notes = [];
+  if (current.error) notes.push(current.error);
+  if (current.fellBack) notes.push("fell back to " + current.fellBack);
+  if (z.settings_changes) notes.push(z.settings_changes + " settings change(s)");
+  if (s.zoom !== undefined) notes.push("zoom=" + s.zoom);
+  if (z.face_width_ratio) notes.push("face w " + z.face_width_ratio.min + "–" + z.face_width_ratio.max);
+  if (z.samples !== undefined && z.samples <= 3) notes.push("too few samples");
+  const key = current.preset.id + (current.facing === "back" ? "@back" : "");
+  results[key] = { name: current.preset.name, facing: current.facing, w: track ? w : null, h: track ? h : null, stable: track ? stable : false, z, notes: notes.join("; ") };
+  renderSummary();
+}
+function renderSummary() {
+  const rows = Object.entries(results);
+  let best = null;
+  rows.forEach(([id, r]) => { if (r.stable && r.w && (!best || r.w * r.h > results[best].w * results[best].h)) best = id; });
+  $("summary").tBodies[0].innerHTML = rows.map(([id, r]) => {
+    const ar = r.w && r.h ? (r.w / r.h).toFixed(3) : "–";
+    return `<tr class="${id === best ? "best" : ""}"><td>${esc(r.name)}${id === best ? " ★" : ""}</td><td>${esc(r.facing || "")}</td><td>${r.w ? r.w + "×" + r.h : "–"}</td><td>${ar}</td>` +
+      `<td class="${r.stable ? "ok" : "bad"}">${r.stable ? "yes" : "no"}</td><td>${r.z.reframing_events != null ? r.z.reframing_events : "–"}</td>` +
+      `<td>${r.z.max_scale_deviation != null ? (r.z.max_scale_deviation * 100).toFixed(1) + "%" : "–"}</td>` +
+      `<td>${r.z.mean_scale_deviation != null ? (r.z.mean_scale_deviation * 100).toFixed(2) + "%" : "–"}</td><td>${esc(r.notes)}</td></tr>`;
+  }).join("");
+}
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+// ---------------------------------------------------------------- the check
+const median = a => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const pct = (a, p) => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(p * b.length))]; };
+const r1 = x => (x == null ? null : Math.round(x * 10) / 10);
+
+function actualSide(settings, label) {
+  if (settings.facingMode === "environment") return "back";
+  if (settings.facingMode === "user") return "front";
+  if (/back|rear|environment|trasera|posterior|arri[eè]re/i.test(label || "")) return "back";
+  if (/front|user|facetime|frontal|delantera|avant/i.test(label || "")) return "front";
+  return null;
+}
+
+function measure(opened) {
+  const s = track ? track.getSettings() : {}, z = stats ? zoomStats() : {};
+  const fr = stats ? stats.frames.filter(t => t > stats.startedPerf + 1000) : [];
+  const fpsMeasured = fr.length > 5 ? (fr.length - 1) / ((fr[fr.length - 1] - fr[0]) / 1000) : null;
+  return {
+    opened, error: current && current.error, error_name: current && current.errorName,
+    facing_requested: facing, facing_reported: s.facingMode || null, camera_label: (track && track.label) || null,
+    front_camera_count: videoDevs.some(d => d.label) ? videoDevs.filter(d => actualSide({}, d.label) === "front").length : null,
+    back_camera_count: videoDevs.some(d => d.label) ? videoDevs.filter(d => actualSide({}, d.label) === "back").length : null, facing_actual: opened ? actualSide(s, track && track.label) : null,
+    width: s.width || $("v").videoWidth || null, height: s.height || $("v").videoHeight || null,
+    zoom: s.zoom !== undefined ? s.zoom : null, focus_mode: s.focusMode || null,
+    fps_measured: r1(fpsMeasured), fps_reported: s.frameRate ? r1(s.frameRate) : null,
+    sharpness_p80: r1(pct(stats.sharp, 0.8)), sharpness_median: r1(median(stats.sharp)),
+    brightness_median: r1(median(stats.bright)), glare_ratio_median: stats.glare.length ? +median(stats.glare).toFixed(4) : null,
+    image_samples: stats.sharp.length,
+    reframing_events: z.reframing_events, max_scale_deviation: z.max_scale_deviation, scale_samples: z.samples,
+    settings_changes: z.settings_changes,
+    content_offset_ratio_15: (() => { const a = stats.samples.filter(x => x.t > 1000); return a.length ? +(a.filter(x => Math.abs(x.cum - 1) > 0.15).length / a.length).toFixed(3) : null; })(),
+    camera_changes: stats.camChanges, camera_change_kinds: stats.camKinds.slice(),
+    face_found_ratio: faceDetector && stats.faceTries ? +(stats.faceW.length / stats.faceTries).toFixed(3) : null,
+  };
+}
+
+function evaluate(f, m) {
+  const C = [];
+  const add = (id, label, verdict, reason, fix, short, value) => C.push({ id, label, verdict, reason, fix: fix || "", short, value: value == null ? null : value });
+  const side = sideName(f);
+  if (!m.opened) {
+    let reason, fix;
+    const n = m.error_name;
+    if (n === "NotAllowedError") { reason = "Camera access was blocked."; fix = isIOS ? "Allow the camera: tap “aA” in the address bar → Website Settings → Camera → Allow (or Settings → Safari → Camera), then reload." : "Allow camera access for this site in the browser settings, then reload."; }
+    else if (!window.isSecureContext || n === "NotSupportedError") { reason = "This page isn't on a secure (https) address."; fix = "Open the https://…:8443 address."; }
+    else if (n === "NotFoundError" || n === "OverconstrainedError") { reason = "No " + side + " camera was found."; fix = "Use a phone or tablet with a " + side + " camera."; }
+    else if (n === "NotReadableError" || n === "AbortError") { reason = "The camera is busy or couldn't start."; fix = "Close other apps or tabs using the camera, then run again."; }
+    else { reason = "The camera didn't start."; fix = "Reload the page and run again."; }
+    add("camera", "Camera opens", BAD, reason, fix, "camera failed (" + (n || "error") + ")", n);
+    return C;
+  }
+  // Right camera, and which physical lens opened
+  const lab = m.camera_label;
+  const lens = !lab ? null : /ultra ?wide/i.test(lab) ? "ultra-wide lens" : /telephoto/i.test(lab) ? "telephoto lens"
+    : /dual|triple/i.test(lab) ? "multi-lens camera, switches lenses itself" : "main lens";
+  const desc = !lab ? "" : m.facing_actual === "front"
+    ? (m.front_camera_count === 1 ? "the only front camera" : "front camera") : lens;
+  const opened = lab ? `Opened: ${lab}${desc ? " (" + desc + ")" : ""}. ` : "";
+  if (m.facing_actual && m.facing_actual !== side)
+    add("camera", "Right camera", BAD, opened + `Asked for the ${side} camera, but the ${m.facing_actual} one opened.`,
+        f === "back" ? "This device may have no back camera. Use a phone or tablet with one." : "Pick the front camera under Details for debugging → Camera.", "opened " + m.facing_actual + " camera", lab);
+  else if (!m.facing_actual)
+    add("camera", "Right camera", WARN, opened + "Couldn't confirm which camera opened.", "Check that the preview shows the " + side + " camera.", "camera side unknown", lab);
+  else if (f === "back" && lab && /ultra ?wide|telephoto/i.test(lab))
+    add("camera", "Right camera", WARN, opened + "The passport scan should use the main lens.",
+        "Pick “Back Camera” under Details for debugging → Camera and run again. If Automatic keeps opening this lens, note it for enrollment.",
+        "opened " + (/telephoto/i.test(lab) ? "telephoto" : "ultra-wide") + " lens", lab);
+  else add("camera", "Right camera", GOOD, (opened || `The ${side} camera opened. `).trim(), "",
+        side + " camera ok" + (lab ? " (" + (f === "back" ? lens : desc) + ")" : ""), lab);
+
+  // Resolution (short side)
+  const short = Math.min(m.width || 0, m.height || 0), res = (m.width || "?") + "×" + (m.height || "?");
+  const [okMin, badMin] = f === "back" ? [720, 480] : [480, 360];
+  if (short >= okMin) add("resolution", "Picture size", GOOD, `${res}, enough for the ${PURPOSE[f]}.`, "", res, res);
+  else if (short >= badMin) add("resolution", "Picture size", WARN, `${res} is on the low side for the ${PURPOSE[f]}.`, f === "back" ? "Hold the passport closer so the photo page fills the frame." : "Hold the device a bit closer to your face.", "low res " + res, res);
+  else add("resolution", "Picture size", BAD, `${res} is too small for the ${PURPOSE[f]}.`, "Try another browser (Safari on iPhone/iPad, Chrome on Android) or another device.", "too low res " + res, res);
+
+  // Focus / sharpness (heuristic: never "won't work", the scene matters too)
+  const sh = m.sharpness_p80;
+  const shOk = f === "back" ? 100 : 20;
+  if (sh == null) add("focus", "Focus", WARN, "Sharpness couldn't be measured.", "Run the check again.", "focus not measured", null);
+  else if (sh >= shOk) add("focus", "Focus", GOOD, f === "back" ? "The page looks sharp." : "The picture looks sharp.", "", "focus ok", sh);
+  else add("focus", "Focus", WARN, f === "back" ? "The page looks blurry, or nothing detailed is in view." : "The picture looks soft.",
+           f === "back" ? "Hold the photo page about 20 cm away, inside the frame, and wait a second for it to sharpen." : "Wipe the front lens and hold the device steady.", "blurry (" + sh + ")", sh);
+
+  // Light and glare
+  const br = m.brightness_median, gl = m.glare_ratio_median;
+  if (br == null) add("light", "Light", WARN, "Light couldn't be measured.", "Run the check again.", "light not measured", null);
+  else if (br < 35) add("light", "Light", f === "back" ? WARN : BAD, "It's far too dark.", "More light: turn on a lamp or face a window.", "too dark", br);
+  else if (br < 65) add("light", "Light", WARN, "It's a bit dark.", "More light: turn on a lamp or face a window.", "dark", br);
+  else if (br > 215) add("light", "Light", WARN, "The picture is washed out (too bright).", "Move away from direct sun or a bright lamp behind the subject.", "too bright", br);
+  else if (f === "back" && gl != null && gl > 0.04) add("light", "Light", WARN, "There's glare on the page.", "Tilt the passport slightly so reflections move off the page.", "glare", gl);
+  else add("light", "Light", GOOD, "Light looks fine.", "", "light ok", br);
+
+  // Reframing: Center Stage / auto-framing on the front camera, lens switching / movement on the back
+  const ev = m.reframing_events, md = m.max_scale_deviation;
+  const fLabel = isApple ? "Center Stage / auto-framing" : "Auto-framing";
+  const fFix = isApple ? "Turn off Center Stage: Control Center → Video Effects → Center Stage, then run again."
+                       : "Turn off Auto Framing if your tablet has it, and keep your head still.";
+  const nums = ev + " events, max " + (md * 100).toFixed(1) + "%" + (m.content_offset_ratio_15 != null ? ", " + Math.round(m.content_offset_ratio_15 * 100) + "% of frames >15% off" : "") + (m.camera_changes ? ", " + m.camera_changes + " camera changes" : "");
+  if (!m.scale_samples || m.scale_samples <= 3) add("reframing", f === "front" ? fLabel : "Steady picture", WARN, "Not enough frames to judge.", "Run the check again.", "reframing not measured", null);
+  else if (ev === 0 && md < 0.03 && !m.camera_changes) add("reframing", f === "front" ? fLabel : "Steady picture", GOOD,
+      f === "front" ? "No automatic zoom or reframing." : "The picture stayed steady.", "", f === "front" ? (isApple ? "Center Stage off" : "no auto-framing") : "steady", (md * 100).toFixed(1) + "%");
+  else if (f === "front") {
+    let v;
+    if (m.camera_changes) v = ev <= 1 && md < 0.08 ? WARN : BAD;          // the camera itself zoomed / switched
+    else v = (m.content_offset_ratio_15 || 0) > 0.5 ? BAD : WARN;         // content only: head movement unless sustained
+    const reason = v === BAD
+      ? (isApple ? "The picture keeps zooming and reframing on its own (Center Stage)." : "The picture stayed zoomed or reframed for most of the check (auto-framing).")
+      : m.camera_changes ? "Some automatic zoom or reframing was seen."
+      : "The picture moved a bit, probably your head moving" + (isApple ? ", or Center Stage." : ", or auto-framing.");
+    add("reframing", fLabel, v, reason, fFix,
+        "reframing x" + ev + (isApple ? " (Center Stage on?)" : m.camera_changes ? " (auto-framing?)" : " (head movement or auto-framing)"), nums);
+  } else if (!m.camera_changes) add("reframing", "Steady picture", GOOD, "Picture steady (the passport moved a bit, that's fine).", "",
+      "steady (hand movement only)", "camera unchanged; content " + ev + " events, max " + (md * 100).toFixed(1) + "%");
+  else add("reframing", "Steady picture", m.camera_changes >= 3 ? BAD : WARN,
+      "The camera changed " + (m.camera_change_kinds || []).join(" / ") + " during the check" + (m.camera_changes > 1 ? " (" + m.camera_changes + " times)." : "."),
+      "Hold the passport still at about 20 cm; very close up, some phones switch lenses.",
+      "camera changed x" + m.camera_changes + " (" + (m.camera_change_kinds || []).join("+") + ")", m.camera_changes + " changes; content max " + (md * 100).toFixed(1) + "%");
+
+  // Frame rate
+  const fps = m.fps_measured != null ? m.fps_measured : m.fps_reported;
+  if (fps == null) { /* not measurable: no verdict */ }
+  else if (fps >= 20) add("fps", "Smooth video", GOOD, `${Math.round(fps)} frames per second.`, "", Math.round(fps) + " fps", fps);
+  else if (fps >= 12 || f === "back") add("fps", "Smooth video", WARN, `Only ${Math.round(fps)} frames per second.`, "Close other apps, turn off Low Power Mode, and run again.", "slow " + Math.round(fps) + " fps", fps);
+  else add("fps", "Smooth video", BAD, `Only ${Math.round(fps)} frames per second, too slow for the face check.`, "Close other apps, turn off Low Power Mode, and run again.", "slow " + Math.round(fps) + " fps", fps);
+
+  // Face found (only where the browser can detect faces)
+  if (f === "front" && m.face_found_ratio != null) {
+    if (m.face_found_ratio >= 0.5) add("face", "Face in view", GOOD, "Your face was found.", "", "face found", m.face_found_ratio);
+    else add("face", "Face in view", WARN, "Your face wasn't found in most frames.", "Keep your face inside the oval with light in front of you.", "face not found", m.face_found_ratio);
+  }
+  return C;
+}
+
+const HEADLINE = {
+  back: { [GOOD]: "The passport scan should work.", [WARN]: "The passport scan might struggle.", [BAD]: "The passport scan won't work like this." },
+  front: { [GOOD]: "The face check should work.", [WARN]: "The face check might struggle.", [BAD]: "The face check won't work like this." },
+};
+
+function renderResult(f, verdict, checks) {
+  const fixes = checks.filter(c => c.verdict !== GOOD && c.fix);
+  const sub = verdict === GOOD ? "Everything we measured looks fine." : fixes.length ? "Fix the items marked below, then run again." : "";
+  $("result").innerHTML =
+    `<div class="verdict v-${verdict}"><span class="badge">${VLABEL[verdict]}</span><div><h3>${esc(HEADLINE[f][verdict])}</h3>` +
+    `<p>${esc(cap(sideName(f)) + " camera, " + PURPOSE[f] + ". " + sub)}</p></div></div>` +
+    `<ul class="checks">` + checks.map(c =>
+      `<li><span class="dot d-${c.verdict}"></span><span class="lbl">${esc(c.label)}</span><span class="vw t-${c.verdict}">${VLABEL[c.verdict]}</span>` +
+      `<span class="why">${esc(c.reason)}</span>${c.verdict !== GOOD && c.fix ? `<span class="fix">${esc(c.fix)}</span>` : ""}</li>`).join("") + `</ul>`;
+  $("resultCard").hidden = false;
+}
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+function renderMeasurements(m, preset, constraints) {
+  const rows = [["side", m.facing_requested], ["request", preset], ["constraints", JSON.stringify(constraints)], ...Object.entries(m).filter(([k]) => k !== "facing_requested")];
+  $("measTable").tBodies[0].innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v == null ? "–" : typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`).join("");
+}
+
+// Readiness across both cameras, remembered on this device only.
+const RKEY = "camera-check.readiness.v1";
+let readiness = {};
+try { readiness = JSON.parse(localStorage.getItem(RKEY) || "{}") || {}; } catch (e) { readiness = {}; }
+function saveReadiness() { try { localStorage.setItem(RKEY, JSON.stringify(readiness)); } catch (e) {} }
+function renderReadiness() {
+  const b = readiness.back, f = readiness.front;
+  if (!b || !f) { $("readyCard").hidden = true; return; }
+  const overall = worst([b.verdict, f.verdict]);
+  const msg = { [GOOD]: "Both cameras look ready for enrollment.", [WARN]: "Enrollment may work, but fix the items below first.", [BAD]: "Enrollment won't work on this device until the items below are fixed." }[overall];
+  const row = (name, r) => `<div class="ready-row"><b>${name}</b><span class="t-${r.verdict}" style="font-weight:600">${VLABEL[r.verdict]}</span>` +
+    `<span class="sub">${esc(r.fixes && r.fixes.length ? r.fixes.join(" ") : r.summary || "")} · ${esc(new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div>`;
+  $("ready").innerHTML = `<div class="verdict v-${overall}" style="margin-bottom:8px"><span class="badge">${VLABEL[overall]}</span><div><p style="margin:0">${esc(msg)}</p></div></div>` +
+    row("Passport scan (back camera)", b) + row("Face check (front camera)", f);
+  $("readyCard").hidden = false;
+}
+$("clearReady").onclick = () => { readiness = {}; saveReadiness(); renderReadiness(); };
+
+async function save(payload) {
+  const r = await fetch("/api/camera-debug", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return j;
+}
+
+function basePayload(kind) {
+  return {
+    page: "camera-debug", captured_at: new Date().toISOString(),
+    preset: current && current.preset.name, preset_id: current && current.preset.id,
+    requested_constraints: current && current.constraints, error: current && current.error, fell_back_to: current && current.fellBack,
+    platform_detection: { isIPad, userAgent: ua, platform, maxTouchPoints: mtp },
+    ...snapshot(),
+    zoom_stats: stats ? zoomStats() : null,
+    zoom_samples: stats ? stats.samples.slice(-150) : [],
+    settings_log: logLines.slice(-100),
+    summary: results,
+    // added fields (older files don't have them)
+    kind, facing: current ? current.facing : facing, device_kind: deviceKind,
+  };
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function runCheck() {
+  if (checking) return;
+  checking = true; checkAbort = false;
+  runAllAbort = true;
+  while ($("runall").disabled) await sleep(100);   // let a running "Run all" stop first
+  if (current && track) record();
+  const f = facing;
+  $("runCheck").disabled = true; $("pickBack").disabled = true; $("pickFront").disabled = true;
+  $("cancelRow").hidden = false; $("barBox").hidden = false; $("bar").style.width = "0";
+  $("resultCard").hidden = true; $("saved").textContent = "";
+  const base = MAIN[f], dev = selectedDevice();
+  const preset = dev ? { id: base.id, name: base.name + " [picked device]", v: () => ({ ...base.v(), facingMode: undefined, deviceId: { exact: dev } }) } : base;
+  const vc = preset.v(); if (vc.facingMode === undefined) delete vc.facingMode;
+  const ok = await start(preset, vc, { sizeFallback: true });
+  if (ok) {
+    $("previewBox").scrollIntoView({ behavior: "smooth", block: "center" });
+    const dur = DURATION[f], t0 = Date.now();
+    while (!checkAbort && track && Date.now() - t0 < dur) {
+      const left = Math.ceil((dur - (Date.now() - t0)) / 1000);
+      $("overlay").textContent = (Date.now() - t0 < 1000 ? "Getting ready…" : f === "back" ? "Hold the passport still… " : "Turn your head slowly… ") + left;
+      $("bar").style.width = Math.min(100, (Date.now() - t0) / dur * 100) + "%";
+      $("status").textContent = "Checking the " + sideName(f) + " camera…";
+      await sleep(200);
+    }
+    $("overlay").textContent = "";
+  }
+  if (checkAbort) {
+    if (track) record();
+    stopStream(); endCheckUi(); $("status").textContent = "Check cancelled."; return;
+  }
+  const m = measure(ok);
+  const checks = evaluate(f, m), verdict = worst(checks.map(c => c.verdict));
+  if (ok) record();
+  const payload = {
+    ...basePayload("check"),
+    facing_reported: m.facing_reported,
+    verdict: VLABEL[verdict], verdict_code: verdict, headline: HEADLINE[f][verdict],
+    checks, measurements: m, check_duration_ms: DURATION[f],
+  };
+  stopStream();
+  renderResult(f, verdict, checks);
+  renderMeasurements(m, preset.name, current.constraints.video);
+  const fixes = checks.filter(c => c.verdict !== GOOD && c.fix).map(c => c.fix);
+  readiness[f] = { verdict, fixes: [...new Set(fixes)].slice(0, 3), summary: checks.map(c => c.short).join(", "), at: Date.now() };
+  saveReadiness(); renderReadiness();
+  payload.readiness = readiness.back && readiness.front ? { back: readiness.back.verdict, front: readiness.front.verdict, overall: worst([readiness.back.verdict, readiness.front.verdict]) } : null;
+  endCheckUi();
+  $("status").textContent = "";
+  $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  try { const j = await save(payload); $("saved").textContent = "Saved for debugging on the laptop (" + j.json + ")."; }
+  catch (e) { $("saved").textContent = "Couldn't save this result on the laptop (" + e.message + ")."; }
+}
+function endCheckUi() {
+  checking = false;
+  $("runCheck").disabled = false; $("pickBack").disabled = false; $("pickFront").disabled = false;
+  $("cancelRow").hidden = true; $("barBox").hidden = true;
+}
+$("runCheck").onclick = runCheck;
+$("cancel").onclick = () => { checkAbort = true; };
+$("again").onclick = () => { $("s3").scrollIntoView({ behavior: "smooth" }); runCheck(); };
+$("other").onclick = () => { setFacing(facing === "back" ? "front" : "back"); $("resultCard").hidden = true; $("s1").scrollIntoView({ behavior: "smooth" }); };
+
+// ---------------------------------------------------------------- advanced controls
+async function runPreset(i) { const p = PRESETS[i]; return start(p, p.v()); }
+const guardIdle = () => { if (checking) { $("status").textContent = "Wait for the check to finish."; return false; } return true; };
+
+$("run").onclick = () => { if (!guardIdle()) return; if (current && track) record(); runPreset(+sel.value); };
+$("runcustom").onclick = () => {
+  if (!guardIdle()) return;
+  let v; try { v = JSON.parse($("custom").value); } catch (e) { alert("Invalid JSON: " + e.message); return; }
+  if (current && track) record();
+  start({ id: "custom-" + Date.now(), name: "custom " + JSON.stringify(v) }, v);
+};
+$("stop").onclick = () => { runAllAbort = true; if (checking) { checkAbort = true; return; } if (current && track) record(); stopStream(); $("status").textContent = "Stopped."; };
+$("refresh").onclick = listCameras;
+$("runall").onclick = async () => {
+  if (!guardIdle()) return;
+  runAllAbort = false; $("runall").disabled = true;
+  for (let i = 0; i < PRESETS.length && !runAllAbort; i++) {
+    sel.value = i;
+    const ok = await runPreset(i);
+    if (ok) { await sleep(6000); if (!runAllAbort) record(); }
+  }
+  $("runall").disabled = false; $("status").textContent = runAllAbort ? "Run all stopped." : "Run all done.";
+};
+
+$("capture").onclick = async () => {
+  const payload = basePayload("snapshot");
+  if ($("saveimg").checked && $("v").videoWidth) {
+    const c = document.createElement("canvas"); c.width = $("v").videoWidth; c.height = $("v").videoHeight;
+    c.getContext("2d").drawImage($("v"), 0, 0);
+    payload.image_data_url = c.toDataURL("image/jpeg", 0.9);
+  }
+  if (!track) $("capstatus").textContent = "No camera running; saving settings only…";
+  else $("capstatus").textContent = "Saving…";
+  try { const j = await save(payload); $("capstatus").textContent = "Saved " + j.json + (j.image ? " + " + j.image : ""); }
+  catch (e) { $("capstatus").textContent = "Error: " + e.message; }
+};
+
+$("live").textContent = JSON.stringify({ userAgent: ua, platform, maxTouchPoints: mtp, isIPad }, null, 1);
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener("devicechange", listCameras);
+$("shareBtn").onclick = () => { $("shareDlg").hidden = false; };
+$("shareClose").onclick = () => { $("shareDlg").hidden = true; };
+$("shareDlg").onclick = e => { if (e.target === $("shareDlg")) $("shareDlg").hidden = true; };
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("shareDlg").hidden = true; });
+setFacing("back");
+renderReadiness();
+</script>
+</body>
+</html>
