@@ -97,6 +97,7 @@ pub mod tally_public_verification;
 pub mod tally_sheet_import;
 pub mod tally_sheets;
 pub mod task_audit;
+pub mod task_password;
 pub mod task_queues;
 pub mod tasks_execution;
 pub mod tasks_semaphore;

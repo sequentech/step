@@ -10,6 +10,10 @@
 //! environment and checks where the pools connect, so these adapters never
 //! reach the database the environment names. Their writes commit: each test
 //! uses a tenant of its own and deletes its rows at the end.
+//!
+//! The task passwords harvest stores in the vault are also stored and loaded
+//! here, with a synthetic `EnvVarMasterSecret`: that test is ignored, and CI
+//! runs it with the vault configured.
 
 // Casting a ballot is one deeply nested future.
 #![recursion_limit = "256"]
@@ -21,6 +25,7 @@ use deadpool_postgres::Pool;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::hasura::extra::TasksExecutionStatus;
+use sequent_core::types::secret::SecretString;
 use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::future::Future;
@@ -33,6 +38,7 @@ use windmill::services::cast_ballot::{try_cast_ballot, CastBallotInput};
 use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::insert_cast_vote::CastVoteError;
 use windmill::services::receive_ballot::{try_receive_ballot, ReceiveBallotInput};
+use windmill::services::task_password::{load_task_password, store_task_password};
 
 static FIXTURE: OnceCell<Pool> = OnceCell::const_new();
 
@@ -761,6 +767,51 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
         .await;
 
         assert!(matches!(refused, Err(CastVoteError::AreaNotFound)));
+    })
+}
+
+/// Harvest stores a task's password in its own transaction before sending
+/// the task, and the task loads it before the transaction that does its work.
+#[test]
+#[ignore = "synthetic EnvVarMasterSecret only"]
+fn a_task_loads_the_password_harvest_stored_for_its_execution() {
+    run(async {
+        assert_eq!(
+            std::env::var("SECRETS_BACKEND").as_deref(),
+            Ok("EnvVarMasterSecret")
+        );
+        fixture().await;
+        let ids = ids!();
+        let tenant = Tenant::new(ids.id(1)).await;
+        let task_execution_id = ids.id(2);
+
+        let secret_id = store_task_password(
+            &tenant.0,
+            &task_execution_id,
+            &SecretString::from("the-task-password"),
+        )
+        .await
+        .unwrap();
+        let password = load_task_password(&tenant.0, &task_execution_id, &secret_id)
+            .await
+            .unwrap();
+        assert_eq!(password.expose_secret(), "the-task-password");
+        assert!(load_task_password(&tenant.0, &ids.id(3), &secret_id)
+            .await
+            .is_err());
+
+        fixture()
+            .await
+            .get()
+            .await
+            .unwrap()
+            .execute(
+                "DELETE FROM sequent_backend.secret WHERE tenant_id = $1::text::uuid",
+                &[&tenant.0],
+            )
+            .await
+            .unwrap();
+        tenant.delete().await;
     })
 }
 

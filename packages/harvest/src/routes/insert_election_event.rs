@@ -14,6 +14,7 @@ use sequent_core::election_config::{import_problems, Problem};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
+use sequent_core::types::secret::SecretString;
 use sequent_core::util::integrity_check::{
     integrity_check, HashFileVerifyError,
 };
@@ -33,6 +34,7 @@ use windmill::services::import::import_election_event::{
 };
 use windmill::services::import::rejection::problems_of;
 use windmill::services::messaging::config::MessagingConfigPermission;
+use windmill::services::task_password::store_task_password;
 use windmill::services::tasks_execution::*;
 use windmill::services::tasks_execution::{
     update_complete, update_fail, update_fail_with_problems,
@@ -283,6 +285,17 @@ pub(crate) fn stamp_initiators(
     });
 }
 
+/// The archive's password, if the caller sent one: an empty password means
+/// none, so nothing is stored in the vault for it.
+fn import_password(
+    input: &import_election_event::ImportElectionEventBody,
+) -> Option<&SecretString> {
+    input
+        .password
+        .as_ref()
+        .filter(|password| !password.is_empty())
+}
+
 // The body carries the archive's password: never traced.
 #[instrument(skip(body, claims, activity))]
 #[post("/import-election-event", format = "json", data = "<body>")]
@@ -469,6 +482,33 @@ pub async fn import_election_event_f(
         }));
     }
 
+    // The task message carries only the vault secret id of the password:
+    // `ImportElectionEventBody` never serializes it.
+    let password_secret_id = match import_password(&input) {
+        Some(password) => match store_task_password(
+            &input.tenant_id,
+            &task_execution.id,
+            password,
+        )
+        .await
+        {
+            Ok(secret_id) => Some(secret_id),
+            Err(err) => {
+                let message =
+                    format!("Failed to store the import password: {err:?}");
+                let _res = update_fail(&task_execution, &message).await;
+                return Ok(Json(ImportElectionEventOutput {
+                    id: Some(id),
+                    message: None,
+                    error: Some(message),
+                    task_execution: Some(task_execution),
+                    problems: None,
+                }));
+            }
+        },
+        None => None,
+    };
+
     let celery_app = get_celery_app().await;
     let _celery_task = match celery_app
         .send_task(import_election_event::import_election_event::new(
@@ -476,6 +516,7 @@ pub async fn import_election_event_f(
             id.clone(),
             input.tenant_id.clone(),
             task_execution.clone(),
+            password_secret_id,
         ))
         .await
     {
@@ -548,6 +589,21 @@ mod tests {
             },
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_a_non_empty_password_goes_to_the_vault() {
+        let mut input = body("tenant");
+        assert!(import_password(&input).is_none());
+
+        input.password = Some(SecretString::default());
+        assert!(import_password(&input).is_none());
+
+        input.password = Some("archive-password".into());
+        assert_eq!(
+            import_password(&input).map(SecretString::expose_secret),
+            Some("archive-password")
+        );
     }
 
     #[test]
