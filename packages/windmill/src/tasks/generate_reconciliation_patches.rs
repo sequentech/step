@@ -35,8 +35,7 @@ use crate::services::ballot_box::get_voter_ballot_states;
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::documents::{get_document_as_temp_file, upload_and_return_document};
-use crate::services::electoral_log::ElectoralLog;
-use crate::services::electoral_log_board::get_event_board;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::external::reconciliation::csv::{
     split_meta_and_csv, ReconciliationRowBatches,
 };
@@ -56,6 +55,7 @@ use crate::services::tasks_execution::{update, update_complete_with_annotations,
 use crate::services::users::{
     fetch_realm_voter_snapshots_by_usernames, fetch_realm_voter_snapshots_page, VoterSnapshot,
 };
+use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::types::error::{Error, Result};
 use celery::error::TaskError;
 use electoral_log::messages::newtypes::ExternalReconciliationKind;
@@ -475,35 +475,31 @@ async fn run_generate_reconciliation_patches(
     .map_err(|err| format!("Error uploading the diff envelope: {err:?}"))?;
 
     // Electoral log: "patch generated" run-level entry.
-    let slug = std::env::var("ENV_SLUG").map_err(|err| format!("Missing ENV_SLUG: {err}"))?;
-    let board_name = get_event_board(&body.tenant_id, &body.election_event_id, &slug);
-    let electoral_log = ElectoralLog::new(
+    ActionLog::for_the_system(
         &hasura_transaction,
         &body.tenant_id,
-        Some(&body.election_event_id),
-        &board_name,
+        &body.election_event_id,
     )
     .await
-    .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?;
-    electoral_log
-        .post_external_reconciliation(
-            body.election_event_id.clone(),
-            ExternalReconciliationKind::PatchGenerated,
-            meta.sequence,
-            meta.generated_at,
-            source_sha256.clone(),
-            external_patch_sha256.clone(),
-            None,
-            Some(body.requested_by_user_id.clone()),
-            body.requested_by_username.clone(),
-        )
-        .await
-        .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
+    .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?
+    .external_reconciliation(
+        ExternalReconciliationKind::PatchGenerated,
+        meta.sequence,
+        meta.generated_at,
+        source_sha256.clone(),
+        external_patch_sha256.clone(),
+        None,
+        Some(body.requested_by_user_id.clone()),
+        body.requested_by_username.clone(),
+    )
+    .await
+    .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
     hasura_transaction
         .commit()
         .await
         .map_err(|err| format!("Error committing transaction: {err}"))?;
+    kick_audit_log_outbox();
 
     Ok(GeneratedReconciliationRound {
         document_id: envelope_document_id,

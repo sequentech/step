@@ -1049,7 +1049,11 @@ async fn pin_key(
         return check_pin(key, Some(&pin), tenant_id, election_event_id);
     }
     let scope = crate::services::electoral_log_deferral::scope_key(tenant_id, election_event_id);
-    let admission = crate::services::electoral_log::ScopeAdmission::admit(&scope).await?;
+    let admission = crate::services::electoral_log::ScopeAdmission::admit_within(
+        &scope,
+        crate::services::electoral_log::DIRECT_WRITE_WAIT,
+    )
+    .await?;
     let message = Message::cast_vote_seal_key_published_message(
         key.pin(tenant_id, election_event_id),
         &SigningData::with_signers(signer.clone(), "", signer),

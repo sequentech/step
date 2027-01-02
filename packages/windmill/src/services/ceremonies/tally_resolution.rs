@@ -23,7 +23,7 @@ use crate::postgres::tally_session_resolution::{
     submit_resolution, update_resolution,
 };
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
 
 /// Groups resolved IRV tie-break rows into a per-contest map keyed by the
 /// actual contest UUID.
@@ -128,19 +128,17 @@ pub async fn check_for_tie_resolutions(
     Ok(TieResolutionCheck { pending })
 }
 
-/// Checks for pending IRV tie-breaks in the freshly-computed results, ensures a
-/// `tally_session_resolution` record exists for each, and posts a
-/// `tally_paused_pending_resolution` entry to the electoral log.
+/// Checks for pending IRV tie-breaks in the freshly-computed results and ensures
+/// a `tally_session_resolution` record exists for each.
 ///
-/// Returns the IDs of all pending resolution records (empty if no ties detected).
+/// Returns the IDs of all pending resolution records (empty if no ties detected),
+/// for the tally to record its pause in the electoral log.
 pub async fn handle_pending_irv_resolutions(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
     tally_session_id: &str,
-    bulletin_board_reference: Option<serde_json::Value>,
-    tally_session_election_ids: Option<Vec<String>>,
 ) -> Result<Vec<String>> {
     let tie_resolutions = check_for_tie_resolutions(
         hasura_transaction,
@@ -197,24 +195,6 @@ pub async fn handle_pending_irv_resolutions(
         "Tally paused - awaiting administrator tie-break decisions for {} contest(s)",
         pending_resolution_ids.len()
     );
-    let board_name = get_election_event_board(bulletin_board_reference)
-        .with_context(|| "missing bulletin board")?;
-    let electoral_log = ElectoralLog::new(
-        hasura_transaction,
-        tenant_id,
-        Some(election_event_id),
-        board_name.as_str(),
-    )
-    .await?;
-    electoral_log
-        .post_tally_paused_pending_resolution(
-            election_event_id.to_string(),
-            tally_session_election_ids,
-            pending_resolution_ids.clone(),
-        )
-        .await
-        .with_context(|| "error posting tally paused to electoral log")?;
-
     Ok(pending_resolution_ids)
 }
 
@@ -280,22 +260,12 @@ pub async fn submit_tally_resolution(
 
     let election_event =
         get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
-    let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
+    get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
-    let electoral_log = ElectoralLog::for_admin_user(
-        hasura_transaction,
-        &board_name,
-        tenant_id,
-        election_event_id,
-        user_id,
-        username.clone(),
-        tally_session.election_ids.clone(),
-        None,
-    )
-    .await?;
 
-    // Validate and submit each resolution
-    let mut resolved_count = 0;
+    // Validate and submit each resolution. Kept for the electoral log: its
+    // contest and id, and whether it changes an earlier decision.
+    let mut decided: Vec<(String, String, bool)> = vec![];
 
     for tie_resolution in resolutions {
         // First submission: find the single Pending record for this contest.
@@ -363,17 +333,6 @@ pub async fn submit_tally_resolution(
                 user_id,
             )
             .await?;
-            electoral_log
-                .post_tally_tie_resolved(
-                    election_event_id.to_string(),
-                    tally_session.election_ids.clone(),
-                    tie_resolution.contest_id.clone(),
-                    resolution_id,
-                    Some(user_id.to_string()),
-                    username.clone(),
-                )
-                .await
-                .with_context(|| "error posting tally tie resolved to electoral log")?;
         } else {
             // Re-submission: admin changed their mind — update the existing record
             info!(
@@ -389,20 +348,13 @@ pub async fn submit_tally_resolution(
                 user_id,
             )
             .await?;
-            electoral_log
-                .post_tally_tie_resolution_updated(
-                    election_event_id.to_string(),
-                    tally_session.election_ids.clone(),
-                    tie_resolution.contest_id.clone(),
-                    resolution_id,
-                    Some(user_id.to_string()),
-                    username.clone(),
-                )
-                .await
-                .with_context(|| "error posting tally tie resolution updated to electoral log")?;
         }
 
-        resolved_count += 1;
+        decided.push((
+            tie_resolution.contest_id.clone(),
+            resolution_id,
+            resubmission,
+        ));
     }
 
     let election_ids = tally_session.election_ids.clone().unwrap_or_default();
@@ -422,7 +374,37 @@ pub async fn submit_tally_resolution(
         submission
     );
 
-    Ok(resolved_count)
+    let log = ActionLog::for_admin_user(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        user_id,
+        username.clone(),
+        tally_session.election_ids.clone(),
+        None,
+    )
+    .await?;
+    let decisions = decided.len();
+    for (contest_id, resolution_id, resubmission) in decided {
+        let election_ids = tally_session.election_ids.clone();
+        let user_id = Some(user_id.to_string());
+        let username = username.clone();
+        if resubmission {
+            log.tally_tie_resolution_updated(
+                election_ids,
+                contest_id,
+                resolution_id,
+                user_id,
+                username,
+            )
+            .await?;
+        } else {
+            log.tally_tie_resolved(election_ids, contest_id, resolution_id, user_id, username)
+                .await?;
+        }
+    }
+
+    Ok(decisions)
 }
 
 /// Sets the tally running again with the submitted decisions, so it re-runs

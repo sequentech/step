@@ -596,7 +596,8 @@ class BackendJourneys(unittest.TestCase):
         # Initial dashboards are recorded once using the new event's system key.
         self.assert_imported_monitoring_defaults(event_id)
         self.assertEqual(
-            self.electoral_log(event_id), collections.Counter({"MonitoringConfigChanged": 1})
+            self.wait_for_log(event_id, {"MonitoringConfigChanged": 1}),
+            collections.Counter({"MonitoringConfigChanged": 1}),
         )
         # An unknown event never reads another event's records.
         self.assertEqual(self.electoral_log(str(uuid.uuid4())), collections.Counter())

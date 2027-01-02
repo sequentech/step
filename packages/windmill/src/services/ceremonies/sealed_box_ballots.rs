@@ -23,6 +23,7 @@ use crate::services::ceremonies::tally_validation::{
     validate_sealed_boxes_tallied, ExpectedBallotBox,
 };
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::electoral_log::{ScopeAdmission, DIRECT_WRITE_WAIT};
 use crate::services::electoral_log_board::{
     get_board_signer, get_event_databases, get_event_store,
 };
@@ -859,10 +860,7 @@ fn count_manifest(
 /// refusal ([`crate::services::electoral_log_deferral::is_scope_gated`]) fails
 /// this step visibly with nothing signed; its rerun posts the same records
 /// (fixed delivery IDs).
-async fn admit(
-    log: &SealedBoxLog,
-    ballot_box: &SealedBox<'_>,
-) -> Result<Option<crate::services::electoral_log::ScopeAdmission>> {
+async fn admit(log: &SealedBoxLog, ballot_box: &SealedBox<'_>) -> Result<Option<ScopeAdmission>> {
     if !log.gated {
         return Ok(None);
     }
@@ -871,7 +869,7 @@ async fn admit(
         &ballot_box.election_event_id.to_string(),
     );
     Ok(Some(
-        crate::services::electoral_log::ScopeAdmission::admit(&scope)
+        ScopeAdmission::admit_within(&scope, DIRECT_WRITE_WAIT)
             .await
             .context("The tally's ballot-box record waits for its electoral log's order")?,
     ))

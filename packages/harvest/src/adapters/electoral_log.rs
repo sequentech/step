@@ -11,9 +11,10 @@ use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::services::election_event_board::get_election_event_board;
 use windmill::services::electoral_log::{
     log_ballot_publication_failure, post_voter_secret_attribute_audit,
-    ElectoralLog, ElectoralLogAdminContext, VoterSecretAttributeAction,
+    ElectoralLogAdminContext, VoterSecretAttributeAction,
     VoterSecretAttributeAudit,
 };
+use windmill::services::electoral_log_action::ActionLog;
 
 /// The election event's electoral log on its bulletin board.
 pub struct BoardElectoralLogs;
@@ -49,10 +50,10 @@ impl ElectoralLogs for BoardElectoralLogs {
             entry.election_event_id,
         )
         .await?;
-        let electoral_log = ElectoralLog::for_admin_user(
+        get_election_event_board(event.bulletin_board_reference)
+            .ok_or(anyhow!("missing board"))?;
+        ActionLog::for_admin_user(
             transaction,
-            &get_election_event_board(event.bulletin_board_reference)
-                .ok_or(anyhow!("missing board"))?,
             entry.tenant_id,
             entry.election_event_id,
             entry.user_id,
@@ -60,16 +61,14 @@ impl ElectoralLogs for BoardElectoralLogs {
             None,
             None,
         )
-        .await?;
-        electoral_log
-            .post_approval_matrix_updated(
-                entry.election_event_id.to_string(),
-                entry.version,
-                entry.sha256,
-                Some(entry.user_id.to_string()),
-                entry.username,
-            )
-            .await
+        .await?
+        .approval_matrix_updated(
+            entry.version,
+            entry.sha256,
+            Some(entry.user_id.to_string()),
+            entry.username,
+        )
+        .await
     }
 
     async fn ballot_publication_failure(

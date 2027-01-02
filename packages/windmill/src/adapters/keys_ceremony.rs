@@ -8,11 +8,11 @@ use crate::ports::keys_ceremony::{
     KeysCeremonyTasks, KeysCeremonyTrustees,
 };
 use crate::postgres::{election, election_event, keys_ceremony, trustee};
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
 use crate::tasks::create_keys::create_keys;
 use crate::tasks::set_public_key::set_public_key;
 use crate::types::error::Error;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use celery::Celery;
 use deadpool_postgres::Transaction;
 use sequent_core::types::hasura::core::{Election, ElectionEvent, KeysCeremony, Trustee};
@@ -252,27 +252,18 @@ pub struct ElectoralLogKeysCeremonyAudit<'a> {
 
 impl KeysCeremonyAudit for ElectoralLogKeysCeremonyAudit<'_> {
     async fn keygen(&self, entry: KeygenAuditEntry) -> Result<()> {
-        let election_ids = entry.election_id.clone().map(|id| vec![id]);
-        let electoral_log = ElectoralLog::for_admin_user(
+        ActionLog::for_admin_user(
             self.transaction,
-            &entry.board_name,
             &entry.tenant_id,
             &entry.stored_election_event_id,
             &entry.user_id,
             Some(entry.username.clone()),
-            election_ids,
+            entry.election_id.clone().map(|id| vec![id]),
             None,
         )
-        .await?;
-        electoral_log
-            .post_keygen(
-                entry.election_event_id,
-                Some(entry.user_id),
-                Some(entry.username),
-                entry.election_id,
-            )
-            .await
-            .with_context(|| "error posting to the electoral log")
+        .await?
+        .keygen(Some(entry.user_id), Some(entry.username), entry.election_id)
+        .await
     }
 }
 

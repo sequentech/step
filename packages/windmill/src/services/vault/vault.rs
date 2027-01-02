@@ -352,13 +352,16 @@ pub async fn pending_mac_key(
 }
 
 /// The tenant's pending-statement MAC key, made (32 random bytes) the first
-/// time, in `hasura_transaction`. Creators of one tenant are serialized by a
-/// transaction lock, so a race makes a single key.
+/// time, in `hasura_transaction`. Only its creators take the tenant's lock, so a
+/// race makes a single key and nobody waits for it afterwards.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_or_create_pending_mac_key(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
 ) -> Result<[u8; 32]> {
+    if let Some(key) = pending_mac_key(hasura_transaction, tenant_id).await? {
+        return Ok(key);
+    }
     hasura_transaction
         .query(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",

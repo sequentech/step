@@ -50,7 +50,7 @@ use crate::services::database::get_hasura_pool;
 use crate::services::election::get_election_event_elections;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_event_status;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::initialization_record::stage_initialization_log;
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_board::{
@@ -58,6 +58,7 @@ use crate::services::protocol_board::{
     load_tally_boards,
 };
 use crate::services::reports::electoral_results::ElectoralResults;
+use crate::services::reports::generation::{log_sealed_manifests, ReportRequester};
 use crate::services::reports::initialization::InitializationTemplate;
 use crate::services::reports::template_renderer::{
     ReportOriginatedFrom, ReportOrigins, TemplateRenderer,
@@ -76,6 +77,7 @@ use crate::services::temp_path::{
 use crate::services::users::list_users;
 use crate::services::users::ListUsersFilter;
 use crate::services::weight_batches::{collect_weighted_payloads, contest_weight_batches};
+use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::tasks::signing_log_outbox::kick_signing_log_outbox;
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context, Result as AnyhowResult};
@@ -1087,6 +1089,8 @@ fn drop_channel_counts(
     Ok(())
 }
 
+/// What a tally run counts, or `None` when there is nothing to count yet. The
+/// last value: the decided resolutions, when the run counts again with them.
 #[instrument(skip_all, err)]
 async fn map_plaintext_data(
     hasura_transaction: &Transaction<'_>,
@@ -1110,6 +1114,7 @@ async fn map_plaintext_data(
         Vec<TallySheet>,
         ElectionEvent,
         TallySession,
+        Option<Vec<String>>,
     )>,
 > {
     // fetch election_event
@@ -1383,26 +1388,6 @@ async fn map_plaintext_data(
     let mut session_ids: Vec<i64> = decrypted.keys().copied().collect();
     session_ids.sort_unstable();
 
-    if tie_break_rerun {
-        let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
-            .with_context(|| "missing bulletin board")?;
-        let electoral_log = ElectoralLog::new(
-            hasura_transaction,
-            &tenant_id,
-            Some(&election_event_id),
-            board_name.as_str(),
-        )
-        .await?;
-        electoral_log
-            .post_tally_resumed_with_resolution(
-                election_event_id.clone(),
-                tally_session.election_ids.clone(),
-                resolved_resolution_ids,
-            )
-            .await
-            .with_context(|| "error posting tally resumed to electoral log")?;
-    }
-
     // get ballot styles, from where we'll get the Contest(s)
     let ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_styles)?;
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
@@ -1444,6 +1429,7 @@ async fn map_plaintext_data(
         tally_sheets,
         election_event,
         tally_session,
+        tie_break_rerun.then_some(resolved_resolution_ids),
     )))
 }
 
@@ -1669,6 +1655,7 @@ pub async fn execute_tally_session_wrapped(
         tally_sheets,
         election_event,
         tally_session,
+        rerun_resolution_ids,
     )) = plaintexts_data_opt
     else {
         event!(Level::INFO, "map_plaintext_data is None, skipping");
@@ -1714,6 +1701,7 @@ pub async fn execute_tally_session_wrapped(
 
     let default_language = election_event.get_default_language();
 
+    let mut sealed_manifests = vec![];
     let (results_event_id, tally_session_execution_documents) = populate_results_tables(
         hasura_transaction,
         &base_tempdir.path().to_path_buf(),
@@ -1740,32 +1728,31 @@ pub async fn execute_tally_session_wrapped(
         // Derived initialization artifacts may only use a completed board read,
         // never a forced or partial tally pass.
         is_execution_completed,
+        &mut sealed_manifests,
     )
     .await?;
 
-    let pending_ties = if let Some(ref result_id) = results_event_id {
-        !handle_pending_irv_resolutions(
+    let pending_resolution_ids = if let Some(ref result_id) = results_event_id {
+        handle_pending_irv_resolutions(
             hasura_transaction,
             &tenant_id,
             &election_event_id,
             result_id,
             &tally_session_id,
-            election_event.bulletin_board_reference.clone(),
-            tally_session.election_ids.clone(),
         )
         .await?
-        .is_empty()
     } else {
-        false
+        vec![]
     };
+    let pending_ties = !pending_resolution_ids.is_empty();
     persist_execution_with(
         &PgTallyExecution {
             transaction: hasura_transaction,
         },
         &TallyExecutionLogs,
         &ExecutionScope {
-            tenant_id,
-            election_event_id,
+            tenant_id: tenant_id.clone(),
+            election_event_id: election_event_id.clone(),
             tally_session_id,
         },
         ExecutionRecord {
@@ -1780,7 +1767,38 @@ pub async fn execute_tally_session_wrapped(
         tally_type_enum,
         election_ids_default,
     )
-    .await
+    .await?;
+
+    // The run's electoral-log entries come last: from the first one until the
+    // run commits, other writes to the log wait.
+    if rerun_resolution_ids.is_some() || pending_ties {
+        get_election_event_board(election_event.bulletin_board_reference.clone())
+            .with_context(|| "missing bulletin board")?;
+        let electoral_log =
+            ActionLog::for_the_system(hasura_transaction, &tenant_id, &election_event_id).await?;
+        if let Some(resolution_ids) = rerun_resolution_ids {
+            electoral_log
+                .tally_resumed_with_resolution(tally_session.election_ids.clone(), resolution_ids)
+                .await?;
+        }
+        if pending_ties {
+            electoral_log
+                .tally_paused_pending_resolution(
+                    tally_session.election_ids.clone(),
+                    pending_resolution_ids,
+                )
+                .await?;
+        }
+    }
+    log_sealed_manifests(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &sealed_manifests,
+        &ReportRequester::default(),
+    )
+    .await?;
+    Ok(())
 }
 
 /// Whether the server's creation-time coverage receipt vouches for this
@@ -1968,6 +1986,8 @@ pub async fn transactions_wrapper(
                 .commit()
                 .await
                 .with_context(|| "error comitting transaction")?;
+            // The run's electoral-log entries.
+            kick_audit_log_outbox();
             if let (Ok(tenant), Ok(event)) = (
                 Uuid::parse_str(&tenant_id),
                 Uuid::parse_str(&election_event_id),

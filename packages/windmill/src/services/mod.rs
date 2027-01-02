@@ -39,6 +39,7 @@ pub mod election_event_statistics;
 pub mod election_event_status;
 pub mod election_statistics;
 pub mod electoral_log;
+pub mod electoral_log_action;
 pub mod electoral_log_append_coverage;
 pub mod electoral_log_audit;
 pub mod electoral_log_board;

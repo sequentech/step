@@ -19,6 +19,10 @@ with the [contributing guide](docs/docusaurus/docs/07-developers/00-contributing
 - Policies are enums, not booleans.
 - No client-specific features; design for every client.
 - Data changes stay backwards compatible (optional or defaulted fields).
+- Electoral-log entries follow
+  [Writing an electoral-log entry](docs/docusaurus/docs/07-developers/13-electoral-log/06-electoral-log-writing-entries.md):
+  only after the change succeeds, through an outbox, and nobody waits for it. The exception is
+  secrets: showing or writing a secret attribute is logged first, and refused if the entry fails.
 - Cargo builds into this checkout's `packages/rust-local-target`, never
   `packages/target`; leave other checkouts' services alone.
 - `git config core.hooksPath scripts/dev/hooks` runs the pushed changes' lint

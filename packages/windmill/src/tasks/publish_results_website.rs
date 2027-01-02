@@ -70,6 +70,7 @@ pub async fn publish_results_website_task(
 
     match result {
         Ok(_) => {
+            crate::tasks::audit_log_outbox::kick_audit_log_outbox();
             let _res = update_complete(&task_execution, Some(publication_id.clone())).await;
             Ok(())
         }

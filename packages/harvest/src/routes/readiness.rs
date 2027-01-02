@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use windmill::domain::readiness::{ComparisonMode, ReadinessReport};
 use windmill::domain::readiness_rehearsal::RehearsalReport;
 use windmill::services::readiness::ReadinessStage;
+use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
 /// In rehearsal modes the first position holds the first role the mode
 /// names (ERT, or the official event) and the second the other one.
@@ -457,9 +458,10 @@ pub async fn readiness_check(
     )
     .await
     .map_err(incomplete)?;
-    // This transaction only holds observation locks. The signed event entry
-    // has its own durable append and exists before a passing response returns.
+    // The report's electoral-log entry is saved with this commit, so it exists
+    // before a passing response returns.
     tx.commit().await.map_err(internal)?;
+    kick_audit_log_outbox();
     Ok(Json(ReadinessResponse::Production(report)))
 }
 

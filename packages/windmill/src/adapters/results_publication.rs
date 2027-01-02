@@ -16,7 +16,7 @@ use crate::postgres::tally_results_publication::{
 use crate::services::celery_app::get_celery_app;
 use crate::services::documents::get_document_url;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::tasks_execution::{post, update_fail};
 use crate::tasks::publish_results_website::publish_results_website_task;
 use crate::types::results_publication::ResultsRouteScope;
@@ -221,11 +221,10 @@ impl ResultsPublicationAudit for ElectoralLogResultsPublicationAudit<'_> {
             &publication.election_event_id,
         )
         .await?;
-        let board_name = get_election_event_board(election_event.bulletin_board_reference)
+        get_election_event_board(election_event.bulletin_board_reference)
             .context("Missing electoral log board for results publication")?;
-        let electoral_log = ElectoralLog::for_admin_user(
+        ActionLog::for_admin_user(
             self.transaction,
-            &board_name,
             &publication.tenant_id,
             &publication.election_event_id,
             user_id,
@@ -233,16 +232,12 @@ impl ResultsPublicationAudit for ElectoralLogResultsPublicationAudit<'_> {
             Some(publication.election_ids.clone()),
             None,
         )
-        .await?;
-
-        electoral_log
-            .post_results_publication_action(
-                publication.election_event_id.clone(),
-                results_publication_log_details(publication, action),
-                Some(user_id.to_string()),
-                username,
-            )
-            .await
-            .context("Failed to post results publication action to the electoral log")
+        .await?
+        .results_publication_action(
+            results_publication_log_details(publication, action),
+            Some(user_id.to_string()),
+            username,
+        )
+        .await
     }
 }

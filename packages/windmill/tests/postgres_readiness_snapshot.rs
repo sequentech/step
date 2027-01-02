@@ -9,6 +9,8 @@
 mod event_database;
 #[path = "support/member_keys.rs"]
 mod member_keys;
+#[path = "support/recorded_entries.rs"]
+mod recorded_entries;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
@@ -22,8 +24,9 @@ use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::messages::newtypes::{AuditLogEntry, AuditStatementKind, EventIdString};
 use electoral_log::messages::statement::{StatementEventType, StatementLogType};
 use electoral_log::ports::ElectoralLogStore;
-use electoral_log::{ElectoralLogMessage, LogEntry, LogQuery};
+use electoral_log::{ElectoralLogMessage, LogEntry};
 use event_database::{run, EventDatabase};
+use recorded_entries::recorded_entries;
 use sequent_core::election_config::companion::{
     companion_events, CompanionEventsPolicy, CompanionRole,
 };
@@ -445,21 +448,15 @@ fn tested_findings(report: &ReadinessReport, election: Uuid) -> Vec<FindingCode>
         .collect()
 }
 
-async fn assert_signed_report(
-    db: &EventDatabase,
+/// Checks that `report` is recorded, last, in the outbox of the log of `event`,
+/// whose system key is `key`.
+async fn assert_recorded_report(
+    tx: &Transaction<'_>,
+    event: Uuid,
     key: &SigningKey,
     report: &windmill::domain::readiness::ReadinessReport,
 ) {
-    let delivered = db
-        .store
-        .delivered(
-            &db.board,
-            &format!("readiness:{}", report.log_entry_id.as_ref().unwrap()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let message = Message::record_deserialize(&delivered.message.message).unwrap();
+    let message = recorded_entries(tx, event, key).await.pop().unwrap();
     message
         .verify(&VerificationKey::from_sk(key).unwrap())
         .unwrap();
@@ -468,6 +465,7 @@ async fn assert_signed_report(
         panic!("Expected readiness audit");
     };
     assert_eq!(entry.kind, AuditStatementKind::ReadinessVerified);
+    assert_eq!(Some(&entry.entry_id), report.log_entry_id.as_ref());
     let details: serde_json::Value = serde_json::from_str(&entry.details_json).unwrap();
     assert_eq!(details["report"], serde_json::to_value(report).unwrap());
     assert_eq!(details["actor"]["user_id"], "admin-id");
@@ -615,11 +613,6 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
         assert_eq!(state.elections.len(), 1);
         assert!(state.configuration.is_none());
         assert!(state.publication.is_none());
-        let before = db
-            .store
-            .count(&db.board, &LogQuery::default())
-            .await
-            .unwrap();
         let report = verify(&tx, &tenant_id, &event_id, &event_id, &actor)
             .await
             .unwrap();
@@ -632,13 +625,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .checks
             .iter()
             .any(|check| check.kind == CheckKind::TestedFinished && !check.passed));
-        assert_eq!(
-            db.store
-                .count(&db.board, &LogQuery::default())
-                .await
-                .unwrap(),
-            before
-        );
+        assert!(recorded_entries(&tx, event, &key).await.is_empty());
         // A later additive census change invalidates the formerly matching
         // signed file even though no new receipt has reached the log.
         let keycloak = windmill::services::database::get_keycloak_pool().await;
@@ -664,13 +651,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .checks
             .iter()
             .any(|check| check.kind == CheckKind::CertifiedVoters && !check.passed));
-        assert_eq!(
-            db.store
-                .count(&db.board, &LogQuery::default())
-                .await
-                .unwrap(),
-            before
-        );
+        assert!(recorded_entries(&tx, event, &key).await.is_empty());
         census.batch_execute("DELETE FROM user_attribute WHERE user_id = 'delta'; DELETE FROM user_entity WHERE id = 'delta'").await.unwrap();
         // Upgrade the same real official snapshot into a complete approved
         // pair, using distinct runtime IDs and different package revisions.
@@ -808,7 +789,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             passed.evidence.tested.expected_boxes,
             passed.evidence.tested.sealed_boxes
         );
-        assert_signed_report(&db, &key, &passed).await;
+        assert_recorded_report(&tx, event, &key, &passed).await;
 
         // The same pair as one package creates it: both events read one signed
         // configuration, and the strict check passes on the same evidence.
@@ -833,7 +814,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             assert_eq!(configuration.revision, 10);
             assert_eq!(configuration.manifest_sha256, paired_manifest);
         }
-        assert_signed_report(&db, &key, &paired).await;
+        assert_recorded_report(&tx, event, &key, &paired).await;
         assert_eq!(
             companion_role_of_event(&tx, &tenant_id, &tested_event.to_string())
                 .await
@@ -928,14 +909,14 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
         )
         .await
         .unwrap();
-        tx.batch_execute("ROLLBACK TO SAVEPOINT official_unpublished")
-            .await
-            .unwrap();
         assert!(unpublished.passed, "{:#?}", unpublished.checks);
         assert_eq!(unpublished.checks.len(), 4);
         assert!(unpublished.evidence.official.publication.is_none());
         assert!(unpublished.evidence.tested.publication.is_some());
-        assert_signed_report(&db, &key, &unpublished).await;
+        assert_recorded_report(&tx, event, &key, &unpublished).await;
+        tx.batch_execute("ROLLBACK TO SAVEPOINT official_unpublished")
+            .await
+            .unwrap();
 
         // Per-election publications remain supported: neither individual
         // publication contains every design, but together they cover both.
@@ -1197,11 +1178,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
                 sequent_core::election_config::manifest::sha256_hex(&manifest.to_bytes().unwrap());
             tx.execute("UPDATE sequent_backend.configuration_package SET manifest = $2, manifest_sha256 = $3 WHERE election_event_id = $1", &[&id, &serde_json::to_value(manifest).unwrap(), &hash]).await.unwrap();
         }
-        let entries_before_missing = db
-            .store
-            .count(&db.board, &LogQuery::default())
-            .await
-            .unwrap();
+        let entries_before_missing = recorded_entries(&tx, event, &key).await.len();
         let missing = verify(
             &tx,
             &tenant_id,
@@ -1211,12 +1188,8 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
         )
         .await
         .unwrap();
-        let missing_wrote_nothing = db
-            .store
-            .count(&db.board, &LogQuery::default())
-            .await
-            .unwrap()
-            == entries_before_missing;
+        let missing_wrote_nothing =
+            recorded_entries(&tx, event, &key).await.len() == entries_before_missing;
         tx.batch_execute("ROLLBACK TO SAVEPOINT missing_design")
             .await
             .unwrap();
@@ -1233,11 +1206,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
 
         tx.batch_execute("SAVEPOINT pending_import").await.unwrap();
         tx.execute("INSERT INTO sequent_backend.tasks_execution (id, tenant_id, election_event_id, name, type, execution_status, executed_by_user) VALUES ($1, $2, $3, 'Pending import', 'IMPORT_USERS', 'IN_PROGRESS', 'ada')", &[&Uuid::new_v4(), &tenant, &event]).await.unwrap();
-        let entries_before_pending = db
-            .store
-            .count(&db.board, &LogQuery::default())
-            .await
-            .unwrap();
+        let entries_before_pending = recorded_entries(&tx, event, &key).await.len();
         let pending = verify(
             &tx,
             &tenant_id,
@@ -1253,10 +1222,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .iter()
             .any(|check| check.kind == CheckKind::CertifiedVoters && !check.passed));
         assert_eq!(
-            db.store
-                .count(&db.board, &LogQuery::default())
-                .await
-                .unwrap(),
+            recorded_entries(&tx, event, &key).await.len(),
             entries_before_pending
         );
         tx.batch_execute("ROLLBACK TO SAVEPOINT pending_import")
@@ -1275,7 +1241,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
         assert!(lockdown.passed, "{:#?}", lockdown.checks);
         assert!(lockdown.evidence.official.locked_down);
         assert_ne!(lockdown.log_entry_id, passed.log_entry_id);
-        assert_signed_report(&db, &key, &lockdown).await;
+        assert_recorded_report(&tx, event, &key, &lockdown).await;
         // Stored audit bytes alone are insufficient: an entry signed by a
         // different system identity must never become certified evidence.
         let newer = record_voter_import(

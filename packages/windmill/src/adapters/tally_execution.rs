@@ -78,6 +78,9 @@ impl ExecutionLedger for PgTallyExecution<'_> {
         Ok(())
     }
     async fn complete(&self, scope: &ExecutionScope) -> Result<()> {
+        // The event row before the close's electoral-log entry, in the order a
+        // voting status change takes them: `refresh_event_status` needs it next.
+        lock_status_event(self.transaction, &scope.tenant_id, &scope.election_event_id).await?;
         tally_ceremony::set_tally_session_completed(
             self.transaction,
             scope.tenant_id.clone(),

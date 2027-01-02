@@ -52,6 +52,7 @@ use crate::services::initialization_record::record_released_initialization;
 use crate::services::providers::email_sender::{Attachment, EmailSender};
 use crate::services::reports::generation::{
     attach_report_manifest, manifest_of, manifest_of_document, released_manifest, ReportRequester,
+    StoredManifest,
 };
 use crate::services::reports_vault::get_report_secret_key;
 use crate::services::signing::guard::SigningRequestSummary;
@@ -308,6 +309,22 @@ fn encrypted_name(name: &str) -> String {
     format!("{stem}.epdf")
 }
 
+/// Records a released report's hash manifest, if it has one, in the electoral
+/// log. The system releases it, so nobody requested it.
+async fn log_released(
+    hasura_transaction: &Transaction<'_>,
+    stored_manifest: Option<StoredManifest>,
+) -> Result<()> {
+    match stored_manifest {
+        Some(stored) => {
+            stored
+                .log(hasura_transaction, &ReportRequester::default())
+                .await
+        }
+        None => Ok(()),
+    }
+}
+
 #[async_trait]
 impl ReportPublisher for StoredReports {
     async fn publish(
@@ -376,6 +393,7 @@ impl ReportPublisher for StoredReports {
                 };
                 // The hash manifest of the report as it is released: the
                 // signed file, and the encrypted one when that is stored.
+                let mut stored_manifest = None;
                 if let Some(held) = &held {
                     let signed = Artifact {
                         name: release.file_name.clone(),
@@ -389,15 +407,16 @@ impl ReportPublisher for StoredReports {
                                 .context("Error reading the encrypted report")?,
                         }),
                     };
-                    attach_report_manifest(
-                        hasura_transaction,
-                        &tenant_id,
-                        &event_id,
-                        &released_manifest(held, signed, stored)?,
-                        &ReportRequester::default(),
-                        &mut annotations,
-                    )
-                    .await?;
+                    stored_manifest = Some(
+                        attach_report_manifest(
+                            hasura_transaction,
+                            &tenant_id,
+                            &event_id,
+                            &released_manifest(held, signed, stored)?,
+                            &mut annotations,
+                        )
+                        .await?,
+                    );
                 }
                 let size = get_file_size(&upload_path)
                     .map_err(|error| anyhow!("Error reading the report's size: {error}"))?;
@@ -415,6 +434,7 @@ impl ReportPublisher for StoredReports {
                 )
                 .await
                 .context("Error uploading the signed report")?;
+                log_released(hasura_transaction, stored_manifest).await?;
                 Ok(ReleasedDocument {
                     document_id: Uuid::parse_str(&document_id)?,
                     name,
@@ -449,21 +469,23 @@ impl ReportPublisher for StoredReports {
                 // The hash manifest of the file that is stored, wrapped or
                 // not.
                 let mut annotations = DocumentAnnotations::default();
+                let mut stored_manifest = None;
                 if let Some(held) = &held {
                     let stored = Artifact {
                         name: release.file_name.clone(),
                         bytes: std::fs::read(&upload_path)
                             .context("Error reading the signed report")?,
                     };
-                    attach_report_manifest(
-                        hasura_transaction,
-                        &tenant_id,
-                        &event_id,
-                        &released_manifest(held, stored, None)?,
-                        &ReportRequester::default(),
-                        &mut annotations,
-                    )
-                    .await?;
+                    stored_manifest = Some(
+                        attach_report_manifest(
+                            hasura_transaction,
+                            &tenant_id,
+                            &event_id,
+                            &released_manifest(held, stored, None)?,
+                            &mut annotations,
+                        )
+                        .await?,
+                    );
                 }
                 let size = get_file_size(&upload_path)
                     .map_err(|error| anyhow!("Error reading the report's size: {error}"))?;
@@ -492,6 +514,7 @@ impl ReportPublisher for StoredReports {
                     document_id,
                 )
                 .await?;
+                log_released(hasura_transaction, stored_manifest).await?;
                 Ok(ReleasedDocument {
                     document_id,
                     name: release.file_name.clone(),

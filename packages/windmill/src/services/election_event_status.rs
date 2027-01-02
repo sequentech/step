@@ -23,9 +23,7 @@ use super::initialization_scope::{
 };
 use super::signing::actions::event_ids;
 use super::signing::guard::effective_rule;
-use super::voting_status::{
-    queue_voting_checkpoint, update_board_on_status_change, voting_checkpoint_reason,
-};
+use super::voting_status::{queue_voting_checkpoint, status_change_log, voting_checkpoint_reason};
 
 /// A policy or state transition refusal safe for action clients to display.
 /// Storage and external-service errors retain their ordinary internal error type.
@@ -132,21 +130,11 @@ pub async fn close_event_status_without_open_posts(
     )
     .await
     .with_context(|| "Error updating election event status")?;
+    let log =
+        status_change_log(hasura_transaction, &election_event, user_id, username, &[]).await?;
     for channel in closing {
-        update_board_on_status_change(
-            hasura_transaction,
-            tenant_id,
-            user_id,
-            username,
-            election_event.id.to_string(),
-            election_event.bulletin_board_reference.clone(),
-            VotingStatus::CLOSED,
-            channel,
-            None,
-            None,
-        )
-        .await
-        .with_context(|| "Error updating electoral board on status change")?;
+        log.record(VotingStatus::CLOSED, channel, None, None)
+            .await?;
     }
     if let Some(reason) = voting_checkpoint_reason(&VotingStatus::CLOSED) {
         queue_voting_checkpoint(tenant_id, election_event_id, reason).await;
@@ -515,12 +503,11 @@ async fn update_event_voting_status_impl(
         );
     }
 
-    // The board learns of the change once it is saved (and its seals made).
+    // What the electoral log records of the change.
     let mut board_posts: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
     let mut kept_under_signatures: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
     let mut left_unpublished: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
 
-    let mut logged_changes = 0_usize;
     let mut planned_from: Vec<(VotingStatusChannel, VotingStatus)> = vec![];
     let statuses_before = elections_status.clone();
     for channel in channels {
@@ -837,43 +824,36 @@ async fn update_event_voting_status_impl(
         .await?;
     }
 
-    for (channel, elections_ids) in board_posts {
-        // An event-wide close also logs each Post it closed, as a close of
-        // one Post does ("Voting closed (election)").
-        let closed_posts = if *new_status == VotingStatus::CLOSED {
-            posts_closed_in_channel(&statuses_before, &elections_status, &elections_ids, channel)
-        } else {
-            vec![]
-        };
-        update_board_on_status_change(
+    let logged_changes = board_posts.len();
+    if let Some((_, first_elections)) = board_posts.first() {
+        let log = status_change_log(
             hasura_transaction,
-            &tenant_id,
+            &election_event,
             user_id,
             username,
-            election_event.id.to_string(),
-            election_event.bulletin_board_reference.clone(),
-            new_status.clone(),
-            channel,
-            None,
-            Some(elections_ids),
+            first_elections,
         )
-        .await
-        .with_context(|| "Error updating electoral board on status change")?;
-        for election_id in closed_posts {
-            post_election_status_change(
-                hasura_transaction,
-                tenant_id,
-                user_id,
-                username,
-                &election_event.id,
-                &election_id,
-                election_event.bulletin_board_reference.clone(),
-                &VotingStatus::CLOSED,
-                channel,
-            )
-            .await?;
+        .await?;
+        for (channel, elections_ids) in board_posts {
+            // An event-wide close also logs each Post it closed, as a close of
+            // one Post does ("Voting closed (election)").
+            let closed_posts = if *new_status == VotingStatus::CLOSED {
+                posts_closed_in_channel(
+                    &statuses_before,
+                    &elections_status,
+                    &elections_ids,
+                    channel,
+                )
+            } else {
+                vec![]
+            };
+            log.record(new_status.clone(), channel, None, Some(elections_ids))
+                .await?;
+            for election_id in closed_posts {
+                log.record(VotingStatus::CLOSED, channel, Some(election_id), None)
+                    .await?;
+            }
         }
-        logged_changes += 1;
     }
 
     if let Some(reason) = voting_checkpoint_reason(new_status).filter(|_| logged_changes > 0) {
@@ -954,79 +934,9 @@ pub async fn save_event_voting_status(
     Ok(())
 }
 
-#[instrument(err)]
-pub async fn update_election_voting_status_impl(
-    tenant_id: String,
-    user_id: Option<&str>,
-    username: Option<&str>,
-    election_event_id: String,
-    election_id: String,
-    new_status: VotingStatus,
-    channel: VotingStatusChannel,
-    bulletin_board_reference: Option<Value>,
-    hasura_transaction: &Transaction<'_>,
-) -> Result<()> {
-    if change_election_voting_status(
-        &tenant_id,
-        user_id,
-        username,
-        &election_event_id,
-        &election_id,
-        &new_status,
-        channel,
-        hasura_transaction,
-    )
-    .await?
-    {
-        post_election_status_change(
-            hasura_transaction,
-            &tenant_id,
-            user_id,
-            username,
-            &election_event_id,
-            &election_id,
-            bulletin_board_reference,
-            &new_status,
-            channel,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-/// The board entry of a Post's channel change; post it once the change (and
-/// any seals it made) is saved in the transaction.
-#[allow(clippy::too_many_arguments)]
-pub async fn post_election_status_change(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    user_id: Option<&str>,
-    username: Option<&str>,
-    election_event_id: &str,
-    election_id: &str,
-    bulletin_board_reference: Option<Value>,
-    new_status: &VotingStatus,
-    channel: VotingStatusChannel,
-) -> Result<()> {
-    update_board_on_status_change(
-        hasura_transaction,
-        tenant_id,
-        user_id,
-        username,
-        election_event_id.to_string(),
-        bulletin_board_reference,
-        new_status.clone(),
-        channel,
-        Some(election_id.to_string()),
-        None,
-    )
-    .await
-    .with_context(|| "Error updating electoral board on status change")
-}
-
 /// Changes one channel of a Post, past its checks, and makes its seals when
-/// that closes its voting, without the board entry (see
-/// [`post_election_status_change`]). Returns whether it changed anything.
+/// that closes its voting. Returns whether it changed anything: the caller
+/// records it in the electoral log ([`status_change_log`]).
 #[allow(clippy::too_many_arguments)]
 #[instrument(err)]
 pub async fn change_election_voting_status(

@@ -234,7 +234,7 @@ pub async fn generate_report(
     // A report held for its signatures waits for its request: the task
     // succeeds once the request started, and says which one.
     let mut signing_request = None;
-    if let ReportOutcome::AwaitingSignatures(base, release) = outcome {
+    if let ReportOutcome::AwaitingSignatures(base, release, manifest) = outcome {
         let parse = |value: &str, what: &str| {
             Uuid::parse_str(value).with_context(|| format!("Error parsing the {what}"))
         };
@@ -261,12 +261,16 @@ pub async fn generate_report(
                 .await
                 .map_err(|error| anyhow!("Error starting the report's signing request: {error}"))?,
         );
+        if let Some((manifest, requested_by)) = manifest {
+            manifest.log(&hasura_transaction, &requested_by).await?;
+        }
     }
 
     hasura_transaction
         .commit()
         .await
         .with_context(|| "Failed to commit Hasura transaction")?;
+    crate::tasks::audit_log_outbox::kick_audit_log_outbox();
 
     if let (Some(summary), Some(task)) = (signing_request, &task_execution) {
         let logs = serde_json::to_value(append_general_log(

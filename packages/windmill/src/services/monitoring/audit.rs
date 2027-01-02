@@ -11,7 +11,8 @@ use super::config_store::{
 };
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
+use crate::services::electoral_log_board::get_board_signer;
 use crate::services::vault;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -68,7 +69,7 @@ pub fn change_details(change: &RecordedChange) -> Result<MonitoringConfigChangeD
     })
 }
 
-/// Posts each change to the election event's electoral log.
+/// Records each change in the election event's electoral log.
 pub struct ElectoralLogConfigAudit;
 
 /// The electoral-log board of the election event.
@@ -127,7 +128,7 @@ async fn prepare_signing_key(client: &mut Client, event: EventRef, author: &Auth
         .transaction()
         .await
         .context("Failed to start preparing the electoral log")?;
-    let board = board(&transaction, event).await?;
+    board(&transaction, event).await?;
     let (_, new_key) = vault::get_admin_user_signing_key_to_announce(
         &transaction,
         &event.tenant_id.to_string(),
@@ -165,10 +166,9 @@ impl MonitoringConfigAudit for ElectoralLogConfigAudit {
         let details = change_details(change)?;
         let tenant_id = change.event.tenant_id.to_string();
         let election_event_id = change.event.election_event_id.to_string();
-        let board = board(transaction, change.event).await?;
-        let electoral_log = ElectoralLog::for_admin_user(
+        board(transaction, change.event).await?;
+        ActionLog::for_admin_user(
             transaction,
-            &board,
             &tenant_id,
             &election_event_id,
             &change.author.id,
@@ -176,15 +176,13 @@ impl MonitoringConfigAudit for ElectoralLogConfigAudit {
             None,
             None,
         )
-        .await?;
-        electoral_log
-            .post_monitoring_config_changed(
-                election_event_id,
-                details,
-                Some(change.author.id.clone()),
-                change.author.name.clone(),
-            )
-            .await
+        .await?
+        .monitoring_config_changed(
+            details,
+            Some(change.author.id.clone()),
+            change.author.name.clone(),
+        )
+        .await
     }
 }
 
@@ -228,21 +226,15 @@ impl MonitoringConfigAudit for InitialConfigAudit {
     }
 
     async fn record(&self, transaction: &Transaction<'_>, change: &RecordedChange) -> Result<()> {
+        let tenant_id = change.event.tenant_id.to_string();
+        let election_event_id = change.event.election_event_id.to_string();
+        // An event whose log has no signing key yet isn't created.
         let board = board(transaction, change.event).await?;
-        let log = ElectoralLog::new(
-            transaction,
-            &change.event.tenant_id.to_string(),
-            Some(&change.event.election_event_id.to_string()),
-            &board,
-        )
-        .await?;
-        log.post_monitoring_config_changed(
-            change.event.election_event_id.to_string(),
-            change_details(change)?,
-            None,
-            None,
-        )
-        .await
+        get_board_signer(transaction, &tenant_id, Some(&election_event_id), &board).await?;
+        ActionLog::for_the_system(transaction, &tenant_id, &election_event_id)
+            .await?
+            .monitoring_config_changed(change_details(change)?, None, None)
+            .await
     }
 }
 

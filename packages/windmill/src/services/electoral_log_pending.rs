@@ -2,16 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Unsigned electoral-log statements, queued by trusted internal producers
-//! whose entry is best-effort while the board's signer is unavailable.
+//! Electoral-log entries that trusted producers write down for the batch task
+//! to sign with the board's key and store ([`PendingStatement`]). They carry no
+//! board signature and no placeholder of one.
 //!
-//! A producer whose entry is a record made after its action (not a
-//! condition of it) and that already treated a failure to record as
-//! non-fatal may, when the board's signer is unavailable
-//! ([`electoral_log::signer::SignerUnavailable`]) or its log has entries
-//! waiting ([`crate::services::electoral_log_deferral::ScopeWaiting`]),
-//! queue a [`PendingStatement`] instead of losing the entry. It is plainly
-//! unsigned data: no signature, no placeholder.
+//! **Who writes them.** An action records its entries in its own transaction
+//! ([`crate::services::electoral_log_action::ActionLog`]), so they exist only if
+//! the action does. A producer with no change of its own to save with the entry
+//! (a refused ballot, a failed publication, an enrollment problem) writes it
+//! in a transaction of its own ([`PendingStatement::queue`]). Both write to the
+//! action database's outbox (`services::electoral_log_outbox`), whose relay
+//! brings the entry here once it is committed.
 //!
 //! **Where it lives.** In the waiting table (`step_queue.electoral_log_waiting`,
 //! `pgmq-broker`'s `setup.sql`), which only the workers' database role may
@@ -21,9 +22,9 @@
 //! an earlier release dead-letters it as a malformed record, replayable,
 //! never stores it). So writing to the queues, as Keycloak can, gives no way
 //! to have a board sign a statement: a forged reference names no row, or a
-//! row a worker wrote. No new secret is involved: the boundary is the
-//! existing database roles. A producer running as the producer role
-//! (Harvest) can't queue one; it fails as before.
+//! row a worker wrote. Every row also carries a MAC under a key of the tenant's
+//! vault ([`pending_mac`]), so writing the tables is not enough either.
+//! Harvest runs as the producer role: it writes the outbox, never this table.
 //!
 //! **What the batch task checks** before signing ([`PendingStatement::read`]):
 //! the row exists under the event's delivery ID and scope; it is this type
@@ -32,43 +33,34 @@
 //! the event's tenant and election event, under a delivery ID of its origin;
 //! its time is not in the future and not long before the row was written
 //! (the row's own `created_at`, which the producer does not choose); its
-//! identifiers are short and printable. It then builds the statement from the
-//! typed fields with the producer's own builder, at that time, signs it with
-//! the board's system signer only (never an administrator's or a voter's
-//! key), and stores it under the queued delivery ID; while the signer is
-//! still unavailable it waits durably like any event
+//! identifiers are short and printable. It then makes the message, with the
+//! statement's own time, signs it with the board's system signer only (never an
+//! administrator's or a voter's key), and stores it under the queued delivery
+//! ID; while the signer is unavailable it waits durably like any event
 //! (`services::electoral_log_deferral`). Anything else is poison: dead-lettered,
 //! never signed.
 //!
-//! Producers whose rule is that a failure to record stops the action never
-//! queue: they keep failing visibly.
-//!
-//! **Administrator-signed entries** (certificate-authority imports and
-//! deletions). The administrator's proof is made at the time of the action,
-//! with their own vault key (the key a direct post signs with), over the exact
-//! statement, and carried unchanged; only the board's attestation waits. The
-//! action writes the entry in its own transaction, to the action database's
-//! outbox (`services::electoral_log_outbox`): an action that rolls back has no
-//! entry. The outbox's relay moves committed entries here, after making sure
-//! the tenant's log announces the administrator's key. The batch task never
-//! looks an administrator's key up: it checks the signature with the key the
-//! row names, and that this key is the one the tenant's log announces for that
-//! administrator (an `AdminPublicKey` entry signed by the tenant log's system
-//! key); a signature that doesn't verify is refused, and a key not announced
-//! (yet) makes the entry wait, never attested meanwhile.
-//!
-//! **The producer role** (Harvest; Keycloak shares it) can't write the table,
-//! so Harvest's best-effort entries are not queued: they fail and are logged,
-//! as before, until Harvest has an authenticated identity of its own.
+//! **Administrator-signed entries.** The administrator's proof is made at the
+//! time of the action, with their own vault key, over the exact statement, and
+//! carried unchanged; only the board's attestation waits. The outbox's relay
+//! makes sure the tenant's log announces the administrator's key before it
+//! brings the entry here. The batch task never looks an administrator's key up:
+//! it checks the signature with the key the row names, and that this key is the
+//! one the tenant's log announces for that administrator (an `AdminPublicKey`
+//! entry signed by the tenant log's system key); a signature that doesn't
+//! verify is refused, and a key not announced (yet) makes the entry wait, never
+//! attested meanwhile.
 
 use crate::tasks::electoral_log::{LogEventBody, LogEventInput, LogMessageType};
 use anyhow::{anyhow, ensure, Context, Result};
+use electoral_log::messages::draft::MessageDraft;
 use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::messages::newtypes::CertificateAuthEventAction;
 use electoral_log::messages::newtypes::{
     BallotPublicationFailure, CastVoteErrorString, ElectionIdString, ErrorMessageString,
     EventIdString, KeycloakEventTypeString, PseudonymHash, VoterCountryString, VoterIpString,
 };
+use electoral_log::messages::statement::StatementBody;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use voting_crypto::signing::{Signature, VerificationKey};
@@ -244,6 +236,11 @@ pub async fn load<C: tokio_postgres::GenericClient + Sync>(
         }))
 }
 
+/// `text`, cut to what a pending statement's text field may carry.
+pub fn bounded_text(text: &str) -> String {
+    text.chars().take(MAX_FIELD_CHARS).collect()
+}
+
 /// An optional field's text, empty when absent.
 fn optional_text(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or_default()
@@ -262,6 +259,9 @@ pub enum PendingOrigin {
     /// A certificate-authority import or deletion (`certificate_authority`),
     /// signed by its administrator at the time of the action.
     CertificateAuthority,
+    /// An action's entry, recorded in its own transaction
+    /// (`services::electoral_log_action`).
+    Action,
 }
 
 impl PendingOrigin {
@@ -271,13 +271,62 @@ impl PendingOrigin {
             PendingOrigin::EnrollmentWindows => "enrollment-windows",
             PendingOrigin::BallotPublication => "ballot-publication",
             PendingOrigin::CertificateAuthority => "certificate-authority",
+            PendingOrigin::Action => "action",
         }
     }
 
     /// A new delivery ID of this origin.
     pub fn delivery_id(&self) -> String {
-        format!("{DELIVERY_PREFIX}{}:{}", self.as_str(), Uuid::new_v4())
+        self.delivery_id_of(Uuid::new_v4())
     }
+
+    /// The delivery ID of this origin that `key` always gives in the log of
+    /// `scope`, for an entry recorded once however often it is written.
+    pub fn delivery_id_once(&self, scope: &str, key: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(format!("{scope}\n{key}"));
+        let mut id = [0u8; 16];
+        id.copy_from_slice(&digest[..16]);
+        self.delivery_id_of(Uuid::from_bytes(id))
+    }
+
+    fn delivery_id_of(&self, id: Uuid) -> String {
+        format!("{DELIVERY_PREFIX}{}:{id}", self.as_str())
+    }
+}
+
+/// Whether an action may record this statement. Never a voter's ballot, a seal,
+/// a key's announcement or a checkpoint: those have writers of their own.
+fn is_action_statement(statement: &StatementBody) -> bool {
+    matches!(
+        statement,
+        StatementBody::ElectionPublish(..)
+            | StatementBody::ElectionPublishWithConfiguration(..)
+            | StatementBody::ElectionVotingPeriodOpen(..)
+            | StatementBody::ElectionVotingPeriodPause(..)
+            | StatementBody::ElectionVotingPeriodClose(..)
+            | StatementBody::ElectionEventVotingPeriodOpen(..)
+            | StatementBody::ElectionEventVotingPeriodPause(..)
+            | StatementBody::ElectionEventVotingPeriodClose(..)
+            | StatementBody::KeyGeneration
+            | StatementBody::KeyInsertionStart
+            | StatementBody::KeyInsertionCeremony(..)
+            | StatementBody::TallyOpen(..)
+            | StatementBody::TallyClose(..)
+            | StatementBody::TallyResumedWithResolution(..)
+            | StatementBody::TallyPausedPendingResolution(..)
+            | StatementBody::TallyTieResolved(..)
+            | StatementBody::TallyTieResolutionUpdated(..)
+            | StatementBody::ResultsPublicationAction(..)
+            | StatementBody::ExternalReconciliation(..)
+            | StatementBody::ExternalApiRequest(..)
+            | StatementBody::MonitoringConfigChanged(..)
+            | StatementBody::ConfigurationPackageWithContentHash(..)
+            | StatementBody::ReportGenerated(..)
+            | StatementBody::ApprovalMatrixUpdated(..)
+            | StatementBody::KeycloakUserEvent(..)
+            | StatementBody::Audit(..)
+    )
 }
 
 /// The statement to make, as typed fields; never statement bytes.
@@ -318,6 +367,14 @@ pub enum PendingStatementBody {
         /// The administrator's signature over the statement.
         admin_signature: String,
     },
+    /// An action's entry ([`is_action_statement`]), made by the same builder as
+    /// a direct post of it and complete but for the board's signature.
+    Entry {
+        draft: Box<MessageDraft>,
+        /// Who signed the draft, when an administrator did (the entry's own
+        /// user may be another: the voter whose password they changed, say).
+        admin_user_id: Option<String>,
+    },
 }
 
 impl PendingStatementBody {
@@ -332,6 +389,7 @@ impl PendingStatementBody {
             PendingStatementBody::AdminCertificateEvent { .. } => {
                 PendingOrigin::CertificateAuthority
             }
+            PendingStatementBody::Entry { .. } => PendingOrigin::Action,
         }
     }
 
@@ -343,6 +401,13 @@ impl PendingStatementBody {
                 admin_public_key,
                 ..
             } => Some((user_id.as_str(), admin_public_key.as_str())),
+            PendingStatementBody::Entry {
+                draft,
+                admin_user_id: Some(user_id),
+            } => draft
+                .sender
+                .as_ref()
+                .map(|sender| (user_id.as_str(), sender.public_key.as_str())),
             _ => None,
         }
     }
@@ -415,6 +480,7 @@ impl PendingStatementBody {
                     username.clone(),
                 )
             }
+            PendingStatementBody::Entry { draft, .. } => draft.complete(sd),
         }
     }
 
@@ -446,6 +512,21 @@ impl PendingStatementBody {
                 admin_public_key,
                 admin_signature,
             ],
+            PendingStatementBody::Entry {
+                draft,
+                admin_user_id,
+            } => {
+                let mut identifiers = vec![
+                    optional_text(admin_user_id),
+                    optional_text(&draft.user_id),
+                    optional_text(&draft.username),
+                    optional_text(&draft.area_id),
+                ];
+                if let Some(sender) = &draft.sender {
+                    identifiers.extend([sender.public_key.as_str(), sender.signature.as_str()]);
+                }
+                identifiers
+            }
         }
     }
 
@@ -460,7 +541,41 @@ impl PendingStatementBody {
             PendingStatementBody::AdminCertificateEvent { subject_dns, .. } => {
                 subject_dns.iter().map(String::as_str).collect()
             }
+            // Made by our own builders, some of a size only its action knows
+            // (a readiness report, the elections of a large event).
+            PendingStatementBody::Entry { .. } => vec![],
         }
+    }
+
+    /// Checks an action's entry: a statement an action may record, of this
+    /// election event and time, and signed by an administrator only if it names
+    /// them.
+    fn check_entry(&self, election_event_id: &str, occurred_at: u64) -> Result<()> {
+        let PendingStatementBody::Entry {
+            draft,
+            admin_user_id,
+        } = self
+        else {
+            return Ok(());
+        };
+        ensure!(
+            is_action_statement(&draft.statement.body),
+            "An action may not record a {} statement",
+            draft.statement.head.kind
+        );
+        ensure!(
+            draft.statement.head.event.0 == election_event_id,
+            "The entry's statement is of another election event"
+        );
+        ensure!(
+            draft.timestamp() == occurred_at,
+            "The entry's statement is of another time"
+        );
+        ensure!(
+            draft.sender.is_some() == admin_user_id.is_some(),
+            "The entry doesn't say whose signature it carries"
+        );
+        Ok(())
     }
 }
 
@@ -492,6 +607,37 @@ impl PendingStatement {
         }
     }
 
+    /// An action's entry, happening when its statement says.
+    pub fn of_action(
+        tenant_id: &str,
+        election_event_id: &str,
+        draft: MessageDraft,
+        admin_user_id: Option<String>,
+    ) -> Self {
+        let occurred_at = draft.timestamp();
+        PendingStatement {
+            occurred_at,
+            ..PendingStatement::new(
+                tenant_id,
+                election_event_id,
+                PendingStatementBody::Entry {
+                    draft: Box::new(draft),
+                    admin_user_id,
+                },
+            )
+        }
+    }
+
+    /// Checks it as the batch task will ([`PendingStatement::read`]), before it
+    /// is written: what can't be signed later is refused with its action, not
+    /// dead-lettered after it.
+    pub fn check_before_writing(&self, delivery_id: &str) -> Result<()> {
+        let now = electoral_log::timestamp();
+        let written_ms = i64::try_from(now.saturating_mul(1000)).unwrap_or(i64::MAX);
+        self.validate(&self.reference_event(delivery_id)?, written_ms, now)
+            .context("This electoral-log entry could never be signed")
+    }
+
     /// The scope its entry belongs to.
     pub fn scope(&self) -> String {
         crate::services::electoral_log_deferral::scope_key(&self.tenant_id, &self.election_event_id)
@@ -519,19 +665,27 @@ impl PendingStatement {
         })
     }
 
-    /// Writes it, with its MAC under the tenant's vault key, to the action
-    /// database's outbox in a short transaction of its own, under its scope's
-    /// lock (exclusive); the outbox's relay checks the MAC and hands it to the
-    /// electoral log. Its log's direct posts are refused until it is stored.
-    /// Works from Harvest as from Windmill (both reach the action database and
-    /// the vault). Returns its delivery ID.
+    /// Writes it to the action database's outbox in a short transaction of its
+    /// own, under its scope's lock (exclusive), for an entry with no change of
+    /// its own to be saved with; the outbox's relay hands it to the electoral
+    /// log. Its log's direct posts are refused until it is stored. Works from
+    /// Harvest as from Windmill (both reach the action database and the vault).
+    /// Never call it while a transaction of the caller holds the same scope's
+    /// lock: it would wait for that transaction, and be refused. Returns its
+    /// delivery ID.
     pub async fn queue(&self) -> Result<String> {
+        let delivery_id = self.origin.delivery_id();
+        self.queue_as(&delivery_id).await?;
+        Ok(delivery_id)
+    }
+
+    /// [`Self::queue`] under a delivery ID of its origin.
+    pub async fn queue_as(&self, delivery_id: &str) -> Result<()> {
         // An administrator-signed entry goes through its action's outbox, never here.
         ensure!(
             self.statement.admin().is_none(),
             "An administrator-signed entry is recorded through its action's outbox"
         );
-        let delivery_id = self.origin.delivery_id();
         let mut client = crate::services::database::get_hasura_pool()
             .await
             .get()
@@ -541,38 +695,21 @@ impl PendingStatement {
             .transaction()
             .await
             .context("Error starting the pending statement's transaction")?;
-        // The scope's lock (exclusive), as a certificate action takes it: a
-        // direct post comes either before this entry or after it is stored.
-        crate::services::electoral_log_outbox::lock_scope(&*tx, &self.scope(), true).await?;
-        let key =
-            crate::services::vault::get_or_create_pending_mac_key(&tx, &self.tenant_id).await?;
-        let mac = pending_mac(&key, &delivery_id, self)?;
-        let payload =
-            serde_json::to_value(self).context("Error serializing a pending statement")?;
-        tx.execute(
-            "INSERT INTO sequent_backend.electoral_log_outbox \
-             (delivery_id, tenant_id, election_event_id, payload, mac) \
-             VALUES ($1, $2::text::uuid, $3::text::uuid, $4, $5)",
-            &[
-                &delivery_id,
-                &self.tenant_id,
-                &self.election_event_id,
-                &payload,
-                &mac,
-            ],
-        )
-        .await
-        .context("Error writing a pending statement to the outbox")?;
+        // As an action takes it: a direct post comes either before this entry or
+        // after it is stored.
+        crate::services::electoral_log_outbox::lock_scope_to_write(&tx, &self.scope()).await?;
+        crate::services::electoral_log_outbox::insert_outbox_row(&tx, delivery_id, self, None)
+            .await?;
         tx.commit()
             .await
             .context("Error committing a pending statement")?;
         crate::tasks::audit_log_outbox::kick_audit_log_outbox();
-        tracing::warn!(
+        tracing::info!(
             origin = self.origin.as_str(),
-            delivery_id = delivery_id.as_str(),
-            "The electoral-log entry is queued unsigned, to be signed and stored later"
+            delivery_id,
+            "The electoral-log entry is queued, to be signed and stored"
         );
-        Ok(delivery_id)
+        Ok(())
     }
 
     /// Writes its waiting row and its reference on the event queue, in one
@@ -723,6 +860,8 @@ impl PendingStatement {
                 && self.occurred_at <= written.saturating_add(MAX_FUTURE_SECS),
             "The pending statement's time is not when it was written"
         );
+        self.statement
+            .check_entry(&self.election_event_id, self.occurred_at)?;
         for identifier in self.statement.identifiers() {
             ensure!(
                 identifier.chars().count() <= MAX_ID_CHARS
@@ -754,6 +893,7 @@ fn statement_kind(statement: &PendingStatementBody) -> &'static str {
         PendingStatementBody::EnrollmentProblems { .. } => "enrollment-problems",
         PendingStatementBody::BallotPublicationFailure { .. } => "ballot-publication-failure",
         PendingStatementBody::AdminCertificateEvent { .. } => "admin-certificate-event",
+        PendingStatementBody::Entry { .. } => "entry",
     }
 }
 

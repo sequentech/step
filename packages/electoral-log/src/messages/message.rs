@@ -1435,6 +1435,30 @@ impl SigningData {
             None,
         )
     }
+    /// A message of the system's own, signed now with this system signer.
+    pub(crate) fn system_message(
+        &self,
+        statement: Statement,
+        artifact: Option<Vec<u8>>,
+        user_id: Option<String>,
+        username: Option<String>,
+        election_id: Option<String>,
+        area_id: Option<String>,
+    ) -> Result<Message> {
+        let system = self.system.as_ref();
+        Message::sign(
+            statement,
+            artifact,
+            system,
+            "",
+            system,
+            user_id,
+            username,
+            election_id,
+            area_id,
+            None,
+        )
+    }
     pub fn system_public_key(&self) -> Result<VerificationKey> {
         self.system.public_key()
     }

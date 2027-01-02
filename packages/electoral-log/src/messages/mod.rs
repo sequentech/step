@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod artifact;
+pub mod draft;
 pub mod message;
 pub mod newtypes;
 pub mod statement;

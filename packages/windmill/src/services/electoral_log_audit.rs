@@ -17,13 +17,14 @@ use crate::services::ballot_box::{request_sequencer, wait_for_sequencer, CLOSING
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log::{ElectoralLog, ScopeAdmission};
 use crate::services::electoral_log_board::{
     get_board_client, get_board_public_key, get_election_board, get_event_store,
 };
 use crate::services::electoral_log_checkpoint_copies::{
     cross_check, read_checkpoint_copies, CheckpointCopyConfig, CheckpointCopyPolicy,
 };
+use crate::services::electoral_log_deferral::{is_scope_gated, scope_key};
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tasks_execution::{post, update_fail, update_with_annotations};
 use crate::tasks::audit_electoral_log::audit_electoral_log;
@@ -38,6 +39,7 @@ use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::hasura::extra::TasksExecutionStatus;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::time::Duration;
 use tracing::instrument;
 use voting_crypto::RistrettoCtx;
 
@@ -108,6 +110,9 @@ pub async fn checkpoint_and_audit_electoral_log(
     }
 }
 
+/// How long a checkpoint waits for the entries recorded before it to be stored.
+const RECORDED_ENTRIES_WAIT: Duration = Duration::from_secs(30);
+
 /// Publish a signed checkpoint of an election event's electoral log, signed with the
 /// event's protocol-manager key.
 pub async fn publish_event_checkpoint(
@@ -124,6 +129,19 @@ pub async fn publish_event_checkpoint(
         ElectoralLog::new(&transaction, tenant_id, Some(election_event_id), &board).await?;
     transaction.commit().await?;
     drop(client);
+    // The checkpoint of a change covers the change's own entries: they are recorded
+    // with it and reach the log a moment later.
+    if !matches!(reason, ElectoralLogCheckpointReason::Periodic) {
+        let scope = scope_key(tenant_id, election_event_id);
+        match ScopeAdmission::admit_within(&scope, RECORDED_ENTRIES_WAIT).await {
+            Ok(admission) => admission.end().await,
+            Err(error) if is_scope_gated(&error) => tracing::warn!(
+                "Entries of election event {election_event_id} are not in the electoral log \
+                 yet; the {reason} checkpoint does not cover them: {error:#}"
+            ),
+            Err(error) => return Err(error),
+        }
+    }
     // Ballots accepted before voting closed reach the log through the sequencer, so
     // the closing checkpoint waits for them.
     if matches!(reason, ElectoralLogCheckpointReason::VotingClosed) {

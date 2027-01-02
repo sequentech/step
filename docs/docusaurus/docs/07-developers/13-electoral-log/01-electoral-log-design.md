@@ -31,7 +31,7 @@ Every record is a *signed statement*: a structured description of one event. Ste
 | Guarantee | How it is provided | Scope |
 | --- | --- | --- |
 | A record carries the signatures the backend made when it built it | Each message carries a sender signature and a system signature (section 5.3) | Step does not verify them when it reads; they can be verified offline |
-| A delivery is stored once, even when queues and tasks retry it | Every record has a delivery ID that is unique per board (section 6.4) | Most direct appends get a new delivery ID when the task or request that posts them is retried, and can then be stored twice (section 6.4) |
+| A delivery is stored once, even when queues and tasks retry it | Every record has a delivery ID that is unique per board (section 6.4) | A task or request that is retried after its change was saved records a new entry, except for the kinds recorded once (section 6.4) |
 | Records of one event have a stable order that only grows | Appends to a board are serialized, and record IDs are allocated in commit order (section 6.3) | |
 | A holder of a trusted checkpoint can check that a record is in the log | Inclusion proofs against the Merkle root (section 7.6) | Proofs need `logs-read` or database access (section 9.4) |
 | A holder of an earlier checkpoint can check that the log only grew since | Consistency proofs between two roots (section 7.7) | Same |
@@ -64,10 +64,12 @@ flowchart LR
     HV["Harvest: cast votes,<br/>admin routes,<br/>list, proofs"] -->|"refused votes"| Q
     Q --> DISP["Windmill<br/>dispatcher and<br/>batch task"]
     DISP -->|"append per board"| DB[("Election event's<br/>electoral-log database")]
-    WD["Windmill: admin actions,<br/>tallies, publications"] -->|"direct append"| DB
+    WD["Windmill: admin actions,<br/>tallies, publications"] -->|"entries, with the change"| HDB
+    HDB -->|"outbox relay"| Q
     WD -->|"some queued records"| Q
     WD -->|"signed checkpoints"| HDB[("Hasura<br/>database")]
-    HV -->|"read, direct append"| DB
+    HV -->|"entries, with the change"| HDB
+    HV -->|"read"| DB
     AUD["Windmill<br/>audit task"] --> DB
     AUD --> HDB
     ADM["electoral-log-admin,<br/>step-cli export-cast-votes"] --> DB
@@ -81,7 +83,7 @@ flowchart LR
 | `packages/electoral-log` | Domain types (`ElectoralLogMessage`, `LogEntry`, `LogQuery`), the `ElectoralLogStore` port, the `BoardClient` service, the PostgreSQL adapter (`PostgresStore`) and the databases of the election events (`EventDatabases`, `adapters/events.rs`), exports and imports with their roots (`adapters/transfer.rs`), record commitments and signed-checkpoint formats (`proofs.rs`), the signed message types, the `electoral-log-admin` CLI and the `load_test` example. |
 | `packages/trellis` | RFC 6962 tree arithmetic (`rfc6962.rs`) and the transactional journal (`journal.rs`) that stores leaves and subtrees and answers proofs. |
 | Windmill | The library code that builds, signs and posts records (`services/electoral_log.rs`), and the workers that run the queue dispatcher and batch task, checkpoint publication, audits, reports and exports. |
-| Harvest | The HTTP API. It runs Windmill's library code in-process: casting a vote stores the ballot in the event's ballot box, whose sequencer appends its record later ([ballot box](03-electoral-log-ballot-box.md)), and a refused vote's record is queued. Administrative routes such as user management, the phone blacklist, reports and exports sign and append records directly. It also lists records, lists cast votes for the ballot locator, serves checkpoints and proofs, and starts audits. |
+| Harvest | The HTTP API. It runs Windmill's library code in-process: casting a vote stores the ballot in the event's ballot box, whose sequencer appends its record later ([ballot box](03-electoral-log-ballot-box.md)), and a refused vote's record is queued. Administrative routes record their entries in the outbox, with their change (section 6.1). It also lists records, lists cast votes for the ballot locator, serves checkpoints and proofs, and starts audits. |
 | Hasura | The `listElectoralLog`, `list_cast_vote_messages` and `audit_electoral_log` actions, and the `electoral_log_checkpoint` table. |
 | Admin portal | The election event's Logs tab, the per-user logs dialog and the Audit button. |
 | step-cli | `step-cli step audit-electoral-log` to run an audit through Hasura, and `step-cli step export-cast-votes`. |
@@ -247,7 +249,8 @@ sequenceDiagram
   - **The 30-second limit:** when a run reaches it, the run is cancelled and the transaction of the batch it was building rolls back, so its events stay in the event queue. A run that cannot fetch and send one batch within 30 seconds therefore never dispatches anything. With the default of 1,000 events per batch a run fetches at most 1,000 messages before sending, so this only becomes a risk with a much larger batch size or a very slow task-queue database; it was not measured.
   - **Batch message size:** the batch travels as one PGMQ message, a row in the task-queue database written by the handoff transaction. A record queued by the backend takes several times its message's size in the batch's body, because its message bytes are encoded as a JSON array of numbers, and the message envelope base64-encodes that body. The byte limit keeps a batch at about 16 MiB by default. A larger limit makes each batch row and each handoff transaction bigger, but a batch that cannot be written is not lost: its transaction rolls back and its events stay in the event queue (section 14.1).
   - **Batch task:** it looks up each election event and its board in Hasura, once per election event in the batch. For Keycloak events it also looks up the user's area in Keycloak, loads the protocol-manager key, also once per election event, and builds and signs the record. For a record the backend built and signed (`internal`) it loads the same key and stores the record only if both signatures of the message it carries verify with that key, the message was sent by that key, and its statement belongs to the election event the queue entry names; the record's columns are taken from that message (section 12.3 lists what they cannot cover). Events that can never be stored go to the dead-letter queue; the rest are grouped by board, and each group is appended. It acknowledges late and retries failures up to ten times (section 6.5).
-- **Direct appends:** administrative events are appended directly by the backend code that performs the action, with retries and exponential backoff. These include publications, voting-period changes, key ceremonies, tally steps, password changes, secret-attribute access and checkpoint publications. Each is a single-record append, and the action waits for it (section 6.5).
+- **Outbox entries:** an administrator's action on an election event (publications, voting-period changes, key ceremonies, tally steps, password changes, reports, imports and others) records its entry in Hasura's `electoral_log_outbox`, with the administrator's signature (`services/electoral_log_action.rs`). A change in our database and its entry are saved in one transaction, so both exist or neither does. A change made in Keycloak, such as a password, records its entry right after it, and stays if the entry fails. The action never waits for the log. After the commit a relay moves the entry to the event queue in the order the actions committed, and the batch task adds the system signature and stores it. [Writing an electoral-log entry](06-electoral-log-writing-entries.md) says how to record one.
+- **Direct appends:** a few records are appended by the code that makes them, with retries and exponential backoff: secret-attribute access, checkpoint publications, the record that continues an imported log, administrators' key announcements and seals. Each is refused while its log has entries waiting to be stored, so that the log keeps its order; those a person waits for try for 15 seconds first.
 - **Signing log outbox:** each step of signing a protected action, and the lifecycle and scheduling entries that travel as signing entries, is staged as two rows (USER and SYSTEM) of Hasura's `signing_log_outbox`, in the action's own transaction. `post_signing_log_outbox` (beat, every 5 seconds, `--signing-log-interval`, on `electoral_log_beat_queue`, and kicked after a signing step commits) signs each event's unposted rows, up to 200 per pass, in the order their actions committed, appends them in one append and marks them posted. A failure stops the event's entries, with a backoff of 2^attempts seconds up to 10 minutes, so none is recorded out of order.
 
 ### 6.2 Inside one append
@@ -280,14 +283,11 @@ The cost is that one board accepts one append at a time. Batching amortizes this
 | Source | Delivery ID |
 | --- | --- |
 | Queued events | The event's delivery ID with an `:event` suffix, or `:communication` for the extra record of a send-template event. For Keycloak events the delivery ID is the original Celery message ID, which the dispatcher keeps across task retries; for Windmill's queued records, such as cast-vote errors, it is a UUID created before queueing. |
+| Outbox entries | `pending:<origin>:<UUID>`, created when the entry is recorded and kept until it is stored. A refused ballot's and a Datafix request's entry has one too, so it is stored once whether it goes to the event queue or to the outbox |
+| Entries recorded once | The same form, with a UUID made from the log and what the entry records, so recording it again adds nothing: an approval matrix version and its digest, a monitoring configuration generation and its change, a configuration package's external ID, revision and manifest, a report's manifest |
 | Direct appends | A UUID created before the first attempt, so the retries of that call reuse it. If the whole task or request is retried, it creates a new UUID, and the record can be stored twice. |
-| Password changes | For voter-information letters, stored in the task execution's annotations, so a retried task reuses it; password changes made in the admin portal create a new UUID per call, like other direct appends |
 | Checkpoint publications | `electoral-log-checkpoint:<log_uid>:<size>`, so a size is recorded once |
 | Signing log outbox | `signing:<step_id>:<USER\|SYSTEM>`. A pass whose append was stored but whose Hasura transaction did not commit stores nothing new when it is retried; an entry the board already holds under the ID must say the same, or the outbox marks it failed |
-| Approval matrix versions | `approval-matrix:<version>:<sha256>` |
-| Monitoring configuration changes | `monitoring-config:<generation>:<SHA-256 of the change>` |
-| Configuration package imports | `configuration-package:<external ID>:<revision>:<manifest SHA-256>`, recorded after the import's continuation, so the continuation stays the board's first record |
-| Report manifests | `report-generated:<SHA-256 of the report's manifest>` |
 | Ballot box seals | `ballot-box-seal:<event>:<election>:<area>`, or `ballot-box-seal-failed:<event>:<election>:<area>` for a seal that failed, appended in the transaction of the event's database that stores the seal, so a box has at most one of each |
 | Tally checks of sealed ballot boxes | `tally-box-verified:<tally session>:<election>:<area>`, and `tally-box-rejected:<tally session>:<election>:<area>:<SHA-256 of what differs>`, so a rerun records a new difference but not the same one again |
 | Continuations | `electoral-log-continuation:<log_uid of the continued log>`, so an import records it once |
@@ -334,8 +334,9 @@ What happens when something fails, from the database outwards:
 - **A failing batch is retried for about five minutes.** The task retries up to ten times, after 1, 2, 4, 8, 16 and 32 seconds and then every 60 seconds. On the last attempt it dead-letters every event of the batch, with the error, instead of failing. Events of boards whose append succeeded are dead-lettered too; replaying them stores nothing new. If writing them to the dead-letter queue fails too, or the batch's workers crashed or lost its lease five times, the batch's message stays in the batch queue's archive as `failed`, and can be sent again (section 14.5): the archive purge deletes only that archive's `succeeded` messages.
 - **An event can be dead-lettered more than once.** Dead-lettering happens before the appends, so each retry of a batch after an append failure dead-letters its bad events again, and the last attempt dead-letters the whole batch. Replaying every copy stores the event at most once.
 - **No transaction spans the log and Hasura, Keycloak or the task queues.** A log record that fails after its action committed elsewhere does not roll the action back.
-- **Queued producers do not wait for the log.** A refused vote's record is queued after the refusal, on a best-effort basis. Keycloak's listener enqueues each event when Keycloak commits the request; with the default `fail-request` policy, an event it cannot enqueue fails the request instead of being dropped (section 12.3).
-- **Direct appends do wait, and many block their action.** A failed direct append fails the action that posts it, when the action posts before it finishes. That includes opening, pausing and closing voting, scheduled changes too, and secret-attribute actions, which deliberately record the access before handing out or storing a value. So while the electoral-log database is unreachable, or a board refuses appends (section 14.6), those actions fail for that event.
+- **Actions do not wait for the log.** An action's entry is saved with its change (section 6.1), so an unreachable electoral-log database, or a board that refuses appends (section 14.6), delays the entry and not the action. The exceptions are the first opening of an event's voting with a cast vote seal, which pins its key in the log, and a tally of sealed ballot boxes, which records each box it checked.
+- **Queued producers do not wait for the log.** A refused vote's record is queued after the refusal; if it can't be, it goes to the outbox. Keycloak's listener enqueues each event when Keycloak commits the request; with the default `fail-request` policy, an event it cannot enqueue fails the request instead of being dropped (section 12.3).
+- **Direct appends do wait, and secret-attribute access depends on them.** It is recorded before a value is handed out or stored, so while the electoral-log database is unreachable, or a board refuses appends, it fails for that event.
 
 ## 7. Trellis: the Merkle tree
 
@@ -493,7 +494,7 @@ The JSON form, used by the API and the CLI, carries `root` as an array of byte v
 
 | Moment | Reason | How |
 | --- | --- | --- |
-| Voting opens, once per opening that changed some channel | `VOTING_OPENED` | Queued as the `publish_electoral_log_checkpoint` task after the opening is logged, so opening never waits for it |
+| Voting opens, once per opening that changed some channel | `VOTING_OPENED` | Queued as the `publish_electoral_log_checkpoint` task once the opening's entry is recorded, so opening never waits for it |
 | Every `ELECTORAL_LOG_CHECKPOINT_INTERVAL_SECS` seconds (300 by default) while voting is open | `PERIODIC` | The `publish_periodic_electoral_log_checkpoints` task, scheduled by Windmill beat, for each election event with voting open on any channel, for the event or one of its elections |
 | Voting closes, once per closure that changed some channel | `VOTING_CLOSED` | Queued like the opening one |
 | A results tally session completes and commits | `TALLY_COMPLETED` | Right after the tally's commit, followed by an audit (section 10.3) |
@@ -502,7 +503,8 @@ The JSON form, used by the API and the CLI, carries `root` as an array of byte v
 - **Periodic checkpoints only when the log grew.** A run skips a board with no new record since its latest checkpoint, and one whose only new record is the record of that checkpoint itself, so an idle board does not grow by one checkpoint record per interval. It compares sizes within the board's current log, and reports a board smaller than its latest checkpoint as a failure instead of publishing. A failure for one event is logged and the run continues with the others, then fails so that it shows in the worker logs.
 - **The window that no checkpoint covers** is the time since the latest checkpoint: up to one interval while voting is open, plus however long the publication takes. A shorter interval narrows it at the cost of one more checkpoint record and one more Hasura row per interval for every event with open voting.
 - **Best effort:** a failed publication fails neither the voting change nor the tally. It is logged, and for a tally it is also written to the tally session's logs.
-- **No rollback:** like the voting change's own log records, a publication is not undone if the change's transaction later rolls back.
+- **It covers the change it is for.** The publication waits up to 30 seconds for the entries recorded before it to be stored; if they are not by then, it goes on and logs a warning.
+- **No rollback:** a publication is not undone if the change's transaction rolls back. The change then has no log record, and the checkpoint covers the log as it is.
 - **Initialization reports** publish nothing.
 
 ### 8.3 Signing, storing and recording a publication
@@ -955,7 +957,7 @@ Old ImmuDB boards are not imported. Keep old storage and backups until retention
 
 ### 14.6 When the log is damaged
 
-A board whose stored tree fails the right-edge check refuses every append (section 7.5). Its direct appends fail, which also blocks actions such as opening and closing voting for that event (section 6.5). Its queued events fail too: a failing batch is retried for about five minutes and then dead-lettered (section 6.5), so they wait in the dead-letter queue until the board is repaired and they are replayed.
+A board whose stored tree fails the right-edge check refuses every append (section 7.5). Its direct appends fail, which also blocks access to that event's secret attributes (section 6.5). Its queued events fail too: a failing batch is retried for about five minutes and then dead-lettered (section 6.5), so they wait in the dead-letter queue until the board is repaired and they are replayed.
 
 1. **Stop the dispatcher** to keep queued events in the durable event queue: stop Windmill beat, or the workers that consume `electoral_log_beat_queue`. That also stops the other scheduled tasks or queues those processes handle, and a batch already sent is still processed.
 2. **Preserve the evidence.** Take a snapshot or backup of the event's database and of the `electoral_log_checkpoint` table before changing anything. Do not run `backfill-nodes` or edit rows yet.
@@ -1038,7 +1040,7 @@ Performance and operation:
 - Several admin portal sorts, filters, counts and deep pages read the whole board; section 13 lists them, and the load test page measures the fixes that were tried.
 - Appends to a board are serialized, and a large dispatcher batch holds the board for its whole transaction.
 - A dispatcher run that cannot finish one batch within 30 seconds stops the event queue from draining. A very large `ELECTORAL_LOG_BATCH_MAX_BYTES` makes the handoff transaction slow, and its statements time out after 10 seconds.
-- Direct appends block their actions while the log is unavailable or a board refuses appends.
+- Access to secret attributes, a cast vote seal's first opening and a tally of sealed ballot boxes fail while the log is unavailable or a board refuses appends.
 - Windmill shares each event's pool, without a wait timeout, between appends and audits.
 - Every process keeps up to `ELECTORAL_LOG_PG_EVENT_POOL_SIZE` × `ELECTORAL_LOG_PG_OPEN_EVENTS` connections to event databases; many processes need `max_connections` or a pooler sized for them.
 - A console query reads one election event's database: it cannot compare events.
@@ -1071,7 +1073,8 @@ Performance and operation:
 | `packages/trellis/src/rfc6962.rs` | Subtree arithmetic, roots, inclusion and consistency paths |
 | `packages/trellis/src/journal.rs` | Transactional journal: appends, checks, proofs, tree audit, rebuild |
 | `packages/windmill/src/tasks/electoral_log.rs` | Queue dispatcher and batch task |
-| `packages/windmill/src/services/electoral_log.rs` | Producers, listing, checkpoint signing and publication |
+| `packages/windmill/src/services/electoral_log_action.rs`, `electoral_log_outbox.rs`, `electoral_log_pending.rs` | An action's entries, the outbox and its relay, and the statements it keeps |
+| `packages/windmill/src/services/electoral_log.rs` | Direct appends, listing, checkpoint signing and publication |
 | `packages/windmill/src/services/electoral_log_audit.rs`, `tasks/audit_electoral_log.rs`, `tasks/publish_electoral_log_checkpoint.rs` | Audits and publications |
 | `packages/windmill/src/services/electoral_log_transfer.rs` | The logs' files of election event exports and imports |
 | `packages/harvest/src/routes/electoral_log*.rs`, `voter_electoral_log.rs` | HTTP routes |

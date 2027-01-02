@@ -57,7 +57,7 @@ use windmill::services::cast_votes::get_users_with_vote_info;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::electoral_log::{
-    post_voter_password_change, ElectoralLogAdminContext,
+    log_voter_password_change, ElectoralLogAdminContext,
     VoterPasswordChangeSource,
 };
 use windmill::services::electoral_log::{
@@ -2215,7 +2215,7 @@ pub async fn edit_user(
                 .clone(),
             area_id: claims.hasura_claims.area_id.clone(),
         };
-        post_voter_password_change(
+        log_voter_password_change(
             &input.tenant_id,
             election_event_id,
             &input.user_id,

@@ -238,7 +238,7 @@ pub trait EnvironmentSlug: Sync {
     fn env_slug(&self) -> anyhow::Result<String>;
 }
 
-/// Tally ceremony entries of the electoral log, posted on `board_name`.
+/// Tally ceremony entries of the electoral log, whose board is `board_name`.
 pub trait TallyCeremonyAudit: Sync {
     /// Signed by the administrator who started the tally.
     fn tally_opened(

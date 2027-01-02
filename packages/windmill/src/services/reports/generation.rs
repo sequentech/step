@@ -10,8 +10,8 @@
 use super::report_variables::EXECUTION_ANNOTATIONS;
 use crate::postgres::reports::ReportType;
 use crate::services::documents::upload_and_return_document;
-use crate::services::electoral_log::{ElectoralLog, ElectoralLogAdminContext};
-use crate::services::electoral_log_board::get_event_board;
+use crate::services::electoral_log::ElectoralLogAdminContext;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::serialize_tasks_logs::append_general_log;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -278,8 +278,9 @@ pub fn seal_tally_outputs(base_tally_path: &Path) -> Result<Vec<SealedManifests>
     Ok(sealed)
 }
 
-/// Posts the sealed hash manifests of a tally to the electoral log. The
-/// tally keeps them in its archive, so they name no document.
+/// Records the sealed hash manifests of a tally in the electoral log, in the
+/// transaction that stores its results. The tally keeps them in its archive, so
+/// they name no document.
 #[instrument(err, skip(hasura_transaction, sealed))]
 pub async fn log_sealed_manifests(
     hasura_transaction: &Transaction<'_>,
@@ -356,7 +357,9 @@ pub fn report_generated(
     }
 }
 
-/// Posts a generated report's hash manifest to its event's electoral log.
+/// Records a generated report's hash manifest in its event's electoral log, in
+/// the transaction that stores the report. Do it last there: from then until
+/// the transaction ends, other writes to that log wait.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn log_report_manifest(
     hasura_transaction: &Transaction<'_>,
@@ -365,24 +368,43 @@ pub async fn log_report_manifest(
     details: ReportGeneratedDetails,
     requester: &ReportRequester,
 ) -> Result<()> {
-    let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
-    let board_name = get_event_board(tenant_id, election_event_id, &slug);
-    let electoral_log = ElectoralLog::new(
-        hasura_transaction,
-        tenant_id,
-        Some(election_event_id),
-        board_name.as_str(),
-    )
-    .await?;
-    electoral_log
-        .post_report_generated(
-            election_event_id.to_string(),
+    ActionLog::for_the_system(hasura_transaction, tenant_id, election_event_id)
+        .await?
+        .report_generated(
             details,
             requester.user_id.clone(),
             requester.username.clone(),
         )
         .await
-        .context("Error posting the report's hash manifest to the electoral log")
+        .context("Error recording the report's hash manifest in the electoral log")
+}
+
+/// A stored hash manifest that its transaction still has to record in the
+/// electoral log ([`log_report_manifest`]), once the rest of its work is done.
+#[must_use = "a stored hash manifest is recorded in the electoral log by its own transaction"]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredManifest {
+    tenant_id: String,
+    election_event_id: String,
+    details: ReportGeneratedDetails,
+}
+
+impl StoredManifest {
+    /// Records it, before the transaction that stored it commits.
+    pub async fn log(
+        self,
+        hasura_transaction: &Transaction<'_>,
+        requester: &ReportRequester,
+    ) -> Result<()> {
+        log_report_manifest(
+            hasura_transaction,
+            &self.tenant_id,
+            &self.election_event_id,
+            self.details,
+            requester,
+        )
+        .await
+    }
 }
 
 /// Links a stored `report-manifest.json` from the annotations of the
@@ -397,26 +419,20 @@ pub fn link_report_manifest(
     Ok(())
 }
 
-/// Stores and logs `written`, and links it from `annotations`, which are
-/// those of the document it lists.
+/// Stores `written` and links it from `annotations`, which are those of the
+/// document it lists. The caller then records it ([`StoredManifest::log`]).
 #[instrument(err, skip(hasura_transaction, written, annotations))]
 pub async fn attach_report_manifest(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     written: &WrittenManifest,
-    requester: &ReportRequester,
     annotations: &mut DocumentAnnotations,
-) -> Result<()> {
-    let file = store_report_manifest(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        written,
-        requester,
-    )
-    .await?;
-    link_report_manifest(annotations, written, file)
+) -> Result<StoredManifest> {
+    let (file, stored) =
+        store_report_manifest(hasura_transaction, tenant_id, election_event_id, written).await?;
+    link_report_manifest(annotations, written, file)?;
+    Ok(stored)
 }
 
 /// `task` with `message` added to its log, for the update that completes it.
@@ -429,17 +445,16 @@ pub fn task_with_log(task: &TasksExecution, message: &str) -> Result<TasksExecut
 }
 
 /// Stores a generation's `report-manifest.json` as a document of the
-/// report's event, and posts it to the event's electoral log: a manifest
-/// that cannot be logged is not stored. The link it returns goes in the
-/// annotations of the report's document.
+/// report's event. The link it returns goes in the annotations of the report's
+/// document; the manifest itself, in the event's electoral log
+/// ([`StoredManifest::log`]): one that can't be recorded there is not stored.
 #[instrument(err, skip(hasura_transaction, written))]
 pub async fn store_report_manifest(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     written: &WrittenManifest,
-    requester: &ReportRequester,
-) -> Result<ReportManifestFile> {
+) -> Result<(ReportManifestFile, StoredManifest)> {
     let (_temp_path, path, size) =
         write_into_named_temp_file(&written.bytes, "report-manifest-", ".json")
             .context("Error writing the report's hash manifest")?;
@@ -457,18 +472,18 @@ pub async fn store_report_manifest(
     .await
     .map_err(|err| anyhow!("Error uploading the report's hash manifest: {err:?}"))?;
     info!(document_id = %document.id, "{}", manifest_log(written));
-    log_report_manifest(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        report_generated(&written.manifest, &written.sha256, Some(&document.id)),
-        requester,
-    )
-    .await?;
-    Ok(ReportManifestFile {
-        document_id: document.id,
-        sha256: written.sha256.clone(),
-    })
+    let stored = StoredManifest {
+        tenant_id: tenant_id.to_string(),
+        election_event_id: election_event_id.to_string(),
+        details: report_generated(&written.manifest, &written.sha256, Some(&document.id)),
+    };
+    Ok((
+        ReportManifestFile {
+            document_id: document.id,
+            sha256: written.sha256.clone(),
+        },
+        stored,
+    ))
 }
 
 #[cfg(test)]

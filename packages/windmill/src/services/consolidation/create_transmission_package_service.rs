@@ -318,13 +318,12 @@ pub async fn generate_all_servers_document(
             compressed: &compressed_xml_bytes,
         },
         &archive,
-        requester,
     )
     .await?;
 
     let document = match manifest_link {
-        Some(annotations) => {
-            upload_and_return_document_with_annotations(
+        Some((annotations, manifest)) => {
+            let document = upload_and_return_document_with_annotations(
                 &hasura_transaction,
                 &dst_file_string,
                 file_size,
@@ -336,7 +335,9 @@ pub async fn generate_all_servers_document(
                 false,
                 &annotations,
             )
-            .await?
+            .await?;
+            manifest.log(hasura_transaction, requester).await?;
+            document
         }
         None => {
             upload_and_return_document(
@@ -726,5 +727,6 @@ pub async fn create_transmission_package_service(
         .commit()
         .await
         .with_context(|| "error comitting transaction")?;
+    crate::tasks::audit_log_outbox::kick_audit_log_outbox();
     Ok(())
 }

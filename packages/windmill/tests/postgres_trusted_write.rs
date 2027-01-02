@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 use windmill::postgres::trusted_write;
 use windmill::services::election_event_status::{
-    save_event_voting_status, update_election_voting_status_impl,
+    change_election_voting_status, save_event_voting_status,
 };
 use windmill::tasks::manage_election_event_lockdown::manage_election_event_lockdown_wrapped;
 
@@ -476,28 +476,25 @@ async fn the_lockdown_task_locks_down_an_event_without_presentation() {
     assert_eq!(entries[0].2["details"]["previous"], false);
 }
 
-/// The voting status action's write still passes. Its electoral log entry
-/// comes after the write and needs a bulletin board, which this event has
-/// not: the error is the log's, and the status already changed.
+/// The voting status action's write still passes.
 #[tokio::test]
 async fn the_voting_status_action_changes_the_voting_status() {
     let w = world().await;
     let mut client = w.pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
-    let error = update_election_voting_status_impl(
-        w.tenant.to_string(),
+    let changed = change_election_voting_status(
+        &w.tenant.to_string(),
         None,
         None,
-        w.event.to_string(),
-        w.post.to_string(),
-        VotingStatus::PAUSED,
+        &w.event.to_string(),
+        &w.post.to_string(),
+        &VotingStatus::PAUSED,
         VotingStatusChannel::ONLINE,
-        None,
         &tx,
     )
     .await
-    .unwrap_err();
-    assert!(format!("{error:?}").contains("bulletin board"), "{error:?}");
+    .unwrap();
+    assert!(changed);
     let status: Value = tx
         .query_one(
             "SELECT status FROM sequent_backend.election WHERE id = $1",

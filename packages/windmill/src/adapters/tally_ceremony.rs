@@ -29,7 +29,7 @@ use crate::postgres::tally_session_execution::{
 use crate::postgres::tally_sheet::get_approved_tally_sheets_by_event;
 use crate::services::ceremonies::keys_ceremony::custody_request;
 use crate::services::ceremonies::tally_ceremony::find_last_tally_session_execution_and_all_related_data;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
 use futures::try_join;
@@ -40,8 +40,6 @@ use sequent_core::types::hasura::core::{
     BallotStyle, Election, ElectionEvent, KeysCeremony, TallySession, TallySessionExecution,
     TallySheet,
 };
-
-const ELECTORAL_LOG_POST_FAILED: &str = "error posting to the electoral log";
 
 pub struct PgTallySessions<'a> {
     transaction: &'a Transaction<'a>,
@@ -476,6 +474,8 @@ impl EnvironmentSlug for EnvSlug {
     }
 }
 
+/// The entries go to the event's log, which its id names: `board_name` isn't
+/// needed.
 pub struct ElectoralLogTallyAudit<'a> {
     transaction: &'a Transaction<'a>,
 }
@@ -489,16 +489,15 @@ impl<'a> ElectoralLogTallyAudit<'a> {
 impl TallyCeremonyAudit for ElectoralLogTallyAudit<'_> {
     async fn tally_opened(
         &self,
-        board_name: &str,
+        _board_name: &str,
         tenant_id: &str,
         election_event_id: &str,
         election_ids: Option<Vec<String>>,
         user_id: &str,
         username: &str,
     ) -> Result<()> {
-        let electoral_log = ElectoralLog::for_admin_user(
+        ActionLog::for_admin_user(
             self.transaction,
-            board_name,
             tenant_id,
             election_event_id,
             user_id,
@@ -506,21 +505,18 @@ impl TallyCeremonyAudit for ElectoralLogTallyAudit<'_> {
             election_ids.clone(),
             None,
         )
-        .await?;
-        electoral_log
-            .post_tally_open(
-                election_event_id.to_string(),
-                election_ids,
-                Some(user_id.to_string()),
-                Some(username.to_string()),
-            )
-            .await
-            .with_context(|| ELECTORAL_LOG_POST_FAILED)
+        .await?
+        .tally_open(
+            election_ids,
+            Some(user_id.to_string()),
+            Some(username.to_string()),
+        )
+        .await
     }
 
     async fn custody_authorized(
         &self,
-        board_name: &str,
+        _board_name: &str,
         tenant_id: &str,
         election_event_id: &str,
         election_ids: Option<Vec<String>>,
@@ -529,9 +525,8 @@ impl TallyCeremonyAudit for ElectoralLogTallyAudit<'_> {
     ) -> Result<()> {
         let user_id = &claims.hasura_claims.user_id;
         let username = &claims.preferred_username;
-        let electoral_log = ElectoralLog::for_admin_user(
+        ActionLog::for_admin_user(
             self.transaction,
-            board_name,
             tenant_id,
             election_event_id,
             user_id,
@@ -539,31 +534,27 @@ impl TallyCeremonyAudit for ElectoralLogTallyAudit<'_> {
             election_ids.clone(),
             None,
         )
-        .await?;
-        electoral_log
-            .post_key_insertion(
-                election_event_id.to_string(),
-                trustee_name.to_string(),
-                Some(user_id.to_string()),
-                username.clone(),
-                election_ids,
-            )
-            .await
-            .with_context(|| ELECTORAL_LOG_POST_FAILED)
+        .await?
+        .key_insertion(
+            trustee_name.to_string(),
+            Some(user_id.to_string()),
+            username.clone(),
+            election_ids,
+        )
+        .await
     }
 
     async fn key_insertion_started(
         &self,
-        board_name: &str,
+        _board_name: &str,
         tenant_id: &str,
         election_event_id: &str,
         election_ids: Vec<String>,
         user_id: &str,
         username: &str,
     ) -> Result<()> {
-        let electoral_log = ElectoralLog::for_admin_user(
+        ActionLog::for_admin_user(
             self.transaction,
-            board_name,
             tenant_id,
             election_event_id,
             user_id,
@@ -571,41 +562,26 @@ impl TallyCeremonyAudit for ElectoralLogTallyAudit<'_> {
             Some(election_ids.clone()),
             None,
         )
-        .await?;
-        electoral_log
-            .post_key_insertion_start(
-                election_event_id.to_string(),
-                Some(user_id.to_string()),
-                Some(username.to_string()),
-                Some(election_ids),
-            )
-            .await
-            .with_context(|| ELECTORAL_LOG_POST_FAILED)
+        .await?
+        .key_insertion_start(
+            Some(user_id.to_string()),
+            Some(username.to_string()),
+            Some(election_ids),
+        )
+        .await
     }
 
     async fn tally_closed(
         &self,
-        board_name: &str,
+        _board_name: &str,
         tenant_id: &str,
         election_event_id: &str,
         election_ids: Option<Vec<String>>,
         executer: TallyExecuter,
     ) -> Result<()> {
-        let electoral_log = ElectoralLog::new(
-            self.transaction,
-            tenant_id,
-            Some(election_event_id),
-            board_name,
-        )
-        .await?;
-        electoral_log
-            .post_tally_close(
-                election_event_id.to_string(),
-                election_ids,
-                executer.user_id,
-                executer.username,
-            )
+        ActionLog::for_the_system(self.transaction, tenant_id, election_event_id)
+            .await?
+            .tally_close(election_ids, executer.user_id, executer.username)
             .await
-            .with_context(|| ELECTORAL_LOG_POST_FAILED)
     }
 }
