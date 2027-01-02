@@ -46,6 +46,12 @@ Coming soon...
 
 Coming soon...
 
+### Exporting Trustees
+
+**Export** downloads the configurations of the trustees, private keys included, as an encrypted zip, and shows the password once. Keep both safe: whoever has them can act as the trustees.
+
+The export is available only when the deployment enables it with `WINDMILL_TRUSTEES_EXPORT_POLICY=Enabled`; otherwise the export task fails with "Trustee export is disabled in this deployment". See [Exporting Trustee Configurations](/docs/developers/Braid/braid_trustees_configuration#exporting-trustee-configurations).
+
 ### Key Ceremony Process
 
 Coming soon...
