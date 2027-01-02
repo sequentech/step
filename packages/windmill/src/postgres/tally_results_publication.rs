@@ -791,7 +791,7 @@ pub async fn set_publication_finalization_error(
 pub async fn mark_publication_superseded(
     tx: &Transaction<'_>,
     publication: &TallyResultsPublication,
-) -> Result<()> {
+) -> Result<bool> {
     let statement = tx
         .prepare(
             r#"
@@ -805,17 +805,19 @@ pub async fn mark_publication_superseded(
             "#,
         )
         .await?;
-    tx.execute(
-        &statement,
-        &[
-            &parse_uuid_v4(&publication.tenant_id)?,
-            &parse_uuid_v4(&publication.election_event_id)?,
-            &parse_uuid_v4(&publication.id)?,
-        ],
-    )
-    .await?;
+    let updated = tx
+        .execute(
+            &statement,
+            &[
+                &parse_uuid_v4(&publication.tenant_id)?,
+                &parse_uuid_v4(&publication.election_event_id)?,
+                &parse_uuid_v4(&publication.id)?,
+            ],
+        )
+        .await?;
 
-    Ok(())
+    // Another request may have taken it offline first.
+    Ok(updated == 1)
 }
 
 pub async fn revoke_publication(
