@@ -37,14 +37,14 @@ cfg_if::cfg_if! {
                     let html = String::from_utf8(
                         s3::get_file_from_s3(bucket.clone(), input_path.clone())
                             .await
-                            .map_err(|err| format!("could not retrieve file {} (bucket: {}) from S3: {:?}", input_path.clone(), bucket.clone(), err))?
+                            .map_err(|_| "could not retrieve input document from S3".to_string())?
                     ).map_err(|_| format!("provided document is not valid UTF-8"))?;
                     let pdf = pdf::render_pdf(
                         html,
                         pdf_options,
                         sequent_core::services::pdf::PdfResourcePolicy::default(),
                     )
-                        .map_err(|err| format!("could not render PDF due to error: {:?}", err))?;
+                        .map_err(|_| "could not render PDF".to_string())?;
                     s3::upload_data_to_s3(
                         pdf.into(),
                         output_path,
@@ -53,7 +53,7 @@ cfg_if::cfg_if! {
                         "application/pdf".to_string(),
                         None,
                     ).await
-                        .map_err(|err| format!("could not upload PDF to S3: {:?}", err))?;
+                        .map_err(|_| "could not upload PDF to S3".to_string())?;
                 }
             }
 
