@@ -9,21 +9,28 @@ import static sequent.keycloak.authenticator.Utils.CA_CERT_ISSUER_CN;
 import static sequent.keycloak.authenticator.Utils.VOTER_CERT_SUBJECT_DN;
 import static sequent.keycloak.authenticator.Utils.sendErrorNotificationToUser;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.AMQP;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.jbosslog.JBossLog;
+import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
+import org.keycloak.events.admin.AuthDetails;
+import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
 
 @JBossLog
 public class CustomEventListenerProvider implements EventListenerProvider {
@@ -36,6 +43,8 @@ public class CustomEventListenerProvider implements EventListenerProvider {
       Optional.ofNullable(System.getenv("ELECTORAL_LOG_TASK"))
           .orElse("enqueue_electoral_log_event")
           .trim();
+
+  private static final String ADMIN_EVENT_PREFIX = "ADMIN_EVENT: ";
 
   private final ObjectMapper om = new ObjectMapper();
 
@@ -53,7 +62,10 @@ public class CustomEventListenerProvider implements EventListenerProvider {
    * @return a String array where index 0 is tenant_id and index 1 is election_event_id.
    */
   private String[] parseRealm(String realmId) {
-    String realmName = session.realms().getRealm(realmId).getName();
+    return parseRealmName(session.realms().getRealm(realmId).getName());
+  }
+
+  private static String[] parseRealmName(String realmName) {
     if (realmName != null && realmName.startsWith("tenant-") && realmName.contains("-event-")) {
       int eventIndex = realmName.indexOf("-event-");
       String tenantId = realmName.substring("tenant-".length(), eventIndex);
@@ -133,6 +145,8 @@ public class CustomEventListenerProvider implements EventListenerProvider {
               + "="
               + details.getOrDefault(CA_CERT_ISSUER_CN, "unknown");
       body = event.getError() + " " + certInfo;
+    } else if (event.getType() == EventType.IMPERSONATE) {
+      body = impersonationBody(details);
     } else {
       // Use the event error (or another appropriate field) as body for
       // non-communications events.
@@ -140,13 +154,108 @@ public class CustomEventListenerProvider implements EventListenerProvider {
     }
 
     // Publish the event to RabbitMQ with the complete JSON structure.
+    if (event.getType() == EventType.IMPERSONATE) {
+      // An admin's action on the voter: like the admin events, only once it commits.
+      logEventAfterCommit(
+          electionEventId, event.getType().toString(), body, userId, tenantId, username);
+      return;
+    }
     logEvent(
         electionEventId, event.getType().toString(), body, event.getUserId(), tenantId, username);
   }
 
+  /**
+   * Who impersonated the voter. Keycloak reports an impersonation as a user event of the voter and
+   * sends no admin event for it.
+   */
+  private String impersonationBody(Map<String, String> details) {
+    Map<String, String> body = new LinkedHashMap<>();
+    body.put("operation", EventType.IMPERSONATE.toString());
+    body.put("actor_realm", details.get(Details.IMPERSONATOR_REALM));
+    body.put("actor_username", details.get(Details.IMPERSONATOR));
+    return toJson(body);
+  }
+
+  /** Publishes once the transaction commits: a rolled back change leaves no entry. */
+  private void logEventAfterCommit(
+      String electionEventId,
+      String messageType,
+      String body,
+      String userId,
+      String tenantId,
+      String username) {
+    session
+        .getTransactionManager()
+        .enlistAfterCompletion(
+            new AbstractKeycloakTransaction() {
+              @Override
+              protected void commitImpl() {
+                logEvent(electionEventId, messageType, body, userId, tenantId, username);
+              }
+
+              @Override
+              protected void rollbackImpl() {}
+            });
+  }
+
+  /**
+   * Publishes an admin API change to a voter of an election event to the electoral log. Keycloak
+   * calls listeners whether or not the realm stores admin events.
+   *
+   * <p>Only events about a user of an election event realm are published. The entry names what was
+   * done and who did it, never the representation, which carries the user's personal data and
+   * credentials.
+   */
   @Override
   public void onEvent(AdminEvent event, boolean includeRepresentation) {
-    log.info("An admin event was fired, realmId: " + event.getAuthDetails().getRealmId());
+    String[] tenantAndEvent = parseRealmName(event.getRealmName());
+    String tenantId = tenantAndEvent[0];
+    String electionEventId = tenantAndEvent[1];
+    String userId = userIdOfResource(event.getResourcePath());
+    if (tenantId.isEmpty() || userId == null) {
+      return;
+    }
+
+    RealmModel realm = session.realms().getRealm(event.getRealmId());
+    UserModel user = session.users().getUserById(realm, userId);
+    // A deleted user can no longer be looked up.
+    String username = user == null ? null : user.getUsername();
+    String messageType = ADMIN_EVENT_PREFIX + event.getOperationType();
+    String body = adminEventBody(event);
+
+    logEventAfterCommit(electionEventId, messageType, body, userId, tenantId, username);
+  }
+
+  /** The user a resource path such as "users/{id}/reset-password" is about, or null. */
+  private static String userIdOfResource(String resourcePath) {
+    if (resourcePath == null) {
+      return null;
+    }
+    String[] segments = resourcePath.split("/");
+    if (segments.length < 2 || !"users".equals(segments[0]) || segments[1].isEmpty()) {
+      return null;
+    }
+    return segments[1];
+  }
+
+  private String adminEventBody(AdminEvent event) {
+    AuthDetails actor = event.getAuthDetails();
+    Map<String, String> body = new LinkedHashMap<>();
+    body.put("operation", String.valueOf(event.getOperationType()));
+    body.put("resource_type", event.getResourceTypeAsString());
+    body.put("resource_path", event.getResourcePath());
+    body.put("actor_realm_id", actor.getRealmId());
+    body.put("actor_client_id", actor.getClientId());
+    body.put("actor_user_id", actor.getUserId());
+    return toJson(body);
+  }
+
+  private String toJson(Map<String, String> body) {
+    try {
+      return om.writeValueAsString(body);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Failed to serialize an electoral log entry", e);
+    }
   }
 
   /**
