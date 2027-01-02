@@ -62,6 +62,7 @@ const emailInput = (canvasElement: HTMLElement) =>
     })
 
 export const Populated: Story = {
+    parameters: {widgets: ["SaveToolbar"]},
     play: async ({canvasElement}) => {
         await expect(await keyInput(canvasElement)).toBeVisible()
         await expect(await emailInput(canvasElement)).toBeVisible()
@@ -74,32 +75,31 @@ export const Populated: Story = {
 }
 
 export const SaveTheCalendarEmail: Story = {
+    parameters: {widgets: ["SaveToolbar"]},
     play: async ({canvasElement}) => {
         await userEvent.type(await emailInput(canvasElement), "events@admin-story.invalid")
         const save = within(canvasElement).getByRole("button", {name: "Save"})
         await waitFor(() => expect(save).toBeEnabled())
         await userEvent.click(save)
-        await within(document.body).findByText("Element updated")
-        expect(data.writes).toEqual([])
-        await userEvent.keyboard("{Escape}")
-        await waitFor(() =>
-            expect(data.writes).toEqual([
-                {
-                    method: "update",
-                    resource: TENANT_RESOURCE,
-                    params: expect.objectContaining({
-                        id: TENANT_ID,
-                        data: {
-                            settings: expect.objectContaining({
-                                gapi_email: "events@admin-story.invalid",
-                                // Other settings are kept.
-                                voting_countries: ["ES"],
-                            }),
-                        },
-                    }),
-                },
-            ])
-        )
+        // Saved pessimistically: the success message only shows once the write is done.
+        await within(document.body).findByText(i18n.t("integrationsScreen.common.gapiEmailSaved"))
+        expect(data.writes).toEqual([
+            {
+                method: "update",
+                resource: TENANT_RESOURCE,
+                params: expect.objectContaining({
+                    id: TENANT_ID,
+                    data: {
+                        settings: expect.objectContaining({
+                            gapi_email: "events@admin-story.invalid",
+                            // Other settings are kept.
+                            voting_countries: ["ES"],
+                        }),
+                    },
+                }),
+            },
+        ])
+        await waitFor(() => expect(save).toBeDisabled())
     },
 }
 
