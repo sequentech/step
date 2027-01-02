@@ -8842,6 +8842,7 @@ dependencies = [
  "jsonwebtoken",
  "keycloak",
  "kuchiki",
+ "libc",
  "num-bigint",
  "num-format",
  "num-traits",
