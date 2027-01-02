@@ -221,6 +221,7 @@ pub async fn refresh_results_publication_index(
     let output = refresh_results_publication_index_request(
         &claims.hasura_claims.tenant_id,
         &body.into_inner(),
+        &audit::actor(&claims),
     )
     .await
     .map_err(map_service_error)?;
