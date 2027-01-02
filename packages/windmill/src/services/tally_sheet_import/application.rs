@@ -20,6 +20,8 @@ use serde_json::{json, Value};
 use tracing::instrument;
 use uuid::Uuid;
 
+use crate::services::tally_sheet_log::SupersededTallySheet;
+
 use crate::postgres::{
     area::get_area_by_name,
     area_contest::{area_contest_exists, get_contests_by_area_id},
@@ -341,7 +343,7 @@ pub async fn create_tally_sheet_import(
     // element supplied the area names). Written verbatim to the import's
     // `annotations` — a derived record, never an input to the conversion.
     annotations: Option<Value>,
-) -> Result<TallySheetImport> {
+) -> Result<(TallySheetImport, Vec<TallySheet>)> {
     let preview = preview_tally_sheet_import(
         transaction,
         tenant_id,
@@ -355,7 +357,7 @@ pub async fn create_tally_sheet_import(
     .await?;
 
     if !preview.validation_errors.is_empty() {
-        return insert_tally_sheet_import(
+        let import = insert_tally_sheet_import(
             transaction,
             tenant_id,
             election_event_id,
@@ -371,7 +373,8 @@ pub async fn create_tally_sheet_import(
             Some(&hash_bytes(canonical_csv_bytes)),
             annotations.as_ref(),
         )
-        .await;
+        .await?;
+        return Ok((import, Vec::new()));
     }
 
     let import = insert_tally_sheet_import(
@@ -393,6 +396,7 @@ pub async fn create_tally_sheet_import(
     .await?;
 
     let mut import_items = Vec::with_capacity(preview.items.len());
+    let mut sheets = Vec::new();
 
     for item in preview.items {
         let generated_tally_sheet_id = match item.change_type {
@@ -433,6 +437,7 @@ pub async fn create_tally_sheet_import(
                     Some(&import.id),
                 )
                 .await?;
+                sheets.push(tally_sheet.clone());
                 Some(tally_sheet.id)
             }
             TallySheetImportChangeType::UNCHANGED => None,
@@ -465,7 +470,16 @@ pub async fn create_tally_sheet_import(
 
     insert_tally_sheet_import_items(transaction, &import_items).await?;
 
-    Ok(import)
+    Ok((import, sheets))
+}
+
+/// A reviewed import, the sheets the review decided on and the versions that
+/// approving them removed.
+#[derive(Debug)]
+pub struct ReviewedTallySheetImport {
+    pub import: TallySheetImport,
+    pub sheets: Vec<TallySheet>,
+    pub superseded: Vec<SupersededTallySheet>,
 }
 
 #[instrument(skip_all, err)]
@@ -476,7 +490,7 @@ pub async fn review_tally_sheet_import(
     import_id: &str,
     decision: TallySheetImportReviewDecision,
     reviewed_by_user_id: &str,
-) -> Result<TallySheetImport> {
+) -> Result<ReviewedTallySheetImport> {
     let import = get_tally_sheet_import_by_id(transaction, tenant_id, election_event_id, import_id)
         .await?
         .ok_or_else(|| TallySheetImportError::NotFound(import_id.to_string()))?;
@@ -513,7 +527,7 @@ pub async fn review_tally_sheet_import(
                 &TallySheetImportItemStatus::CONFLICTED,
             )
             .await?;
-            return update_tally_sheet_import_status_with_conflict_count(
+            let import = update_tally_sheet_import_status_with_conflict_count(
                 transaction,
                 tenant_id,
                 election_event_id,
@@ -521,7 +535,12 @@ pub async fn review_tally_sheet_import(
                 &TallySheetImportStatus::CONFLICTED,
                 conflicted_item_ids.len(),
             )
-            .await;
+            .await?;
+            return Ok(ReviewedTallySheetImport {
+                import,
+                sheets: Vec::new(),
+                superseded: Vec::new(),
+            });
         }
     }
 
@@ -538,6 +557,8 @@ pub async fn review_tally_sheet_import(
         ),
     };
 
+    let mut sheets = Vec::new();
+    let mut superseded = Vec::new();
     for item in &items {
         let Some(tally_sheet_id) = item.generated_tally_sheet_id.as_ref() else {
             continue;
@@ -564,8 +585,11 @@ pub async fn review_tally_sheet_import(
             }
         };
         if sheet_status == TallySheetStatus::APPROVED {
-            soft_delete_tally_sheet_leftover_versions(transaction, &tally_sheet).await?;
+            superseded.extend(
+                soft_delete_tally_sheet_leftover_versions(transaction, &tally_sheet).await?,
+            );
         }
+        sheets.push(tally_sheet);
     }
 
     update_tally_sheet_import_items_status(
@@ -576,14 +600,19 @@ pub async fn review_tally_sheet_import(
         &item_status,
     )
     .await?;
-    update_tally_sheet_import_status(
+    let import = update_tally_sheet_import_status(
         transaction,
         tenant_id,
         election_event_id,
         import_id,
         &import_status,
     )
-    .await
+    .await?;
+    Ok(ReviewedTallySheetImport {
+        import,
+        sheets,
+        superseded,
+    })
 }
 
 #[instrument(skip_all, err)]
