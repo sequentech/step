@@ -63,10 +63,7 @@ pub async fn start_server() {
     let run = warp::path("run")
         .and(warp::post())
         .and(warp::body::json())
-        .and_then(|input: OpenWhiskInput| async {
-            info!("Input is {:?}", input);
-            handle_render_impl(input.value).await
-        });
+        .and_then(|input: OpenWhiskInput| async { handle_render_impl(input.value).await });
 
     // Add a health check endpoint
     let health = warp::path("health").and(warp::get()).map(|| {
