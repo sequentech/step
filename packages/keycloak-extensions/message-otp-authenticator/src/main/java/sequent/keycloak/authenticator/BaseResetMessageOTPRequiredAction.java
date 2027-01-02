@@ -101,7 +101,7 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
   @Override
   public void requiredActionChallenge(RequiredActionContext context) {
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
-    AuthenticatorConfigModel config = Utils.getConfig(context.getRealm()).orElse(null);
+    AuthenticatorConfigModel config = Utils.getConfig(authSession, getCourier()).orElse(null);
     String noteKey = getNoteKey(authSession);
     String value = authSession.getAuthNote(noteKey);
     if (value == null) {
@@ -122,7 +122,7 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
   @Override
   public void processAction(RequiredActionContext context) {
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
-    AuthenticatorConfigModel config = Utils.getConfig(context.getRealm()).orElse(null);
+    AuthenticatorConfigModel config = Utils.getConfig(authSession, getCourier()).orElse(null);
     String noteKey = getNoteKey(authSession);
     String value = authSession.getAuthNote(noteKey);
     if (value == null) {
@@ -295,7 +295,9 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
       context.failure();
       return;
     }
-    boolean isValid = Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
+    boolean isValid =
+        Utils.isFlowTestCode(authSession, getCourier(), enteredCode)
+            || Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
     if (isValid) {
       // Check if code is expired
       if (Long.parseLong(ttl) < System.currentTimeMillis()) {
