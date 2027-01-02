@@ -89,6 +89,7 @@ const loadUserProfile = async (keycloak: Keycloak): Promise<ResultsUserProfile> 
 const logoutSession = (keycloak: Keycloak) => {
     void keycloak.logout({
         redirectUri: window.location.href.split("#")[0],
+        ...(keycloak.idToken ? {logoutMethod: "POST" as const} : {}),
     })
 }
 
