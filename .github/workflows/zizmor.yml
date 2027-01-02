@@ -1,0 +1,132 @@
+# zizmor: security scan of this repo's GitHub Actions workflows (meta#16230).
+# Report-only for now: findings are listed in the job summary, the check never fails;
+# the SARIF file also goes to code scanning (Security tab).
+name: zizmor (workflow security scan)
+
+on:
+  pull_request:
+    paths:
+      - ".github/**"
+  push:
+    branches:
+      - ovcs
+    paths:
+      - ".github/**"
+  schedule:
+    # Mondays 06:17 UTC
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zizmor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: zizmor (report-only)
+    # The scanner needs no cloud access, so a GitHub-hosted runner is enough.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Report-only (meta#16230): never fail the build on findings yet.
+    continue-on-error: true
+    permissions:
+      contents: read
+      # Upload the SARIF results to code scanning (Security tab); step is public.
+      security-events: write
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install zizmor
+        env:
+          ZIZMOR_VERSION: "1.34.0"
+        run: pipx install "zizmor==${ZIZMOR_VERSION}"
+
+      - name: Scan .github/workflows
+        env:
+          # Read-only token for zizmor's online audits (known-vulnerable actions, impostor commits).
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          zizmor --version
+          zizmor --no-exit-codes --format=json .github/workflows > zizmor.json
+          zizmor --no-exit-codes --format=plain --color=never .github/workflows > zizmor.txt || true
+          zizmor --no-exit-codes --format=sarif .github/workflows > zizmor.sarif
+      - name: Write the job summary
+        if: always()
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import collections, json, os
+
+          summary = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
+          w = lambda s="": summary.write(s + "\n")
+
+          try:
+              findings = [f for f in json.load(open("zizmor.json")) if not f.get("ignored")]
+          except Exception as exc:  # zizmor did not run or wrote no JSON
+              w("## zizmor: the scan did not produce results")
+              w()
+              w(f"Could not read `zizmor.json` ({exc}). Open the **Scan .github/workflows** step log to see why, fix it, and re-run this workflow.")
+              raise SystemExit(0)
+
+          order = ["High", "Medium", "Low", "Informational", "Unknown"]
+          by_sev = collections.Counter(f["determinations"]["severity"] for f in findings)
+          by_audit = collections.Counter(
+              (f["ident"], f["determinations"]["severity"]) for f in findings
+          )
+
+          w("## zizmor: GitHub Actions workflow security scan")
+          w()
+          w(f"Scanned every file in `.github/workflows` of `{os.environ['REPO']}` at `{os.environ['SHA'][:12]}` (trigger: `{os.environ['EVENT']}`).")
+          w()
+          w("**Report-only for now** ([meta#16230](https://github.com/sequentech/meta/issues/16230)): this check passes whatever it finds. Nothing was changed or blocked.")
+          w()
+          w(f"**{len(findings)} findings**")
+          w()
+          w("| Severity | Findings |")
+          w("|---|---|")
+          for sev in order:
+              w(f"| {sev} | {by_sev.get(sev, 0)} |")
+          w()
+          if findings:
+              w("| Audit | Severity | Findings |")
+              w("|---|---|---|")
+              for (ident, sev), n in sorted(by_audit.items(), key=lambda x: (order.index(x[0][1]) if x[0][1] in order else 9, -x[1])):
+                  w(f"| [`{ident}`](https://docs.zizmor.sh/audits/#{ident}) | {sev} | {n} |")
+              w()
+          w("### What to do next")
+          w()
+          w("- In a PR: fix the findings in the workflow files you changed, starting with High. Each audit link above explains the risk and the fix.")
+          w("- Run it locally before pushing: `zizmor .github/workflows` (`brew install zizmor` or `pipx install zizmor`).")
+          w("- A false positive: add `# zizmor: ignore[<audit>]` on that line with a short reason, so the next reader knows why.")
+          w("- Once the High findings are fixed, this check can be made blocking (follow-up on meta#16230).")
+          w()
+          text = open("zizmor.txt", errors="replace").read()
+          if len(text) > 200_000:
+              text = text[:200_000] + "\n... (truncated, see the step log for the rest)"
+          w("<details><summary>Full zizmor output</summary>")
+          w()
+          w("```")
+          w(text)
+          w("```")
+          w()
+          w("</details>")
+          PY
+
+      - name: Upload results to code scanning
+        if: always() && hashFiles('zizmor.sarif') != ''
+        # Fork PRs get a read-only token and cannot upload; that must not fail the job.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
