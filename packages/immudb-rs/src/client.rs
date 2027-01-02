@@ -14,13 +14,18 @@ use crate::schema::{
     SqlQueryResult, TxMode, UnloadDatabaseRequest,
 };
 
-#[derive(Debug)]
 pub struct Client {
     client: ImmuServiceClient<Channel>,
     username: String,
     password: String,
     auth_token: Option<String>,
     session_id: Option<String>,
+}
+
+impl Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
 }
 
 pub type AsyncResponse<T> = Result<Response<T>>;
@@ -50,7 +55,7 @@ impl Client {
             password: self.password.clone().into(),
         });
         let response = self.client.login(login_request).await?;
-        debug!("grpc-login-response={:?}", response);
+        debug!("grpc-login-response received");
         self.auth_token = Some(format!("Bearer {}", response.get_ref().token));
         Ok(())
     }
@@ -58,8 +63,8 @@ impl Client {
     #[instrument(level = "debug")]
     pub async fn logout(&mut self) -> Result<()> {
         let request = self.get_request(())?;
-        let response = self.client.logout(request).await?;
-        debug!("grpc-login-response={:?}", response);
+        let _response = self.client.logout(request).await?;
+        debug!("grpc-logout-response received");
         self.auth_token = None;
         Ok(())
     }
@@ -304,15 +309,15 @@ impl Client {
             password: self.password.clone().into(),
         });
         let open_session_response = self.client.open_session(open_session_request).await?;
-        debug!("grpc-open-session-response={open_session_response:?}");
+        debug!("grpc-open-session-response received");
         self.session_id = Some(open_session_response.get_ref().session_id.clone());
         Ok(())
     }
 
     pub async fn close_session(&mut self) -> Result<()> {
         let close_session_request = self.get_request(())?;
-        let close_session_response = self.client.close_session(close_session_request).await?;
-        debug!("grpc-open-session-response={close_session_response:?}");
+        let _close_session_response = self.client.close_session(close_session_request).await?;
+        debug!("grpc-close-session-response received");
         self.session_id = None;
         Ok(())
     }
