@@ -162,12 +162,6 @@ pub async fn import_tenant_config_zip(
                 realm.display_name = Some(display_name);
             }
 
-            info!("Updated realm display_name: {:?}", realm.display_name);
-            info!(
-                "Updated realm localization_texts: {:?}",
-                realm.localization_texts
-            );
-
             // Serialize and upsert the updated realm in Keycloak
             let realm_string = serde_json::to_string(&realm)
                 .with_context(|| "Failed to serialize updated realm configuration")?;
