@@ -38,7 +38,7 @@ import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
 import {CREATE_EXTERNAL_RECONCILIATION_IMPORT} from "@/queries/CreateExternalReconciliationImport"
 import {APPLY_EXTERNAL_RECONCILIATION_CHANGES} from "@/queries/ApplyExternalReconciliationChanges"
 import {GET_TASK_BY_ID} from "@/queries/GetTaskById"
-import {FETCH_DOCUMENT} from "@/queries/FetchDocument"
+import {FETCH_DOCUMENT, FETCH_DOCUMENT_OPTIONS} from "@/queries/FetchDocument"
 
 type WizardStep = "drop" | "processing" | "review" | "applying" | "done"
 
@@ -360,6 +360,7 @@ export const ReconciliationWizard: React.FC<ReconciliationWizardProps> = ({
     const {data: diffDocumentData} = useQuery(FETCH_DOCUMENT, {
         variables: {electionEventId, documentId: diffDocumentId},
         skip: !diffDocumentId || !!envelope,
+        ...FETCH_DOCUMENT_OPTIONS,
     })
 
     // Reads the diff-envelope document's content once its presigned URL is

@@ -171,6 +171,7 @@ pub async fn generate_voter_information_letter(
         internal_error("Failed to read Voter Information Letter template")
     })?;
     let may_read_secret_attributes = !declared_secret_names.is_empty();
+    let document_id = Uuid::new_v4().to_string();
     if may_read_secret_attributes {
         authorize(
             &claims,
@@ -198,7 +199,7 @@ pub async fn generate_voter_information_letter(
                     voter_id: Some(&input.voter_id),
                     voter_username: None,
                     attribute_names: &attribute_names,
-                    document_id: None,
+                    document_id: Some(&document_id),
                 },
             )
             .await
@@ -260,7 +261,6 @@ pub async fn generate_voter_information_letter(
             internal_error("Failed to create Voter Information Letter task")
         })?;
 
-    let document_id = Uuid::new_v4().to_string();
     let pdf_password = Uuid::new_v4().simple().to_string();
     let password_secret_id = match store_document_password(
         services,

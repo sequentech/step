@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::services::access::document_extra_permissions;
+use crate::services::audit;
 use crate::services::authorization::{authorize, authorize_document_elections};
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
@@ -17,6 +18,8 @@ use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use windmill::postgres::document::get_document;
+use windmill::services::audit_log::{stage, AdminAction, AuditObject};
+use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
 #[derive(Deserialize, Debug)]
 pub struct GetDocumentUrlBody {
@@ -191,12 +194,33 @@ async fn fetch_document_url(
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
         .ok_or_else(|| (Status::NotFound, DOCUMENT_NOT_FOUND.to_string()))?;
 
+    // A download cannot be taken back: the link is returned only if its entry
+    // commits.
+    let target = audit::target(
+        &claims.hasura_claims.tenant_id,
+        document.election_event_id.as_deref(),
+    )?;
+    let change = audit::change(
+        &claims,
+        target,
+        AuditObject::new("document", &document.id, document.name.as_deref()),
+        AdminAction::Export,
+    )
+    .with_description(format!(
+        "Downloaded the document {}",
+        document.name.as_deref().unwrap_or(&document.id)
+    ));
+    stage(&hasura_transaction, &change)
+        .await
+        .map_err(audit::queue_error)?;
+
     hasura_transaction.commit().await.map_err(|err| {
         (
             Status::InternalServerError,
             format!("Error committing transaction: {err}"),
         )
     })?;
+    kick_audit_log_outbox();
 
     Ok(Json(GetDocumentUrlResponse { url }))
 }

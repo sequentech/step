@@ -200,7 +200,7 @@ async fn a_letter_revealing_secret_attributes_is_logged_for_its_voter() {
 
     let claims =
         letter_admin(&event, &[Permissions::VOTER_SECRET_ATTRIBUTE_READ]);
-    let (status, _) = json(letter(&client, &event, &claims).await).await;
+    let (status, body) = json(letter(&client, &event, &claims).await).await;
     assert_eq!(status, Status::Ok);
     peer.finish();
     assert_eq!(
@@ -211,7 +211,7 @@ async fn a_letter_revealing_secret_attributes_is_logged_for_its_voter() {
             action: VoterSecretAttributeAction::Report,
             voter_id: Some(VOTER_ID.into()),
             attribute_names: vec!["national-id".into()],
-            document_id: None,
+            document_id: Some(body["document_id"].as_str().unwrap().into()),
         }]
     );
     assert_eq!(

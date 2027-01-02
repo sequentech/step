@@ -8,7 +8,6 @@ ballot_files.rs: voting portal route that signs a voter's ballot file URLs; the 
 electoral_log_audit.rs: starts a read-only verification of a log; it writes only the task's bookkeeping row
 external_reconciliation.rs: reads a round and queues the Windmill tasks, which sign their own log entries
 fake_provider.rs: development-only fake messaging provider; its commit ends a read of a messenger link
-fetch_document.rs: reads a document and returns its download URL; the commit only ends the read
 messaging_insights.rs: read-only statistics; a recount only queues bookkeeping for derived counts
 monitoring.rs: read-only dashboards and widgets; the commit only ends a read
 private_operational_ca.rs: unmounted candidate (operational-signing-private-ca-candidate) for the private CA service; the commit only ends a read of the CA enrollment
