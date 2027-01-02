@@ -41,8 +41,8 @@ async fn handle_render_impl(input: Input) -> Result<impl Reply, Rejection> {
                         pdf_base64: Some(BASE64_STANDARD.encode(pdf))
                     }
                 },
-                Err(err) => {
-                    return Err(warp::reject::custom(CustomError(format!("error rendering PDF due to error: {:?}", err))))
+                Err(_) => {
+                    return Err(warp::reject::custom(CustomError("could not render PDF".to_string())))
                 }
             };
             Ok(warp::reply::json(&payload))
@@ -64,7 +64,7 @@ pub async fn start_server() {
         .and(warp::post())
         .and(warp::body::json())
         .and_then(|input: OpenWhiskInput| async {
-            info!("Input is {:?}", input);
+            info!("OpenWhisk: Received render request");
             handle_render_impl(input.value).await
         });
 
