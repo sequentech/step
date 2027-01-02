@@ -36,6 +36,24 @@ pub struct DeletePhoneBlacklistEntryOutput {
     id: String,
 }
 
+/// Generic rejection message for a non-canonical phone number. It never
+/// echoes the submitted value.
+const INVALID_PHONE_E164_MESSAGE: &str = "Invalid phone number format: \
+     expected canonical E.164 ('+' followed by 2 to 15 digits, the first \
+     digit nonzero)";
+
+/// Returns the canonical E.164 form of `input`: surrounding whitespace is
+/// trimmed, and the rest must be `+` followed by 2 to 15 ASCII digits with a
+/// nonzero first digit. Nothing else is normalized.
+fn canonical_phone_e164(input: &str) -> Option<&str> {
+    let trimmed = input.trim();
+    let digits = trimmed.strip_prefix('+')?;
+    let valid = (2..=15).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !digits.starts_with('0');
+    valid.then_some(trimmed)
+}
+
 #[instrument(skip(claims, input))]
 #[post("/create-phone-blacklist-entry", format = "json", data = "<input>")]
 pub async fn create_phone_blacklist_entry(
@@ -53,6 +71,12 @@ pub async fn create_phone_blacklist_entry(
         Some(tenant_id.clone()),
         vec![Permissions::PHONE_BLACKLIST_CREATE],
     )?;
+
+    let phone_e164: String = canonical_phone_e164(&body.phone_e164)
+        .ok_or_else(|| {
+            (Status::BadRequest, INVALID_PHONE_E164_MESSAGE.to_string())
+        })?
+        .to_string();
 
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -78,7 +102,7 @@ pub async fn create_phone_blacklist_entry(
         &hasura_transaction,
         tenant_id,
         event_id,
-        &body.phone_e164,
+        &phone_e164,
         body.reason.as_ref(),
         user_id,
     )
@@ -113,7 +137,7 @@ pub async fn create_phone_blacklist_entry(
         electoral_log
             .post_phone_blacklist_entry_created(
                 event_id.clone(),
-                body.phone_e164.clone(),
+                phone_e164.clone(),
                 Some(user_id.clone()),
                 claims.preferred_username,
             )
@@ -227,4 +251,52 @@ pub async fn delete_phone_blacklist_entry(
     })?;
 
     Ok(Json(DeletePhoneBlacklistEntryOutput { id: body.id }))
+}
+
+#[cfg(test)]
+mod canonical_phone_e164_tests {
+    use super::canonical_phone_e164;
+
+    /// `+` followed by `count` copies of `digit` (synthetic shapes only).
+    fn shape(digit: char, count: usize) -> String {
+        format!("+{}", digit.to_string().repeat(count))
+    }
+
+    #[test]
+    fn accepts_canonical_lengths() {
+        for count in 2..=15 {
+            let value = shape('1', count);
+            assert_eq!(canonical_phone_e164(&value), Some(value.as_str()));
+        }
+    }
+
+    #[test]
+    fn trims_surrounding_whitespace_only() {
+        let value = shape('1', 4);
+        let padded = format!(" \t{value}\n ");
+        assert_eq!(canonical_phone_e164(&padded), Some(value.as_str()));
+    }
+
+    #[test]
+    fn rejects_non_canonical_shapes() {
+        let rejected = [
+            String::new(),
+            "   ".to_string(),
+            "+".to_string(),
+            shape('1', 1),
+            shape('1', 16),
+            shape('0', 4),
+            "1".repeat(4),
+            format!("+{}", shape('1', 4)),
+            "+11 11".to_string(),
+            "+11-11".to_string(),
+            "+(11)11".to_string(),
+            "+11.11".to_string(),
+            "+11a1".to_string(),
+            "+\u{FF11}\u{FF11}".to_string(),
+        ];
+        for value in &rejected {
+            assert_eq!(canonical_phone_e164(value), None);
+        }
+    }
 }
