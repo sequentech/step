@@ -488,6 +488,15 @@ impl Pipe for MCBallotImages {
 
                     let ballots = convert_ballots(election_input, mcballots)?;
                     let report_options = pipe_config.report_options.clone().unwrap_or_default();
+                    let max_items_per_report =
+                        report_options.max_items_per_report.unwrap_or_else(|| 100);
+                    if max_items_per_report == 0 {
+                        return Err(Error::UnexpectedError(format!(
+                            "Invalid report_options.max_items_per_report for election {} area {}: must be greater than 0",
+                            election_input.id, area_id
+                        )));
+                    }
+
                     let max_threads = report_options.max_threads.unwrap_or_else(|| 3);
                     let pool = ThreadPoolBuilder::new()
                         .num_threads(max_threads)
@@ -495,9 +504,6 @@ impl Pipe for MCBallotImages {
                         .map_err(|e| {
                             Error::UnexpectedError(format!("Error building thread pool: {}", e))
                         })?;
-
-                    let max_items_per_report =
-                        report_options.max_items_per_report.unwrap_or_else(|| 100);
 
                     let path = PipeInputs::mcballots_path(
                         &self
