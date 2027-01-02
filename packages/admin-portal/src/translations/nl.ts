@@ -2304,7 +2304,7 @@ const dutchTranslation: TranslationType = {
                 subtitle: "Exporteren kan lang duren. Weet u zeker dat u records wilt exporteren?",
                 encryptWithPassword: "Versleutelen met wachtwoord",
                 passwordForcedNote:
-                    "Het archief wordt hoe dan ook met een wachtwoord beveiligd: rapporten, aanvragen en bulletinboardgegevens worden altijd versleuteld. Vink het vakje aan om ook ontsleutelde geheime kiezersvelden op te nemen.",
+                    "Het archief wordt hoe dan ook met een wachtwoord beveiligd: rapporten, aanvragen, bulletinboardgegevens, activiteitenlogs en publicaties worden altijd versleuteld. Vink het vakje aan om ook ontsleutelde geheime kiezersvelden op te nemen.",
                 integrationSecrets: "Integratiegeheimen (servicereferenties)",
                 integrationSecretsNote:
                     "Na ontsleuteling bevat het archief het liveness-geheim van Scanovate in leesbare tekst. Houd het archief en het wachtwoord geheim en importeer het alleen waar die Liveness Plus-dienst gebruikt moet worden.",

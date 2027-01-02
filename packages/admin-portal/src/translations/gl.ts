@@ -2292,7 +2292,7 @@ const galegoTranslation: TranslationType = {
                     "A exportación pode ser unha operación longa. ¿Estás seguro de que queres exportar os rexistros?",
                 encryptWithPassword: "Cifrar con Contrasinal",
                 passwordForcedNote:
-                    "O arquivo protexerase con contrasinal de todos os xeitos: os informes, as solicitudes e os datos do taboleiro cífranse sempre. Marca a caixa para incluír tamén os campos secretos de votante descifrados.",
+                    "O arquivo protexerase con contrasinal de todos os xeitos: os informes, as solicitudes, os datos do taboleiro, os rexistros de actividade e as publicacións cífranse sempre. Marca a caixa para incluír tamén os campos secretos de votante descifrados.",
                 integrationSecrets: "Segredos de integración (credenciais de servizo)",
                 integrationSecretsNote:
                     "Unha vez descifrado, o arquivo conterá en claro o segredo de liveness de Scanovate. Garda en segredo o arquivo e o seu contrasinal, e impórtao só onde se deba usar ese servizo de Liveness Plus.",

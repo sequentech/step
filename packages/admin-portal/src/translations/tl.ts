@@ -2313,7 +2313,7 @@ const tagalogTranslation: TranslationType = {
                     "Ang pag-export ay maaaring isang mahabang proseso. Sigurado ka bang gusto mong i-export ang mga tala?",
                 encryptWithPassword: "I-encrypt gamit ang Password",
                 passwordForcedNote:
-                    "Mapoprotektahan pa rin ng password ang archive: palaging naka-encrypt ang mga ulat, aplikasyon at datos ng bulletin board. Lagyan ng tsek ang kahon para isama rin ang mga na-decrypt na lihim na field ng botante.",
+                    "Mapoprotektahan pa rin ng password ang archive: palaging naka-encrypt ang mga ulat, aplikasyon, datos ng bulletin board, log ng aktibidad at publikasyon. Lagyan ng tsek ang kahon para isama rin ang mga na-decrypt na lihim na field ng botante.",
                 integrationSecrets: "Mga lihim ng integrasyon (mga kredensyal ng serbisyo)",
                 integrationSecretsNote:
                     "Kapag na-decrypt, maglalaman ang archive ng liveness secret ng Scanovate nang malinaw. Panatilihing lihim ang archive at ang password nito, at i-import lamang ito kung saan gagamitin ang serbisyong Liveness Plus na iyon.",

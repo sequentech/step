@@ -2289,7 +2289,7 @@ const basqueTranslation: TranslationType = {
                     "Esportazioa eragiketa luzea izan daiteke. Ziur zaude erregistroak esportatu nahi dituzula?",
                 encryptWithPassword: "Zifratu Pasahitzarekin",
                 passwordForcedNote:
-                    "Artxiboa pasahitzarekin babestuko da nolanahi ere: txostenak, eskaerak eta iragarki-taulako datuak beti zifratzen dira. Markatu laukia bozkatzaileen eremu sekretu deszifratuak ere sartzeko.",
+                    "Artxiboa pasahitzarekin babestuko da nolanahi ere: txostenak, eskaerak, iragarki-taulako datuak, jarduera-egunkariak eta argitalpenak beti zifratzen dira. Markatu laukia bozkatzaileen eremu sekretu deszifratuak ere sartzeko.",
                 integrationSecrets: "Integrazio sekretuak (zerbitzu kredentzialak)",
                 integrationSecretsNote:
                     "Deszifratu ondoren, artxiboak Scanovate-ren liveness sekretua testu argian izango du. Gorde artxiboa eta haren pasahitza ezkutuan, eta inportatu soilik Liveness Plus zerbitzu hori erabili behar den lekuan.",
