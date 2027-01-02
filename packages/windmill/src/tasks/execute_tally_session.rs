@@ -49,6 +49,7 @@ use crate::services::election::get_election_event_elections;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_event_status;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::PendingLogEvent;
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager;
 use crate::services::reports::electoral_results::ElectoralResults;
@@ -57,6 +58,10 @@ use crate::services::reports::template_renderer::{
     ReportOriginatedFrom, ReportOrigins, TemplateRenderer,
 };
 use crate::services::reports::utils::get_public_asset_template;
+use crate::services::tally_sheet_log::{
+    dispatch_tally_sheet_event, store_tally_sheet_event, tally_executer, LoggedTallySheet,
+    TallySheetChange,
+};
 use crate::services::tally_sheets::validation::validate_tally_sheet;
 use crate::services::tasks_semaphore::acquire_semaphore;
 use crate::services::temp_path::{
@@ -621,6 +626,24 @@ fn get_tally_session_created_at_timestamp_secs(tally_session: &TallySession) -> 
         )));
     };
     Ok(created_at.timestamp())
+}
+
+/// The approved sheets whose counts the tally of `plaintexts_data` adds: those
+/// of a tallied area and contest.
+pub fn counted_tally_sheets<'a>(
+    tally_sheets: &'a [TallySheet],
+    plaintexts_data: &[AreaContestDataType],
+) -> Vec<&'a TallySheet> {
+    let tallied: HashSet<(&str, &str)> = plaintexts_data
+        .iter()
+        // The tally writes no sheet of an acclaimed contest.
+        .filter(|data| !data.contest.is_acclaimed())
+        .map(|data| (data.area.id.as_str(), data.contest.id.as_str()))
+        .collect();
+    tally_sheets
+        .iter()
+        .filter(|sheet| tallied.contains(&(sheet.area_id.as_str(), sheet.contest_id.as_str())))
+        .collect()
 }
 
 #[instrument(skip_all, err)]
@@ -1323,6 +1346,7 @@ pub async fn execute_tally_session_wrapped(
     tally_type: Option<String>,
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
+    log_events: &mut Vec<PendingLogEvent>,
 ) -> Result<()> {
     let Some((tally_session_execution, tally_session, tally_session_contests, ballot_styles)) =
         find_last_tally_session_execution_and_all_related_data(
@@ -1484,6 +1508,26 @@ pub async fn execute_tally_session_wrapped(
     )
     .await?;
 
+    // The results computed above add the approved sheets of the tallied area
+    // contests to the votes: name them by the hash of what was counted. Stored
+    // before the tie-break check, whose pause saves those results too.
+    let counted = LoggedTallySheet::all(counted_tally_sheets(&tally_sheets, &plaintexts_data))?;
+    if !counted.is_empty() {
+        log_events.push(
+            store_tally_sheet_event(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                tally_executer(tally_session.annotations.as_ref()).as_ref(),
+                &TallySheetChange::TallySheetsCounted {
+                    tally_session_id: &tally_session_id,
+                    sheets: counted,
+                },
+            )
+            .await?,
+        );
+    }
+
     // Check if results contain pending IRV tie-break resolutions.
     // On a re-run after partial resolution the new results_event_id ensures
     // handle_pending_irv_resolutions only returns ties from the freshly-computed
@@ -1634,6 +1678,7 @@ pub async fn transactions_wrapper(
         .await
         .with_context(|| "Error acquiring hasura transaction")?;
 
+    let mut log_events = Vec::new();
     let res = execute_tally_session_wrapped(
         tenant_id.clone(),
         election_event_id.clone(),
@@ -1643,6 +1688,7 @@ pub async fn transactions_wrapper(
         tally_type.clone(),
         election_ids.clone(),
         force_new_results_id,
+        &mut log_events,
     )
     .await;
 
@@ -1652,6 +1698,7 @@ pub async fn transactions_wrapper(
                 .commit()
                 .await
                 .with_context(|| "error comitting transaction")?;
+            log_events.into_iter().for_each(dispatch_tally_sheet_event);
             Ok(res)
         }
         Err(err) => {
