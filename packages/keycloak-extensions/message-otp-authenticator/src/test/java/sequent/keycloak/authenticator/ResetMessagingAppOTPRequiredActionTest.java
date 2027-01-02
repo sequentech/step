@@ -29,6 +29,7 @@ import org.keycloak.http.HttpRequest;
 import org.keycloak.models.AuthenticationExecutionModel;
 import org.keycloak.models.AuthenticationFlowModel;
 import org.keycloak.models.AuthenticatorConfigModel;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -597,6 +598,23 @@ class ResetMessagingAppOTPRequiredActionTest {
     verify(form, never()).setAttribute("attemptsExhausted", true);
     submitCode(code);
     verify(context).success();
+  }
+
+  @Test
+  void theSignInsTestCodeDoesNotConfirmANewContact() {
+    signInStepConfig.put(Utils.TEST_MODE_ATTRIBUTE, "true");
+    signInStepConfig.put(Utils.TEST_MODE_CODE_ATTRIBUTE, "123456");
+    AuthenticationFlowModel browser = new AuthenticationFlowModel();
+    browser.setId("flow");
+    when(realm.getBrowserFlow()).thenReturn(browser);
+    when(authSession.getClient()).thenReturn(mock(ClientModel.class));
+    enter(MessageChannel.WHATSAPP, NEW_NUMBER);
+    notes.put(Utils.CODE, "654321");
+
+    submitCode("123456");
+
+    verifyNothingSaved();
+    verify(form).setError("resetAppOtp.auth.error.codeInvalid");
   }
 
   /** R3-13: a code of the wrong length is a wrong code, never an aborted action. */

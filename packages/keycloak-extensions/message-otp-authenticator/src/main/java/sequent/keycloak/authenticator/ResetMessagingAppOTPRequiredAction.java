@@ -102,6 +102,12 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
     return ENTRY_FTL;
   }
 
+  /** The sign-in's test mode never confirms a new contact. */
+  @Override
+  protected boolean isTestCode(AuthenticationSessionModel authSession, String enteredCode) {
+    return false;
+  }
+
   /**
    * This action's own code settings: the message OTP defaults, overridden by the configuration of
    * this action in the realm. They never come from a sign-in or enrollment step.
