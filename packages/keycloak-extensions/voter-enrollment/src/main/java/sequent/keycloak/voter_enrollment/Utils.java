@@ -208,6 +208,15 @@ public class Utils {
       FormContext context,
       List<String> searchAttributesList,
       EnrollmentChannels.ChannelChoicePolicy channelChoice) {
+    storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice, false, false);
+  }
+
+  static void storeUserDataInAuthSessionNotes(
+      FormContext context,
+      List<String> searchAttributesList,
+      EnrollmentChannels.ChannelChoicePolicy channelChoice,
+      boolean useMatchedEmail,
+      boolean lookupOnlyNames) {
     log.info("storeUserDataInAuthSessionNotes: start");
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     AuthenticationSessionModel sessionModel = context.getAuthenticationSession();
@@ -229,11 +238,22 @@ public class Utils {
     sessionModel.removeAuthNote(SecondFactor.FORM_FIELD);
     EnrollmentAuthenticatorApp.forget(sessionModel);
 
+    // These typed values identify the voter; they are not changes to the roster.
+    List<String> lookupNames =
+        lookupOnlyNames
+            ? Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
+                .filter(searchAttributesList::contains)
+                .toList()
+            : List.of();
+    lookupNames.forEach(sessionModel::removeAuthNote);
     Map<Boolean, List<String>> fieldsByStored =
         formData.keySet().stream()
             .collect(
                 Collectors.partitioningBy(
-                    key -> isFormNote(key, profileAttributes, channelChoice)));
+                    key ->
+                        isFormNote(key, profileAttributes, channelChoice)
+                            && !lookupNames.contains(key)
+                            && !(useMatchedEmail && UserModel.EMAIL.equals(key))));
     List<String> storedFields = fieldsByStored.get(true);
     List<String> ignoredFields = fieldsByStored.get(false);
 
@@ -254,6 +274,15 @@ public class Utils {
       log.warnv("storeUserDataInAuthSessionNotes: ignoring fields {0}", ignoredFields);
     }
 
+    if (useMatchedEmail) {
+      // Deferred OTP reads this note. Only the same roster match that supplies USER_ID can set it.
+      String email = user == null ? null : user.getEmail();
+      if (email == null || email.isBlank()) {
+        sessionModel.removeAuthNote(UserModel.EMAIL);
+      } else {
+        sessionModel.setAuthNote(UserModel.EMAIL, email);
+      }
+    }
     if (user != null) {
       sessionModel.setAuthNote(USER_ID, user.getId());
     } else {

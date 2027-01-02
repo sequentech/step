@@ -20,13 +20,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<#return loginHintReadOnlyAttributes?? && loginHintReadOnlyAttributes?seq_contains(attributeName)>
 </#function>
 
-<#macro userProfileFormFields>
+<#macro userProfileFormFields skipAttributes=[]>
 	<#assign currentGroup="">
 	<#assign readonlyElements = []>
 	<#assign disabledElements = []>
 	
 	<#list profile.attributes as attribute>
-		<#if hiddenProfileAttributes?? && hiddenProfileAttributes?seq_contains(attribute.name)>
+		<#if skipAttributes?seq_contains(attribute.name) || (hiddenProfileAttributes?? && hiddenProfileAttributes?seq_contains(attribute.name))>
 			<#continue>
 		</#if>
 		<#--  Check for default custom attribute and assign it the first time the form is opened  -->
