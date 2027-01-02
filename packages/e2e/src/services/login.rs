@@ -30,7 +30,6 @@ fn generate_script(url: &str, password: &str, number_of_votes: &u64) -> Result<S
     let script = replace_placeholder(&script, "{password}", password);
     let script = replace_placeholder(&script, "{numberOfVoters}", &number_of_votes.to_string());
 
-    println!("script: {}", &script);
     Ok(script)
 }
 
@@ -51,7 +50,6 @@ fn get_test_data() -> Result<LoginScenarioData> {
         .map_err(|e| anyhow::anyhow!("Failed to open voting data file: {}", e))?;
     let scenario_data: LoginScenarioData =
         serde_json::from_reader(json_file).with_context(|| "Invalid JSON for voting scenario")?;
-    print!("test data: {:?}", scenario_data);
     Ok(scenario_data)
 }
 
