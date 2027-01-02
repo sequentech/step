@@ -13,7 +13,7 @@ use sequent_core::types::hasura::core::TasksExecution;
 use serde_json::Value;
 use tracing::{info, instrument};
 
-#[instrument(err)]
+#[instrument(skip(data), err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task(max_retries = 0)]
 pub async fn execute_plugin_task(
