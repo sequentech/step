@@ -16,6 +16,10 @@ use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use windmill::postgres::document::get_document;
+use windmill::services::document_access_log::{
+    release_recorded, DocumentAccessAction,
+};
+use windmill::services::electoral_log::ElectoralLogAdminContext;
 use windmill::services::{database::get_hasura_pool, documents};
 
 #[derive(Deserialize, Debug)]
@@ -94,6 +98,7 @@ pub async fn fetch_document(
     .map_err(|error| (Status::Conflict, error.to_string()))?;
     let requires_secret_read = document
         .annotations
+        .clone()
         .map(serde_json::from_value::<DocumentAnnotations>)
         .transpose()
         .map_err(|error| {
@@ -124,10 +129,21 @@ pub async fn fetch_document(
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
     .ok_or_else(|| (Status::NotFound, "Document not found".to_string()))?;
 
-    hasura_transaction.commit().await.map_err(|err| {
+    // The link is not returned unless its entry is stored.
+    let url = release_recorded(
+        hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        document.election_event_id.as_deref(),
+        &document.id,
+        DocumentAccessAction::Download,
+        &ElectoralLogAdminContext::from_claims(&claims),
+        url,
+    )
+    .await
+    .map_err(|error| {
         (
             Status::InternalServerError,
-            format!("Error committing transaction: {err}"),
+            format!("Error recording the electoral-log entry: {error:#}"),
         )
     })?;
 

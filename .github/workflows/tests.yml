@@ -154,6 +154,13 @@ jobs:
           --ignored
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed document access log regression
+        run: >-
+          cargo test --lib --
+          services::document_access_log::tests
+          --ignored
+        working-directory: packages/windmill
+
       - name: Run PostgreSQL-backed row conversion and report scheduling regressions
         run: >-
           cargo test --lib --

@@ -14,17 +14,22 @@ import {
 const mockGet = jest.fn()
 const mockPut = jest.fn()
 const mockInitSql = jest.fn()
+const mockLinkRequest = jest.fn()
 jest.mock("idb", () => ({openDB: async () => ({get: mockGet, put: mockPut})}))
 jest.mock("sql.js", () => ({
     __esModule: true,
     default: (...args: unknown[]) => mockInitSql(...args),
 }))
+type LinkQueryOptions = {skip?: boolean; variables: {documentId?: string}}
 jest.mock("@apollo/client", () => ({
     gql: (parts: TemplateStringsArray) => parts.join(""),
-    useQuery: (_query: unknown, options: any) => ({
-        loading: false,
-        data: options.skip ? undefined : {fetchDocument: {url: options.variables.documentId}},
-    }),
+    useQuery: (_query: unknown, options: LinkQueryOptions) => {
+        if (!options.skip) mockLinkRequest(options.variables.documentId)
+        return {
+            loading: false,
+            data: options.skip ? undefined : {fetchDocument: {url: options.variables.documentId}},
+        }
+    },
 }))
 
 function deferred<T>() {
@@ -204,4 +209,13 @@ test("a failed current download cannot expose the previous database as ready", a
     await waitFor(() => expect(result.current.error).toBe("download unavailable"))
     expect(result.current.isReady).toBe(false)
     expect(result.current.databases.has("B")).toBe(false)
+})
+
+test("a database the browser already holds asks for no link", async () => {
+    mockGet.mockResolvedValue(new Uint8Array([11]))
+    global.fetch = jest.fn()
+    const {result} = setup()
+    await waitFor(() => expect(result.current.isReady).toBe(true))
+    expect(mockLinkRequest).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
 })

@@ -8,7 +8,7 @@ import {ListDocument} from "./ListDocument"
 import {JsonField} from "react-admin-json-view"
 import {useQuery} from "@apollo/client"
 import {FetchDocumentQuery, Sequent_Backend_Document} from "../../gql/graphql"
-import {FETCH_DOCUMENT} from "../../queries/FetchDocument"
+import {FETCH_DOCUMENT, FETCH_DOCUMENT_OPTIONS} from "../../queries/FetchDocument"
 import {CircularProgress} from "@mui/material"
 import {downloadUrl} from "@sequentech/ui-core"
 
@@ -26,6 +26,7 @@ const PerformDownload: React.FC<PerformDownloadProps> = ({onDownload}) => {
             electionEventId: record?.election_event_id,
             documentId: record?.id,
         },
+        ...FETCH_DOCUMENT_OPTIONS,
     })
 
     console.log(`is downloading ${downloading}`)

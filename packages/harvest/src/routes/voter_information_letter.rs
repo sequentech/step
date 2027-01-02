@@ -23,6 +23,9 @@ use uuid::Uuid;
 use windmill::postgres::reports::ReportType;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
+use windmill::services::document_access_log::{
+    release_recorded, DocumentAccessAction,
+};
 use windmill::services::document_password::save_password;
 use windmill::services::electoral_log::{
     post_voter_secret_attribute_audit, ElectoralLogAdminContext,
@@ -182,6 +185,7 @@ pub async fn generate_voter_information_letter(
         internal_error("Failed to read Voter Information Letter template")
     })?;
     let may_read_secret_attributes = !declared_secret_names.is_empty();
+    let document_id = Uuid::new_v4().to_string();
     if may_read_secret_attributes {
         authorize(
             &claims,
@@ -207,7 +211,7 @@ pub async fn generate_voter_information_letter(
                 voter_id: Some(&input.voter_id),
                 voter_username: None,
                 attribute_names: &attribute_names,
-                document_id: None,
+                document_id: Some(&document_id),
             },
         )
         .await
@@ -248,6 +252,31 @@ pub async fn generate_voter_information_letter(
             )
         })?;
 
+    // The response carries the letter's password, so its read is recorded
+    // first, and no letter is generated if it cannot be.
+    let mut client: DbClient =
+        get_hasura_pool().await.get().await.map_err(|_| {
+            internal_error("Failed to record the electoral-log entry")
+        })?;
+    let transaction = client.transaction().await.map_err(|_| {
+        internal_error("Failed to record the electoral-log entry")
+    })?;
+    let pdf_password = release_recorded(
+        transaction,
+        &tenant_id,
+        Some(&input.election_event_id),
+        &document_id,
+        DocumentAccessAction::PasswordRead,
+        &ElectoralLogAdminContext::from_claims(&claims),
+        Uuid::new_v4().simple().to_string(),
+    )
+    .await
+    .map_err(|error| {
+        error!("Failed to record the password read: {error:#}");
+        internal_error("Failed to record the electoral-log entry")
+    })?;
+    drop(client);
+
     let executer_name = claims
         .name
         .clone()
@@ -264,8 +293,6 @@ pub async fn generate_voter_information_letter(
         internal_error("Failed to create Voter Information Letter task")
     })?;
 
-    let document_id = Uuid::new_v4().to_string();
-    let pdf_password = Uuid::new_v4().simple().to_string();
     let password_secret_id = match store_document_password(
         &tenant_id,
         &input.election_event_id,
