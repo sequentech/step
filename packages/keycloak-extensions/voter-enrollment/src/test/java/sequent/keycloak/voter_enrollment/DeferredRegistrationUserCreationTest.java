@@ -66,6 +66,40 @@ import org.mockito.MockedStatic;
 
 class DeferredRegistrationUserCreationTest {
 
+  @Test
+  void legacyFourFieldLoginRendersLookupNamesWithoutChangingProfilePolicy() {
+    String fields = "ssn4, lastName,firstName,dateOfBirth";
+    for (List<String> row :
+        List.of(
+            List.of("LOGIN", fields, "", "email", "both"),
+            List.of("LOGIN", fields, "auto", "lastName,email", "first"),
+            List.of("LOGIN", fields, "false", "email", "none"),
+            List.of("LOGIN", fields, "unknown", "email", "none"),
+            List.of("REGISTRATION", fields, "true", "email", "none"),
+            List.of("LOGIN", "firstName,lastName", "", "email", "none"),
+            List.of("LOGIN", fields + ",other", "", "email", "none"))) {
+      Map<String, String> settings = new java.util.HashMap<>();
+      settings.put(DeferredRegistrationUserCreation.FORM_MODE, row.get(0));
+      settings.put(DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES, row.get(1));
+      if (!row.get(2).isEmpty()) {
+        settings.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, row.get(2));
+      }
+      settings.put(DeferredRegistrationUserCreation.HIDDEN_PROFILE_ATTRIBUTES, row.get(3));
+      AuthenticatorConfigModel config = new AuthenticatorConfigModel();
+      config.setConfig(settings);
+      FormContext context = mock(FormContext.class);
+      when(context.getAuthenticatorConfig()).thenReturn(config);
+      LoginFormsProvider form = mock(LoginFormsProvider.class);
+      new DeferredRegistrationUserCreation().buildPage(context, form);
+      switch (row.get(4)) {
+        case "both" ->
+            verify(form).setAttribute("lookupOnlyNameFields", List.of("firstName", "lastName"));
+        case "first" -> verify(form).setAttribute("lookupOnlyNameFields", List.of("firstName"));
+        default -> verify(form, never()).setAttribute(eq("lookupOnlyNameFields"), any());
+      }
+    }
+  }
+
   private static final String CUSTOM_HIDDEN_ATTRIBUTE = "customHidden";
 
   @Test

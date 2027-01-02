@@ -127,6 +127,14 @@ public class Utils {
    */
   static void storeUserDataInAuthSessionNotes(
       FormContext context, List<String> searchAttributesList) {
+    storeUserDataInAuthSessionNotes(context, searchAttributesList, false, Set.of());
+  }
+
+  static void storeUserDataInAuthSessionNotes(
+      FormContext context,
+      List<String> searchAttributesList,
+      boolean useMatchedEmail,
+      Set<String> lookupOnlyFields) {
     log.info("storeUserDataInAuthSessionNotes: start");
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     AuthenticationSessionModel sessionModel = context.getAuthenticationSession();
@@ -134,8 +142,17 @@ public class Utils {
     // Lookup user by attributes using form data
     UserModel user = Utils.lookupUserByFormData(context, searchAttributesList, formData);
 
+    // Lookup uses the original form above. Do not carry lookup-only names into a later
+    // profile-update action, including values left by an earlier step of this session.
+    lookupOnlyFields.forEach(sessionModel::removeAuthNote);
     Map<Boolean, List<String>> fieldsByStored =
-        formData.keySet().stream().collect(Collectors.partitioningBy(Utils::isStoredFormField));
+        formData.keySet().stream()
+            .collect(
+                Collectors.partitioningBy(
+                    key ->
+                        isStoredFormField(key)
+                            && !lookupOnlyFields.contains(key)
+                            && !(useMatchedEmail && UserModel.EMAIL.equals(key))));
     List<String> storedFields = fieldsByStored.get(true);
     List<String> ignoredFields = fieldsByStored.get(false);
 
@@ -156,6 +173,15 @@ public class Utils {
       log.warnv("storeUserDataInAuthSessionNotes: ignoring fields {0}", ignoredFields);
     }
 
+    if (useMatchedEmail) {
+      // Deferred OTP reads this note. Only the same roster match that supplies USER_ID can set it.
+      String email = user == null ? null : user.getEmail();
+      if (email == null || email.isBlank()) {
+        sessionModel.removeAuthNote(UserModel.EMAIL);
+      } else {
+        sessionModel.setAuthNote(UserModel.EMAIL, email);
+      }
+    }
     if (user != null) {
       sessionModel.setAuthNote(USER_ID, user.getId());
     } else {
