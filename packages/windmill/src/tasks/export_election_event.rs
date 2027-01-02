@@ -9,12 +9,13 @@ use anyhow::Context;
 use celery::error::TaskError;
 use deadpool_postgres::Client as DbClient;
 use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::secret::SecretString;
 use serde::{Deserialize, Serialize};
 use tracing::{event, instrument, Level};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ExportOptions {
-    pub password: Option<String>,
+    pub password: Option<SecretString>,
     pub is_encrypted: bool,
     pub include_voters: bool,
     pub activity_logs: bool,
@@ -103,4 +104,30 @@ pub async fn export_election_event(
         .context("Failed to update task execution status to COMPLETED")?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExportOptions;
+
+    #[test]
+    fn debug_output_and_task_spans_do_not_show_the_password() {
+        let config = ExportOptions {
+            password: Some("generated-password".into()),
+            is_encrypted: true,
+            include_voters: true,
+            activity_logs: false,
+            bulletin_board: false,
+            publications: false,
+            s3_files: false,
+            scheduled_events: false,
+            reports: false,
+            applications: false,
+            tally: false,
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("generated-password"), "{debug}");
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["password"], "generated-password");
+    }
 }
