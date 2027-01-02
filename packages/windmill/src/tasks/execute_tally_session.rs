@@ -28,6 +28,7 @@ use crate::services::ceremonies::serialize_logs::{
     append_tally_finished, append_tally_updated, generate_logs, print_messages, sort_logs,
 };
 use crate::services::ceremonies::tally_ceremony::find_last_tally_session_execution_and_all_related_data;
+use crate::services::ceremonies::tally_ceremony::EXECUTER_USERNAME_ANNOTATION;
 use crate::services::ceremonies::tally_ceremony::{
     get_tally_ceremony_status, set_tally_session_completed,
 };
@@ -46,6 +47,9 @@ use crate::services::reports::template_renderer::{
     ReportOriginatedFrom, ReportOrigins, TemplateRenderer,
 };
 use crate::services::reports::utils::get_public_asset_template;
+use crate::services::tally_sheet_log::{
+    enqueue_tally_sheet_event, tally_sheet_event, Initiator, LoggedTallySheet, TallySheetChange,
+};
 use crate::services::tally_sheets::validation::validate_tally_sheet;
 use crate::services::tasks_semaphore::acquire_semaphore;
 use crate::services::temp_path::{
@@ -53,6 +57,7 @@ use crate::services::temp_path::{
 };
 use crate::services::users::list_users;
 use crate::services::users::ListUsersFilter;
+use crate::tasks::electoral_log::LogEventInput;
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context, Result as AnyhowResult};
 use b3::messages::{artifact::Plaintexts, message::Message, statement::StatementType};
@@ -618,6 +623,22 @@ fn get_tally_session_created_at_timestamp_secs(tally_session: &TallySession) -> 
     Ok(created_at.timestamp())
 }
 
+/// The published sheets whose counts the tally of `plaintexts_data` adds: those
+/// of a tallied area and contest.
+pub fn counted_tally_sheets<'a>(
+    tally_sheets: &'a [TallySheet],
+    plaintexts_data: &[AreaContestDataType],
+) -> Vec<&'a TallySheet> {
+    let tallied: HashSet<(&str, &str)> = plaintexts_data
+        .iter()
+        .map(|data| (data.area.id.as_str(), data.contest.id.as_str()))
+        .collect();
+    tally_sheets
+        .iter()
+        .filter(|sheet| tallied.contains(&(sheet.area_id.as_str(), sheet.contest_id.as_str())))
+        .collect()
+}
+
 #[instrument(skip_all, err)]
 pub fn clean_tally_sheets(
     tally_sheet_rows: &Vec<TallySheet>,
@@ -1086,6 +1107,7 @@ pub async fn execute_tally_session_wrapped(
     keycloak_transaction: &Transaction<'_>,
     tally_type: Option<String>,
     election_ids: Option<Vec<String>>,
+    log_events: &mut Vec<LogEventInput>,
 ) -> Result<()> {
     let Some((tally_session_execution, tally_session, tally_session_contests, ballot_styles)) =
         find_last_tally_session_execution_and_all_related_data(
@@ -1220,6 +1242,30 @@ pub async fn execute_tally_session_wrapped(
         append_tally_updated(&new_status.logs, &election_ids.clone().unwrap_or(vec![]))
     };
 
+    // The results just computed add the published sheets of the tallied area
+    // contests to the votes: name them by the hash of what was counted.
+    let counted = LoggedTallySheet::all(counted_tally_sheets(&tally_sheets, &plaintexts_data))?;
+    if !counted.is_empty() {
+        let username = tally_session
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(EXECUTER_USERNAME_ANNOTATION))
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+        log_events.push(tally_sheet_event(
+            &tenant_id,
+            &election_event_id,
+            &Initiator {
+                user_id: None,
+                username,
+            },
+            &TallySheetChange::TallySheetsCounted {
+                tally_session_id: &tally_session_id,
+                sheets: counted,
+            },
+        )?);
+    }
+
     // insert tally_session_execution
     insert_tally_session_execution(
         hasura_transaction,
@@ -1301,6 +1347,7 @@ pub async fn transactions_wrapper(
         .await
         .with_context(|| "Error acquiring hasura transaction")?;
 
+    let mut log_events = Vec::new();
     let res = execute_tally_session_wrapped(
         tenant_id.clone(),
         election_event_id.clone(),
@@ -1309,6 +1356,7 @@ pub async fn transactions_wrapper(
         &keycloak_transaction,
         tally_type.clone(),
         election_ids.clone(),
+        &mut log_events,
     )
     .await;
 
@@ -1318,6 +1366,12 @@ pub async fn transactions_wrapper(
                 .commit()
                 .await
                 .with_context(|| "error comitting transaction")?;
+            // The tally is saved: an entry that cannot be queued does not fail it.
+            for event in log_events {
+                if let Err(error) = enqueue_tally_sheet_event(event).await {
+                    tracing::error!("Tally saved, but its counted-sheets entry failed: {error:#}");
+                }
+            }
             Ok(res)
         }
         Err(err) => {

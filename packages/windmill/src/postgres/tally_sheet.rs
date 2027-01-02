@@ -94,7 +94,7 @@ pub async fn publish_tally_sheet(
     tally_sheet_id: &str,
     user_id: &str,
     publish: bool,
-) -> Result<Option<()>> {
+) -> Result<Option<TallySheet>> {
     let set_published_at = if publish { "now()" } else { "NULL" };
     let filter_published_at = if publish { "NULL" } else { "NOT NULL" };
     let publish_statement = hasura_transaction
@@ -137,5 +137,9 @@ pub async fn publish_tally_sheet(
     if publish_rows.len() != 1 {
         return Ok(None);
     }
-    Ok(Some(()))
+    publish_rows
+        .into_iter()
+        .next()
+        .map(|row| row.try_into().map(|sheet: TallySheetWrapper| sheet.0))
+        .transpose()
 }
