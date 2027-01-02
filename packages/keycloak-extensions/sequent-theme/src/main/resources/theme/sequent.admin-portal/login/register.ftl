@@ -20,7 +20,17 @@ SPDX-License-Identifier: AGPL-3.0-only
     <#elseif section = "form">
         <form id="kc-register-form" class="${properties.kcFormClass!}" action="${url.registrationAction}" method="post">
 
-            <@userProfileCommons.userProfileFormFields; callback, attribute>
+            <#assign lookupNames = ((formMode!"") == "LOGIN")?then(lookupOnlyNameFields![], [])>
+            <#list lookupNames as name>
+                <#assign field = {
+                    "name": name, "displayName": msg(name),
+                    "annotations": {"html-attribute:required":"required", "html-attribute:autocomplete":"off"},
+                    "html5DataAnnotations": {}, "required": true, "multivalued": false,
+                    "readOnly": false, "value": (register.formData[name])!""
+                }>
+                <@userProfileCommons.inputFieldWithLabel attribute=field name=name values=[]/>
+            </#list>
+            <@userProfileCommons.userProfileFormFields skipAttributes=lookupNames; callback, attribute>
                 <#if callback = "afterField">
                     <#if attribute.name == 'mobile'>
                         <div class="${properties.kcFormGroupClass!}">
