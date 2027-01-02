@@ -94,6 +94,16 @@ impl<'r> FromRequest<'r> for JwtClaims {
     }
 }
 
+/// Returns true if `value` is an acceptable `CF-IPCountry` header value:
+/// exactly two ASCII letters (any case, including `XX`), or Cloudflare's
+/// special `T1` value. Any other value is treated as if the header were
+/// absent.
+fn is_cf_country_code(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    value == "T1"
+        || (bytes.len() == 2 && bytes.iter().all(u8::is_ascii_alphabetic))
+}
+
 #[derive(Debug)]
 pub struct UserLocation {
     pub ip: Option<IpAddr>,
@@ -116,6 +126,7 @@ impl<'r> FromRequest<'r> for UserLocation {
         let country_code = request
             .headers()
             .get_one("CF-IPCountry")
+            .filter(|value| is_cf_country_code(value))
             .map(|s| s.to_string());
 
         Outcome::Success(UserLocation { ip, country_code })
