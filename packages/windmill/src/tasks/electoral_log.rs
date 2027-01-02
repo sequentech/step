@@ -17,6 +17,7 @@ use crate::services::electoral_log_queue::{
 };
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
 use crate::services::users::get_user_area_id;
+use crate::services::vault::get_admin_user_public_key;
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context};
 use async_trait::async_trait;
@@ -27,6 +28,7 @@ use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::client::board_client::{
     BoardClient, DeliveryReceipt, DeliveryRows, ElectoralLogMessage,
 };
+use electoral_log::messages::message::AdminSender;
 use immudb_rs::TxMode;
 use once_cell::sync::Lazy;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
@@ -34,7 +36,7 @@ use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::ElectionEvent;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::future::Future;
 use std::time::Duration;
 use strand::backend::ristretto::RistrettoCtx;
@@ -122,6 +124,14 @@ impl<'de> Deserialize<'de> for LogEventBody {
     }
 }
 
+/// The admin who signed an `Internal` event with their own key.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AdminSigner {
+    pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+}
+
 /// Represents an incoming log event.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LogEventInput {
@@ -131,6 +141,10 @@ pub struct LogEventInput {
     pub username: Option<String>,
     pub tenant_id: String,
     pub body: LogEventBody,
+    /// Who signed an `Internal` event, checked against the admin's key in the
+    /// vault. `None` when the election event's system key signed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_signer: Option<AdminSigner>,
 }
 
 /// Enqueue the electoral log event.
@@ -170,21 +184,41 @@ pub async fn process_electoral_log_events_batch(
 }
 
 /// Parses the row an internal producer queued and returns it rebuilt from its
-/// signed message, checked with the election event's system key.
-fn verified_internal_message(
+/// signed message, checked with the election event's system key and, for an
+/// event an admin signed, with that admin's key.
+pub(crate) fn verified_internal_message(
     input: &LogEventInput,
     system_pk: &StrandSignaturePk,
+    admin_pk: Option<&StrandSignaturePk>,
 ) -> anyhow::Result<ElectoralLogMessage> {
+    let admin = input
+        .admin_signer
+        .as_ref()
+        .map(|signer| {
+            let pk = admin_pk.ok_or_else(|| {
+                anyhow!(
+                    "Admin {} has no signing key in tenant {}",
+                    signer.user_id,
+                    input.tenant_id
+                )
+            })?;
+            anyhow::Ok(AdminSender {
+                user_id: &signer.user_id,
+                pk,
+            })
+        })
+        .transpose()?;
     let row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())
         .with_context(|| "Error parsing input.body into a ElectoralLogMessage")?;
-    row.rebuild_verified(system_pk, &input.election_event_id)
+    row.rebuild_verified(system_pk, admin, &input.election_event_id)
 }
 
 /// The public key of each board's protocol manager (by tenant, election event
-/// and board), which signs the board's internal messages, as last read. A message that does not verify against
-/// the cached key is checked again with the key read anew, which replaces the
-/// cached one, so a board recreated under the same name with a new protocol
-/// manager is picked up without a restart.
+/// and board), which signs the board's internal messages, as last read. A
+/// message that does not verify against the cached key is checked again with
+/// the key read anew, which replaces the cached one, so a board recreated
+/// under the same name with a new protocol manager is picked up without a
+/// restart.
 static BOARD_SYSTEM_PKS: Lazy<DashMap<(String, String, String), StrandSignaturePk>> =
     Lazy::new(DashMap::new);
 
@@ -241,7 +275,8 @@ where
 /// Builds the entries of one event. Errors from the databases or the vault are
 /// returned as errors so the event is retried; an event that can never be
 /// written is rejected, including an internal message that does not verify
-/// against its election event's system key.
+/// against its election event's system key or against the key of the admin it
+/// says signed it.
 async fn prepare_log_event(
     hasura_tx: &Transaction<'_>,
     keycloak_transaction: &Transaction<'_>,
@@ -284,18 +319,41 @@ async fn prepare_log_event(
         )));
     };
 
-    let messages = match &input.message_type {
+    let log_key = board_key(&input.tenant_id, &election_event.id, &board);
+    let entries = match &input.message_type {
         LogMessageType::Internal => {
             let cached_pk = BOARD_SYSTEM_PKS
-                .get(&board_key(&input.tenant_id, &election_event.id, &board))
+                .get(&log_key)
                 .map(|system_pk| system_pk.value().clone());
-            verify_with_cached_or_current_key(
+            let admin_pk = match &input.admin_signer {
+                Some(signer) => {
+                    admin_public_key(
+                        hasura_tx,
+                        &mut cache.admin_pks,
+                        &input.tenant_id,
+                        &signer.user_id,
+                    )
+                    .await?
+                }
+                None => None,
+            };
+            let verified = verify_with_cached_or_current_key(
                 cached_pk,
                 || board_system_pk(hasura_tx, &input.tenant_id, &election_event.id, &board),
-                |system_pk: &StrandSignaturePk| verified_internal_message(input, system_pk),
+                |system_pk: &StrandSignaturePk| {
+                    verified_internal_message(input, system_pk, admin_pk.as_ref())
+                },
             )
-            .await?
-            .map(|message| vec![message])
+            .await?;
+            match (verified, &input.admin_signer) {
+                (Ok(message), Some(signer)) => {
+                    board_log(hasura_tx, &mut cache.electoral_logs, log_key)
+                        .await?
+                        .admin_key_announcement(&input.tenant_id, signer, &message.sender_pk)
+                        .map(|announcement| (Some(announcement), vec![message]))
+                }
+                (verified, _) => verified.map(|message| (None, vec![message])),
+            }
         }
         LogMessageType::KeycloakEvent(event_type) => {
             let user_id = input
@@ -306,44 +364,76 @@ async fn prepare_log_event(
             let user_area_id = get_user_area_id(keycloak_transaction, &realm, &user_id)
                 .await
                 .with_context(|| "Error getting user area id")?;
-            let log_key = board_key(&input.tenant_id, &election_event.id, &board);
-            if !cache.electoral_logs.contains_key(&log_key) {
-                let electoral_log = ElectoralLog::new(
-                    hasura_tx,
-                    &input.tenant_id,
-                    Some(&election_event.id),
-                    &board,
-                )
-                .await
-                .with_context(|| "Error initializing electoral log")?;
-                cache.electoral_logs.insert(log_key.clone(), electoral_log);
-            }
-            let electoral_log = cache
-                .electoral_logs
-                .get(&log_key)
-                .ok_or_else(|| anyhow!("Electoral log for board {board} not cached"))?;
+            let electoral_log = board_log(hasura_tx, &mut cache.electoral_logs, log_key).await?;
             build_keycloak_event_messages(electoral_log, input, event_type, user_id, user_area_id)
+                .map(|messages| (None, messages))
         }
     };
 
-    let messages = messages.and_then(|messages| {
-        messages
+    let entries = entries.and_then(|(key_announcement, messages)| {
+        key_announcement
             .iter()
+            .flat_map(|announcement: &BoardDelivery<_>| &announcement.messages)
+            .chain(&messages)
             .try_for_each(ElectoralLogMessage::check_column_limits)?;
-        Ok(messages)
+        Ok((key_announcement, messages))
     });
-    Ok(match messages {
-        Ok(messages) => LogEventPreparation::Ready { board, messages },
+    Ok(match entries {
+        Ok((key_announcement, messages)) => LogEventPreparation::Ready {
+            board,
+            key_announcement,
+            messages,
+        },
         Err(err) => LogEventPreparation::Rejected(err),
     })
 }
 
 /// What the events of one batch share, read once per batch: an election
-/// event and the signer of its board's Keycloak entries.
+/// event, the log that signs the system's entries on its board, and the public
+/// keys of the admins who signed theirs.
 #[derive(Default)]
 struct BatchCache {
     election_events: HashMap<(String, String), Option<ElectionEvent>>,
     electoral_logs: HashMap<(String, String, String), ElectoralLog>,
+    admin_pks: HashMap<(String, String), Option<StrandSignaturePk>>,
+}
+
+/// The log that signs the system's entries on a board, read once per batch.
+async fn board_log<'a>(
+    hasura_tx: &Transaction<'_>,
+    electoral_logs: &'a mut HashMap<(String, String, String), ElectoralLog>,
+    log_key: (String, String, String),
+) -> anyhow::Result<&'a ElectoralLog> {
+    Ok(match electoral_logs.entry(log_key) {
+        Entry::Occupied(cached) => cached.into_mut(),
+        Entry::Vacant(vacant) => {
+            let (tenant_id, election_event_id, board) = vacant.key();
+            let electoral_log =
+                ElectoralLog::new(hasura_tx, tenant_id, Some(election_event_id), board)
+                    .await
+                    .with_context(|| "Error initializing electoral log")?;
+            vacant.insert(electoral_log)
+        }
+    })
+}
+
+/// The public key of an admin's signing key, read once per batch, or `None`
+/// if the vault has no key for them.
+async fn admin_public_key(
+    hasura_tx: &Transaction<'_>,
+    admin_pks: &mut HashMap<(String, String), Option<StrandSignaturePk>>,
+    tenant_id: &str,
+    user_id: &str,
+) -> anyhow::Result<Option<StrandSignaturePk>> {
+    let key = (tenant_id.to_string(), user_id.to_string());
+    if let Some(cached) = admin_pks.get(&key) {
+        return Ok(cached.clone());
+    }
+    let admin_pk = get_admin_user_public_key(hasura_tx, tenant_id, user_id)
+        .await
+        .with_context(|| "Error reading the admin's signing key")?;
+    admin_pks.insert(key, admin_pk.clone());
+    Ok(admin_pk)
 }
 
 pub(crate) fn build_keycloak_event_messages(
@@ -916,6 +1006,7 @@ mod tests {
             username: None,
             tenant_id: "tenant".to_string(),
             body: LogEventBody::Plain(String::new()),
+            admin_signer: None,
         }
     }
 
@@ -933,6 +1024,7 @@ mod tests {
         keycloak.query_one("SELECT 3", &[]).await?;
         Ok(LogEventPreparation::Ready {
             board: input.election_event_id.clone(),
+            key_announcement: None,
             messages: vec![row.get(0)],
         })
     }
@@ -968,7 +1060,7 @@ mod tests {
         assert!(matches!(preparations[0], LogEventPreparation::Retained(_)));
         assert!(matches!(
             &preparations[1],
-            LogEventPreparation::Ready { board, messages } if board == "healthy" && messages == &[2]
+            LogEventPreparation::Ready { board, messages, .. } if board == "healthy" && messages == &[2]
         ));
         hasura_tx.rollback().await.unwrap();
         keycloak_tx.rollback().await.unwrap();
@@ -1030,6 +1122,7 @@ mod internal_message_tests {
             username: Some("voter".to_string()),
             tenant_id: "tenant-id".to_string(),
             body: LogEventBody::Plain(serde_json::to_string(&board_message)?),
+            admin_signer: None,
         })
     }
 
@@ -1039,10 +1132,36 @@ mod internal_message_tests {
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
         let input = queued_cast_vote(&system_sk)?;
 
-        let message = verified_internal_message(&input, &system_pk)?;
+        let message = verified_internal_message(&input, &system_pk, None)?;
 
         assert_eq!(message.statement_kind, "CastVote");
         assert_eq!(message.user_id.as_deref(), Some("voter-id"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_vote_event_is_accepted_by_the_dispatcher() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = ElectoralLog::for_system_with_signing_key("board", &system_sk)
+            .cast_vote_error_event(
+                "tenant-id".to_string(),
+                EVENT_ID.to_string(),
+                Some("election-id".to_string()),
+                PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
+                "error".to_string(),
+                "ip".to_string(),
+                "country".to_string(),
+                "voter-id".to_string(),
+                Some("voter".to_string()),
+                "area-id".to_string(),
+            )?;
+
+        let message = verified_internal_message(&input, &system_pk, None)?;
+
+        assert_eq!(message.statement_kind, "CastVoteError");
+        assert_eq!(message.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(message.election_id.as_deref(), Some("election-id"));
         Ok(())
     }
 
@@ -1051,7 +1170,7 @@ mod internal_message_tests {
         let input = queued_cast_vote(&StrandSignatureSk::r#gen()?)?;
         let event_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
 
-        assert!(verified_internal_message(&input, &event_pk).is_err());
+        assert!(verified_internal_message(&input, &event_pk, None).is_err());
         Ok(())
     }
 
@@ -1064,7 +1183,7 @@ mod internal_message_tests {
             ..queued_cast_vote(&system_sk)?
         };
 
-        assert!(verified_internal_message(&input, &system_pk).is_err());
+        assert!(verified_internal_message(&input, &system_pk, None).is_err());
         Ok(())
     }
 
@@ -1079,7 +1198,49 @@ mod internal_message_tests {
         row.message = message.strand_serialize()?;
         input.body = LogEventBody::Plain(serde_json::to_string(&row)?);
 
-        assert!(verified_internal_message(&input, &system_pk).is_err());
+        assert!(verified_internal_message(&input, &system_pk, None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_entry_is_accepted_only_with_the_key_of_the_admin_it_names() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let admin_sk = StrandSignatureSk::r#gen()?;
+        let admin_pk = StrandSignaturePk::from_sk(&admin_sk)?;
+        let keygen_event = |sender_sk: &StrandSignatureSk, admin_signer: Option<AdminSigner>| {
+            ElectoralLog {
+                sd: SigningData::new(sender_sk.clone(), "", system_sk.clone()),
+                elog_database: "board".to_string(),
+                admin_signer,
+            }
+            .keygen_event("tenant-id", EVENT_ID.to_string(), None, None, None)
+        };
+        let admin = || {
+            Some(AdminSigner {
+                user_id: "admin-id".to_string(),
+                username: Some("admin".to_string()),
+            })
+        };
+
+        let input = keygen_event(&admin_sk, admin())?;
+        let message = verified_internal_message(&input, &system_pk, Some(&admin_pk))?;
+        assert_eq!(message.statement_kind, "KeyGeneration");
+        assert_eq!(message.user_id.as_deref(), Some("admin-id"));
+
+        let other_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+        assert!(verified_internal_message(&input, &system_pk, Some(&other_pk)).is_err());
+        // An admin without a key in the vault.
+        let refused = verified_internal_message(&input, &system_pk, None).unwrap_err();
+        assert!(
+            refused.to_string().contains("admin-id has no signing key"),
+            "{refused:#}"
+        );
+        // Signed by the system in an admin's name, and by an admin unnamed.
+        let input = keygen_event(&system_sk, admin())?;
+        assert!(verified_internal_message(&input, &system_pk, Some(&admin_pk)).is_err());
+        let input = keygen_event(&admin_sk, None)?;
+        assert!(verified_internal_message(&input, &system_pk, None).is_err());
         Ok(())
     }
 
@@ -1115,7 +1276,7 @@ mod internal_message_tests {
                 read = true;
                 async move { Ok::<_, anyhow::Error>(new_pk) }
             },
-            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk, None),
         )
         .await??;
 
@@ -1138,7 +1299,7 @@ mod internal_message_tests {
                 read = true;
                 async move { Ok::<_, anyhow::Error>(new_pk) }
             },
-            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk, None),
         )
         .await?;
 
@@ -1161,7 +1322,7 @@ mod internal_message_tests {
                 read = true;
                 async { Err::<StrandSignaturePk, _>(anyhow!("the board key is read")) }
             },
-            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk, None),
         )
         .await??;
 
@@ -1178,7 +1339,7 @@ mod internal_message_tests {
         let verified = verify_with_cached_or_current_key(
             Some(cached_pk),
             || async { Err::<StrandSignaturePk, _>(anyhow!("vault unavailable")) },
-            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk, None),
         )
         .await;
 

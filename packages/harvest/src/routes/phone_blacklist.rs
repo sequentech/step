@@ -17,6 +17,9 @@ use windmill::postgres::phone_blacklist as pg_phone_blacklist;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::election_event_board::get_election_event_board;
 use windmill::services::electoral_log::ElectoralLog;
+use windmill::services::electoral_log_outbox::{
+    dispatch_log_events, store_event,
+};
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CreatePhoneBlacklistEntryInput {
@@ -90,8 +93,8 @@ pub async fn create_phone_blacklist_entry(
         )
     })?;
 
-    // Post the electoral log
-    async {
+    // Store the electoral-log entry with the change it records
+    let log_entry = async {
         let event = get_election_event_by_id(
             &hasura_transaction,
             &tenant_id,
@@ -106,22 +109,19 @@ pub async fn create_phone_blacklist_entry(
             &event_id,
             &user_id,
             claims.preferred_username.clone(),
-            None,
-            None,
         )
         .await?;
-        electoral_log
-            .post_phone_blacklist_entry_created(
-                event_id.clone(),
-                body.phone_e164.clone(),
-                Some(user_id.clone()),
-                claims.preferred_username,
-            )
-            .await?;
-        anyhow::Ok(())
+        let event = electoral_log.phone_blacklist_entry_created_event(
+            tenant_id,
+            event_id.clone(),
+            body.phone_e164.clone(),
+            Some(user_id.clone()),
+            claims.preferred_username,
+        )?;
+        store_event(&hasura_transaction, event).await
     }
     .await
-    .context("Failed to post the electoral log message")
+    .context("Failed to store the electoral log entry")
     .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
 
     hasura_transaction.commit().await.map_err(|e| {
@@ -130,6 +130,7 @@ pub async fn create_phone_blacklist_entry(
             format!("Failed to commit the transaction: {e:?}"),
         )
     })?;
+    dispatch_log_events([log_entry]);
 
     Ok(Json(entry))
 }
@@ -187,8 +188,8 @@ pub async fn delete_phone_blacklist_entry(
         )
     })?;
 
-    // Post the electoral log
-    async {
+    // Store the electoral-log entry with the change it records
+    let log_entry = async {
         let event =
             get_election_event_by_id(&hasura_transaction, &tenant_id, event_id)
                 .await?;
@@ -200,22 +201,19 @@ pub async fn delete_phone_blacklist_entry(
             &event_id,
             &user_id,
             claims.preferred_username.clone(),
-            None,
-            None,
         )
         .await?;
-        electoral_log
-            .post_phone_blacklist_entry_deleted(
-                event_id.clone(),
-                deleted.phone_e164,
-                Some(user_id.clone()),
-                claims.preferred_username,
-            )
-            .await?;
-        anyhow::Ok(())
+        let event = electoral_log.phone_blacklist_entry_deleted_event(
+            tenant_id,
+            event_id.clone(),
+            deleted.phone_e164,
+            Some(user_id.clone()),
+            claims.preferred_username,
+        )?;
+        store_event(&hasura_transaction, event).await
     }
     .await
-    .context("Failed to post the electoral log message")
+    .context("Failed to store the electoral log entry")
     .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
 
     // Commit the transaction
@@ -225,6 +223,7 @@ pub async fn delete_phone_blacklist_entry(
             format!("Failed to commit the transaction: {e:?}"),
         )
     })?;
+    dispatch_log_events([log_entry]);
 
     Ok(Json(DeletePhoneBlacklistEntryOutput { id: body.id }))
 }

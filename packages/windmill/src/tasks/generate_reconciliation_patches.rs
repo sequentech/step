@@ -44,6 +44,7 @@ use crate::services::datafix::reconciliation::patch::{
 use crate::services::datafix::reconciliation::types::ReconciliationPatchSource;
 use crate::services::documents::{get_document_as_temp_file, upload_and_return_document};
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{dispatch_log_events, store_event};
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tally_sheet_import::hash::hash_bytes;
@@ -470,18 +471,20 @@ async fn run_generate_reconciliation_patches(
     )
     .await
     .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?;
-    electoral_log
-        .post_external_reconciliation(
+    let log_event = electoral_log
+        .external_reconciliation_event(
+            &body.tenant_id,
             body.election_event_id.clone(),
             ExternalReconciliationKind::PatchGenerated,
             meta.sequence,
             meta.generated_at,
             source_sha256.clone(),
             external_patch_sha256.clone(),
-            None,
             Some(body.requested_by_user_id.clone()),
             body.requested_by_username.clone(),
         )
+        .map_err(|err| format!("Error building the reconciliation electoral log entry: {err:?}"))?;
+    let log_entry = store_event(&hasura_transaction, log_event)
         .await
         .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
@@ -489,6 +492,7 @@ async fn run_generate_reconciliation_patches(
         .commit()
         .await
         .map_err(|err| format!("Error committing transaction: {err}"))?;
+    dispatch_log_events([log_entry]);
 
     Ok(envelope_document_id)
 }

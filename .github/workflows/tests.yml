@@ -145,11 +145,12 @@ jobs:
           -- --ignored --exact
         working-directory: packages/windmill
 
-      - name: Run PostgreSQL-backed row conversion and report scheduling regressions
+      - name: Run PostgreSQL-backed row conversion, report scheduling and electoral log regressions
         run: >-
           cargo test --lib --
           postgres::row_conversion_tests
           tasks::scheduled_reports::tests::postgres_tests
+          services::electoral_log::outbox_tests
           --ignored
         working-directory: packages/windmill
 

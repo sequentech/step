@@ -26,8 +26,10 @@ use crate::services::datafix::reconciliation::types::{
 use crate::services::datafix::utils::set_datafix_reconciliation_state;
 use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::{
-    record_log_events, voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource,
-    VoterChanges,
+    voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource, VoterChanges,
+};
+use crate::services::electoral_log_outbox::{
+    dispatch_log_events, record_after_failed_commit, record_log_event, store_event,
 };
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
@@ -444,18 +446,20 @@ async fn run_apply_reconciliation_patch(
     )
     .await
     .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?;
-    electoral_log
-        .post_external_reconciliation(
+    let log_event = electoral_log
+        .external_reconciliation_event(
+            &body.tenant_id,
             body.election_event_id.clone(),
             ExternalReconciliationKind::ChangesApplied,
             envelope.sequence,
             envelope.generated_at,
             envelope.source_sha256.clone(),
             None,
-            None, // Avoid unexpected behavior when artifacts become too large
             Some(body.applied_by_user_id.clone()),
             body.applied_by_username.clone(),
         )
+        .map_err(|err| format!("Error building the reconciliation electoral log entry: {err:?}"))?;
+    let log_entry = store_event(&hasura_transaction, log_event)
         .await
         .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
@@ -476,10 +480,13 @@ async fn run_apply_reconciliation_patch(
         .await
         .map_err(|err| format!("Error committing Keycloak transaction: {err}"))?;
 
-    hasura_transaction
-        .commit()
-        .await
-        .map_err(|err| format!("Error committing transaction: {err}"))?;
+    if let Err(err) = hasura_transaction.commit().await {
+        // The voters added to Keycloak stay, so their entry doesn't go with
+        // this transaction.
+        record_after_failed_commit(hasura_client, log_entry).await;
+        return Err(format!("Error committing transaction: {err}"));
+    }
+    dispatch_log_events([log_entry]);
 
     Ok((applied_voters_count, row_failures))
 }
@@ -642,7 +649,7 @@ async fn record_voter_edit_entry(
         VoterChangeSource::Reconciliation,
         &changes,
     )?;
-    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
+    record_log_event(&body.tenant_id, &body.election_event_id, event).await
 }
 
 #[allow(clippy::too_many_arguments)]

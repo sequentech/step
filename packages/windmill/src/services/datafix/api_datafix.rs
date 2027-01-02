@@ -10,6 +10,7 @@ use super::utils::*;
 
 use crate::postgres::cast_vote::{get_voter_cast_vote_state, VoterCastVoteState};
 use crate::services::database::get_hasura_pool;
+use crate::services::electoral_log_outbox::{dispatch_log_events, PendingLogEvent};
 use crate::services::pg_lock::PgLock;
 use crate::services::users::{get_user_area_id, list_users, FilterOption, ListUsersFilter};
 use anyhow::Result;
@@ -776,9 +777,14 @@ async fn audited_voter(
 /// what the operation applied, or why it failed, with the voter's Keycloak id
 /// and area (resolved from Keycloak when a transaction is supplied). Failures
 /// are logged and swallowed so auditing never fails the operation itself.
+///
+/// The operation writes to Keycloak and only reads from Hasura, so its Hasura
+/// transaction ends here: the entry is stored in it, committed and
+/// dispatched. Storing the entry through another connection would have the
+/// request wait for a second one while it holds its first.
 #[instrument(skip_all, fields(operation = %operation))]
 pub async fn audit_inbound_operation(
-    hasura_transaction: &Transaction<'_>,
+    hasura_transaction: Transaction<'_>,
     keycloak_transaction: Option<&Transaction<'_>>,
     claims: &DatafixClaims,
     username: &str,
@@ -786,7 +792,7 @@ pub async fn audit_inbound_operation(
     outcome: Result<&AppliedInboundOperation, &DatafixError>,
 ) {
     let election_event_id = match get_event_id_and_datafix_annotations(
-        hasura_transaction,
+        &hasura_transaction,
         &claims.tenant_id,
         &claims.datafix_event_id,
     )
@@ -816,8 +822,8 @@ pub async fn audit_inbound_operation(
     let (user_id, area_id) =
         audited_voter(keycloak_transaction, &realm, username, outcome.ok()).await;
 
-    if let Err(err) = post_operation_result_to_electoral_log(
-        hasura_transaction,
+    match store_operation_result_entry(
+        &hasura_transaction,
         &claims.tenant_id,
         &election_event_id,
         user_id.as_deref(),
@@ -828,16 +834,33 @@ pub async fn audit_inbound_operation(
     )
     .await
     {
-        error!("Unable to record the inbound Datafix {operation} audit entry: {err}");
+        Ok(entry) => commit_inbound_audit(hasura_transaction, operation, vec![entry]).await,
+        Err(err) => {
+            error!("Unable to record the inbound Datafix {operation} audit entry: {err}")
+        }
+    }
+}
+
+/// Commits the entries of an inbound operation and dispatches them.
+#[instrument(skip_all, fields(operation = %operation))]
+async fn commit_inbound_audit(
+    hasura_transaction: Transaction<'_>,
+    operation: InboundOperation,
+    entries: Vec<PendingLogEvent>,
+) {
+    match hasura_transaction.commit().await {
+        Ok(()) => dispatch_log_events(entries),
+        Err(err) => error!("Unable to commit the inbound Datafix {operation} audit entry: {err}"),
     }
 }
 
 /// Records a failed inbound operation in the electoral log of every event
 /// sharing the requester's Datafix id. The voter cannot be attributed to any
-/// of them, so the entry carries the username alone.
+/// of them, so the entry carries the username alone. The entries are stored
+/// together: either every event has its own or none does.
 #[instrument(skip_all, fields(operation = %operation))]
 async fn audit_ambiguous_inbound_operation(
-    hasura_transaction: &Transaction<'_>,
+    hasura_transaction: Transaction<'_>,
     claims: &DatafixClaims,
     username: &str,
     operation: InboundOperation,
@@ -845,9 +868,10 @@ async fn audit_ambiguous_inbound_operation(
     event_ids: &[String],
 ) {
     let entry = inbound_operation_log_entry(username, operation, outcome);
+    let mut entries = Vec::with_capacity(event_ids.len());
     for event_id in event_ids {
-        if let Err(err) = post_operation_result_to_electoral_log(
-            hasura_transaction,
+        match store_operation_result_entry(
+            &hasura_transaction,
             &claims.tenant_id,
             event_id,
             None,
@@ -858,11 +882,16 @@ async fn audit_ambiguous_inbound_operation(
         )
         .await
         {
-            error!(
-                "Unable to record the inbound Datafix {operation} audit entry in event {event_id}: {err}"
-            );
+            Ok(entry) => entries.push(entry),
+            Err(err) => {
+                error!(
+                    "Unable to record the inbound Datafix {operation} audit entry in event {event_id}: {err}"
+                );
+                return;
+            }
         }
     }
+    commit_inbound_audit(hasura_transaction, operation, entries).await;
 }
 
 /// Audits an inbound operation on a fresh short-lived Hasura transaction, for
@@ -891,7 +920,7 @@ pub async fn audit_inbound_operation_standalone(
         }
     };
     audit_inbound_operation(
-        &transaction,
+        transaction,
         keycloak_transaction,
         claims,
         username,

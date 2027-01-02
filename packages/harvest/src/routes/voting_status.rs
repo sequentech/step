@@ -13,6 +13,7 @@ use sequent_core::types::tally_sheets::VotingChannel;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use windmill::services::database::get_hasura_pool;
+use windmill::services::electoral_log_outbox::dispatch_log_events;
 use windmill::services::{election_event_status, voting_status};
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -62,7 +63,7 @@ pub async fn update_event_status(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
-    election_event_status::update_event_voting_status(
+    let log_entries = election_event_status::update_event_voting_status(
         &hasura_transaction,
         tenant_id,
         Some(&user_id),
@@ -74,10 +75,11 @@ pub async fn update_event_status(
     .await
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
-    let _commit = hasura_transaction
+    hasura_transaction
         .commit()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    dispatch_log_events(log_entries);
 
     Ok(Json(UpdateEventVotingStatusOutput {
         election_event_id: input.election_event_id.clone(),
@@ -121,7 +123,7 @@ pub async fn update_election_status(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
-    voting_status::update_election_status(
+    let log_entries = voting_status::update_election_status(
         tenant_id,
         Some(&user_id),
         username.as_deref(),
@@ -134,10 +136,11 @@ pub async fn update_election_status(
     .await
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
-    let _commit = hasura_transaction
+    hasura_transaction
         .commit()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    dispatch_log_events(log_entries);
 
     Ok(Json(voting_status::UpdateElectionVotingStatusOutput {
         election_id: input.election_id.clone(),

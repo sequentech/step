@@ -5,15 +5,16 @@ use std::collections::HashMap;
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::election::{get_election_by_id, get_elections, update_election_voting_status};
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
+use crate::services::electoral_log_outbox::PendingLogEvent;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::*;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
-use sequent_core::types::hasura::core::{ElectionEvent, VotingChannels};
+use sequent_core::types::hasura::core::VotingChannels;
 use serde_json::value::Value;
 use tracing::{event, info, instrument, warn, Level};
 
-use super::voting_status::update_board_on_status_change;
+use super::voting_status::store_status_change_entry;
 
 pub fn get_election_event_status(status_json_opt: Option<Value>) -> Option<ElectionEventStatus> {
     status_json_opt.and_then(|status_json| deserialize_value(status_json).ok())
@@ -40,7 +41,7 @@ pub async fn update_event_voting_status(
     election_event_id: &str,
     new_status: &VotingStatus,
     channels: &Option<Vec<VotingStatusChannel>>,
-) -> Result<ElectionEvent> {
+) -> Result<Vec<PendingLogEvent>> {
     update_event_voting_status_impl(
         hasura_transaction,
         tenant_id,
@@ -63,7 +64,7 @@ pub async fn update_scheduled_event_voting_status(
     election_event_id: &str,
     new_status: &VotingStatus,
     channels: &Option<Vec<VotingStatusChannel>>,
-) -> Result<ElectionEvent> {
+) -> Result<Vec<PendingLogEvent>> {
     update_event_voting_status_impl(
         hasura_transaction,
         tenant_id,
@@ -87,7 +88,7 @@ async fn update_event_voting_status_impl(
     new_status: &VotingStatus,
     channels: &Option<Vec<VotingStatusChannel>>,
     source: VotingStatusUpdateSource,
-) -> Result<ElectionEvent> {
+) -> Result<Vec<PendingLogEvent>> {
     let election_event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id)
         .await
         .with_context(|| "Error obtaining election event")?;
@@ -159,7 +160,7 @@ async fn update_event_voting_status_impl(
 
     if election_event.is_archived {
         info!("Election event is archived, skipping");
-        return Ok(election_event);
+        return Ok(vec![]);
     }
 
     let configured: HashMap<String, VotingChannels> = elections
@@ -176,6 +177,7 @@ async fn update_event_voting_status_impl(
         })
         .collect::<Result<_>>()?;
 
+    let mut log_entries = Vec::new();
     for channel in channels {
         if source == VotingStatusUpdateSource::Scheduled {
             let elections_ids = apply_scheduled_event_channel(
@@ -189,7 +191,7 @@ async fn update_event_voting_status_impl(
                 info!("No election needs {channel:?} set to {new_status:?}, skipping");
                 continue;
             }
-            update_board_on_status_change(
+            let entry = store_status_change_entry(
                 hasura_transaction,
                 &tenant_id,
                 user_id,
@@ -202,7 +204,8 @@ async fn update_event_voting_status_impl(
                 Some(elections_ids),
             )
             .await
-            .with_context(|| "Error updating electoral board on status change")?;
+            .with_context(|| "Error storing the electoral log entry of the status change")?;
+            log_entries.extend(entry);
             continue;
         }
 
@@ -255,7 +258,7 @@ async fn update_event_voting_status_impl(
             }
         }
 
-        update_board_on_status_change(
+        let entry = store_status_change_entry(
             hasura_transaction,
             &tenant_id,
             user_id,
@@ -268,7 +271,8 @@ async fn update_event_voting_status_impl(
             Some(elections_ids),
         )
         .await
-        .with_context(|| "Error updating electoral board on status change")?;
+        .with_context(|| "Error storing the electoral log entry of the status change")?;
+        log_entries.extend(entry);
     }
 
     for election in &elections {
@@ -294,7 +298,7 @@ async fn update_event_voting_status_impl(
     .await
     .with_context(|| "Error updating election event status")?;
 
-    Ok(election_event)
+    Ok(log_entries)
 }
 
 #[instrument(err)]
@@ -308,7 +312,7 @@ pub async fn update_election_voting_status_impl(
     channel: VotingStatusChannel,
     bulletin_board_reference: Option<Value>,
     hasura_transaction: &Transaction<'_>,
-) -> Result<()> {
+) -> Result<Option<PendingLogEvent>> {
     let election_event =
         get_election_event_by_id(hasura_transaction, &tenant_id, &election_event_id)
             .await
@@ -316,7 +320,7 @@ pub async fn update_election_voting_status_impl(
 
     if election_event.is_archived {
         info!("Election event is archived, skipping");
-        return Ok(());
+        return Ok(None);
     }
 
     let Some(election) = get_election_by_id(
@@ -329,7 +333,7 @@ pub async fn update_election_voting_status_impl(
     .with_context(|| "Error getting election by id")?
     else {
         event!(Level::WARN, "Election not found");
-        return Ok(());
+        return Ok(None);
     };
 
     let mut status = get_election_status(election.status.clone()).unwrap_or_default();
@@ -338,7 +342,7 @@ pub async fn update_election_voting_status_impl(
 
     if new_status == current_voting_status {
         info!("New status is the same as the current voting status, skipping");
-        return Ok(());
+        return Ok(None);
     }
 
     let election_presentation = election.get_presentation().unwrap_or_default();
@@ -413,7 +417,7 @@ pub async fn update_election_voting_status_impl(
     .await
     .with_context(|| "Error updating election voting status")?;
 
-    update_board_on_status_change(
+    store_status_change_entry(
         &hasura_transaction,
         &tenant_id,
         user_id,
@@ -426,9 +430,7 @@ pub async fn update_election_voting_status_impl(
         None,
     )
     .await
-    .with_context(|| "Error updating electoral board on status change")?;
-
-    Ok(())
+    .with_context(|| "Error storing the electoral log entry of the status change")
 }
 
 /// Scheduled changes never reopen closed voting: a start opens channels that

@@ -14,7 +14,7 @@ use crate::services::datafix::utils::{
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::{
-    dispatch_log_event, store_log_event, Dispatch, PendingLogEvent,
+    dispatch_log_events, store_log_event, PendingLogEvent,
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager::get_protocol_manager;
@@ -510,7 +510,8 @@ pub async fn try_insert_cast_vote(
     // Datafix votes are inserted under a per-voter lease that owns its own
     // connection/lock lifecycle (see `insert_datafix_cast_vote_locked`); ordinary
     // votes reuse this read transaction directly. Either way the connection is
-    // released before the audit below, which only publishes its stored message.
+    // released before the audit below: it dispatches an accepted vote's stored
+    // event, and for a refused vote takes a connection of its own to store one.
     let result = match initial_status {
         CastVoteStatus::InProgress => {
             // Release the read transaction and its connection before locking: the
@@ -564,10 +565,7 @@ pub async fn try_insert_cast_vote(
     let _audit_phase = CastVotePhase::start("audit");
     match result {
         Ok((inserted_cast_vote, _, pending_audit)) => {
-            let outbox_id = pending_audit.id;
-            if let Dispatch::LeftForRelay(reason) = dispatch_log_event(pending_audit) {
-                debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
-            }
+            dispatch_log_events([pending_audit]);
             classify_inserted_cast_vote(inserted_cast_vote)
         }
         Err(cast_vote_err) => {

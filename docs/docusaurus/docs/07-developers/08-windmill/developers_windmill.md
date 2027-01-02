@@ -216,6 +216,67 @@ confidential or authentic. Dynamic attributes with dots or dashes in their names
 must be read with the Handlebars `lookup` helper; `attributes` is reserved for the
 complete attribute map.
 
+## Writing an electoral-log entry
+
+The electoral log can't be edited or erased, so every entry follows the same
+rules.
+
+1. **Only after the change succeeds**, never before: an entry for a change
+   that then failed would stay as a false record.
+2. **A change in our database:** store the entry in
+   `sequent_backend.electoral_log_outbox` in the change's own transaction
+   (`store_event`), and dispatch it once that commits
+   (`dispatch_log_events`). Both are saved or neither is.
+3. **A change elsewhere** (Keycloak, VoterView, S3), or something with no
+   transaction to share such as a refused vote: store the entry right after
+   the change succeeds, in a transaction of its own (`record_log_event`).
+   For a change saved in both, store the entry in our transaction and commit
+   that one last. If it fails, record the entry of the other half on its own
+   (`record_after_failed_commit`).
+4. **Nobody waits for the electoral log.** The outbox publishes in the
+   background and keeps entries while RabbitMQ is down; while immudb is down,
+   they wait in RabbitMQ's event queue. See
+   [Cast vote events](#cast-vote-events) and
+   [Electoral log queue](#electoral-log-queue).
+5. **A failed entry doesn't leave the change half-done.** If the entry can't
+   be stored after the change, run the steps the change still owes, then fail
+   the request or task saying the change was made without its entry. Bulk
+   tasks list it with their other failures and go on.
+   A refused vote and a Datafix request are the exceptions: if the entry can't
+   be stored, that is logged, and the voter still gets the refusal and Datafix
+   its answer.
+6. **Exception: secrets.** Showing or writing a secret attribute is logged
+   before it happens, and refused if the entry fails.
+
+The `*_event` methods of `ElectoralLog` sign an entry and return the event to
+store. `ElectoralLog::new` signs with the election event's system key, and
+`ElectoralLog::for_admin_user` with the admin's own key, which it generates the
+first time, in the transaction it is given. Commit that key with the entry: the
+dispatcher refuses an entry whose admin has no key. For some entries, such as
+the edit of a voter, the event carries only the details, and the dispatcher
+builds the entry and signs it with the system key.
+
+A caller that already holds a database connection stores the entry through it.
+The pool has no wait limit, so requests that each hold one connection while they
+wait for another can block each other for good.
+
+Three kinds of entry are written straight to the board instead, and their
+writer waits for them:
+
+- secret attributes, as rule 6 asks;
+- the import and deletion of certificate authorities, after their commit. If
+  the entry fails, that is logged and the change stays;
+- the entries of an exported log, when its election event is imported. They are
+  already signed.
+
+The `electoral_log_append_coverage` test lists these writes and fails on any
+other. Don't publish `enqueue_electoral_log_event` yourself either: an event
+that was not stored first is lost while RabbitMQ is down.
+
+A change has one entry, written after it. If the process stops between a
+change made outside the database and its entry, the change is left without
+one. Don't add an "about to" entry before a change to cover this.
+
 ## Electoral log queue
 
 Keycloak and Windmill publish electoral log events to
@@ -264,16 +325,32 @@ deliveries read, acknowledged, dead-lettered and retained, its duration and
 its rate.
 
 Windmill queues its own entries ("internal" events) already signed. One is
-stored only if both of its signatures verify, the system one with the election
-event's protocol-manager key, it was sent by that key, its statement belongs to
-the election event the queue entry names, and its `user_id` matches the voter
-pseudonym in the statement. Its `election_id` and `ballot_id` are taken from the
-statement.
+stored only if:
+
+- both of its signatures verify, the system one with the election event's
+  protocol-manager key;
+- its sender is that same key or, when the event names an admin as its signer
+  (`admin_signer`), the key the vault holds for that admin;
+- its statement belongs to the election event the queue entry names;
+- its kind is one that its sender may sign. An admin signs what admins do:
+  publishing ballots or results, key and tally ceremonies, tie decisions, the
+  phone blacklist, messages to voters and changes to voters. The system signs
+  votes, API requests and what a task does by itself. Either may open, pause or
+  close voting;
+- its `user_id` is the one its statement or its signer says, where the
+  statement or the signer says one.
+
+Its `election_id` and `ballot_id` are taken from the statement.
 
 Known limit: the signatures cover the statement only, so an internal entry's
-`username` and `area_id` are stored as queued, unverified. Its `user_id` is
-checked against the signed pseudonym, so a changed username or area shows up
-against the voter's account.
+`username` and `area_id` are stored as queued, unverified. So is the `user_id`
+of a message to a voter, and of the entries the system signs for a tally, a
+reconciliation or a failed publication.
+
+An admin's public key is announced in each election event's log ahead of their
+first entry there, in an `AdminPublicKey` entry signed by the system. The
+dispatcher writes it, with a delivery ID made from the tenant, the admin and the
+key, so each log has it once.
 
 An event that can never be written is copied to the durable
 `<ENV_SLUG>_electoral_log_dead_letter_queue` and removed from the event queue.
@@ -306,14 +383,16 @@ existing boards on their next write; no migration is needed.
 ### Cast vote events
 
 An accepted vote's signed `CastVote` is stored in
-`sequent_backend.electoral_log_outbox` in the vote's own transaction. After the
+`sequent_backend.electoral_log_outbox` in the vote's own transaction. A
+refused vote's `CastVoteError` is stored there in a transaction of its own,
+after the vote was refused, and is delivered the same way. After the
 commit, Harvest publishes it in the background on one confirmed channel per
 process, and the vote's response does not wait for RabbitMQ. Once RabbitMQ
 confirms an event, its row is deleted in a batch with the others confirmed
 around the same time. The outbox row's ID is the message's correlation ID, so
-an event published twice is written to the board once. Windmill delivers the
-event naming the ballots discarded when a Datafix voter is disabled the same
-way, and reads the same variables.
+an event published twice is written to the board once. Harvest and Windmill
+deliver every other entry of the outbox the same way, and read the same
+variables.
 
 An event that is not confirmed is left in the outbox. That happens when
 RabbitMQ is down, rejects it or does not confirm it in time, when the process
