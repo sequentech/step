@@ -69,8 +69,8 @@ import {
     parseParticipationChannel,
 } from "@sequentech/ui-core"
 import {ParticipationByChannel} from "./ParticipationByChannel"
-import {ParticipationSummaryChart} from "./ParticipationSummary"
-import type {ResultsParticipationSummary} from "./types"
+import {ParticipationSummary, ParticipationSummaryChart} from "./ParticipationSummary"
+import {EParticipationSummaryRow, type ResultsParticipationSummary} from "./types"
 
 const MARKUP_LABEL = "<b>Label</b> & more"
 const ESCAPED_LABEL = "&lt;b&gt;Label&lt;/b&gt; &amp; more"
@@ -236,5 +236,58 @@ describe("ParticipationByChannel", () => {
         expect(mockChartOptions).toHaveLength(1)
         expect(mockChartOptions[0].labels).toEqual([MARKUP_LABEL])
         expectEscapedChartText(mockChartOptions[0])
+    })
+})
+
+describe("ParticipationSummary CSS hooks", () => {
+    const ROW_CLASS = "seq-tally-results-participation-summary__row"
+
+    // The modifier of each element with the shared row class, in order.
+    const renderedRows = (markup: string) =>
+        Array.from(markup.matchAll(/class="([^"]*)"/g))
+            .map((match) => match[1].split(" "))
+            .filter((classes) => classes.includes(ROW_CLASS))
+            .map((classes) =>
+                classes
+                    .filter((name) => name.startsWith(`${ROW_CLASS}--`))
+                    .map((name) => name.slice(ROW_CLASS.length + 2))
+                    .join(" ")
+            )
+
+    // Custom CSS targets these classes: changing one breaks deployed styles.
+    it("keeps the documented row modifiers", () => {
+        expect(Object.values(EParticipationSummaryRow)).toEqual([
+            "eligible-census",
+            "total-auditable-votes",
+            "total-votes-counted",
+            "total-valid-votes",
+            "total-invalid-votes",
+            "explicit-invalid-votes",
+            "implicit-invalid-votes",
+            "blank-votes",
+            "explicit-blank-votes",
+            "implicit-blank-votes",
+            "weight",
+        ])
+    })
+
+    it("gives every row the shared row class and its own modifier", () => {
+        const markup = renderToStaticMarkup(
+            <ParticipationSummary result={{eligibleCensus: 10}} chartName="Election" showWeight />
+        )
+
+        expect(renderedRows(markup)).toEqual(Object.values(EParticipationSummaryRow))
+    })
+
+    it("renders the weight row only when weights are shown", () => {
+        const markup = renderToStaticMarkup(
+            <ParticipationSummary result={{eligibleCensus: 10}} chartName="Election" />
+        )
+
+        expect(renderedRows(markup)).toEqual(
+            Object.values(EParticipationSummaryRow).filter(
+                (row) => row !== EParticipationSummaryRow.WEIGHT
+            )
+        )
     })
 })
