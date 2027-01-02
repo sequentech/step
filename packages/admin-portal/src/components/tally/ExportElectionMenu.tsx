@@ -42,6 +42,7 @@ const PerformDownload: React.FC<PerformDownloadProps> = ({
             electionEventId,
             documentId,
         },
+        ...FETCH_DOCUMENT_OPTIONS,
     })
 
     if (!loading && !error && data?.fetchDocument?.url && !downloading) {
