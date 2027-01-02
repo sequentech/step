@@ -43,7 +43,7 @@ public class ResetMobileOTPRequiredAction extends BaseResetMessageOTPRequiredAct
 
   @Override
   protected String getNoteKey(AuthenticationSessionModel authSession) {
-    AuthenticatorConfigModel config = Utils.getConfig(authSession.getRealm()).orElse(null);
+    AuthenticatorConfigModel config = Utils.getConfig(authSession, getCourier()).orElse(null);
     if (config == null) {
       log.error("No configuration found for ResetMobileOTPRequiredAction");
       return "mobile";
@@ -72,7 +72,7 @@ public class ResetMobileOTPRequiredAction extends BaseResetMessageOTPRequiredAct
       log.error("Authentication session is null in ResetMobileOTPRequiredAction");
       return;
     }
-    AuthenticatorConfigModel config = Utils.getConfig(authSession.getRealm()).orElse(null);
+    AuthenticatorConfigModel config = Utils.getConfig(authSession, getCourier()).orElse(null);
     if (config == null) {
       log.error("No configuration found for ResetMobileOTPRequiredAction");
       return;
