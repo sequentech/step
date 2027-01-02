@@ -13,7 +13,7 @@ use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::ballot::VotingStatusChannel;
-use sequent_core::services::jwt::JwtClaims;
+use sequent_core::services::jwt::{has_gold_permission, JwtClaims};
 use sequent_core::types::permissions::Permissions;
 use sequent_core::types::scheduled_event::{
     validate_scheduled_voting_channels, EventProcessors,
@@ -83,6 +83,8 @@ pub async fn manage_election_dates(
             ErrorCode::InvalidEventProcessor,
         ));
     }
+
+    authorize_event_processor(&claims, &input.event_processor)?;
 
     validate_voting_channels(
         &input.event_processor,
@@ -329,6 +331,39 @@ fn actor(claims: &JwtClaims) -> Actor {
     }
 }
 
+/// Scheduling an event that changes election state needs the permissions and
+/// the fresh authentication of the action it performs when it fires.
+fn authorize_event_processor(
+    claims: &JwtClaims,
+    event_processor: &EventProcessors,
+) -> Result<(), JsonError> {
+    if event_processor.changes_election_state() && !has_gold_permission(claims)
+    {
+        return Err(ErrorResponse::new(
+            Status::Forbidden,
+            "Insufficient privileges",
+            ErrorCode::Unauthorized,
+        ));
+    }
+    let required = event_processor.required_permissions();
+    if required.is_empty() {
+        return Ok(());
+    }
+    authorize(
+        claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        required,
+    )
+    .map_err(|e| {
+        ErrorResponse::new(
+            Status::Unauthorized,
+            &format!("{e:?}"),
+            ErrorCode::Unauthorized,
+        )
+    })
+}
+
 fn validate_voting_channels(
     event_processor: &EventProcessors,
     voting_channels: Option<&[VotingStatusChannel]>,
@@ -366,6 +401,64 @@ mod voting_channel_validation_tests {
         assert!(validate_voting_channels(
             &EventProcessors::END_VOTING_PERIOD,
             Some(&[ONLINE, EARLY_VOTING]),
+        )
+        .is_ok());
+    }
+}
+
+#[cfg(test)]
+mod scheduling_authorization_tests {
+    use super::*;
+    use crate::services::authorization::test_claims::{
+        admin_claims, CALLER_TENANT_ID,
+    };
+
+    fn claims(gold: bool) -> JwtClaims {
+        let mut claims = admin_claims(
+            CALLER_TENANT_ID,
+            &[
+                &Permissions::SCHEDULED_EVENT_WRITE.to_string(),
+                &Permissions::ELECTION_STATE_WRITE.to_string(),
+            ],
+        );
+        if gold {
+            claims.acr = Permissions::GOLD.to_string();
+            claims.auth_time = Some(Utc::now().timestamp());
+        }
+        claims
+    }
+
+    #[test]
+    fn lifecycle_schedules_need_a_fresh_gold_authentication() {
+        let response = authorize_event_processor(
+            &claims(false),
+            &EventProcessors::START_VOTING_PERIOD,
+        )
+        .unwrap_err();
+        assert_eq!(response.0, Status::Forbidden);
+        assert!(authorize_event_processor(
+            &claims(true),
+            &EventProcessors::START_VOTING_PERIOD
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn lifecycle_schedules_need_election_state_write() {
+        let mut claims = claims(true);
+        claims.hasura_claims.allowed_roles =
+            vec![Permissions::SCHEDULED_EVENT_WRITE.to_string()];
+        let response =
+            authorize_event_processor(&claims, &EventProcessors::ALLOW_TALLY)
+                .unwrap_err();
+        assert_eq!(response.0, Status::Unauthorized);
+    }
+
+    #[test]
+    fn report_schedules_keep_needing_only_scheduled_event_write() {
+        assert!(authorize_event_processor(
+            &claims(false),
+            &EventProcessors::CREATE_REPORT
         )
         .is_ok());
     }

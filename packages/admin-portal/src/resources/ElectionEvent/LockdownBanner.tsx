@@ -139,6 +139,11 @@ export const LockdownBanner: React.FC<{event: Sequent_Backend_Election_Event}> =
     const canScheduleEnd = canManageEnd && !ambiguous
 
     const runEnd = async (scheduledDate: string | null, success?: string) => {
+        // The schedule changes election state, which needs a fresh gold login.
+        if (!auth.isGoldUser()) {
+            await auth.reauthWithGold(window.location.href)
+            return
+        }
         try {
             const {data} = await manageDates({
                 variables: {

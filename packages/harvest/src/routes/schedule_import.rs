@@ -83,6 +83,14 @@ pub async fn import_schedule(
     input: Json<ScheduleDocumentInput>,
 ) -> Result<Json<ImportOutcome>, (Status, String)> {
     authorize_schedule(&claims)?;
+    // Every event type a schedule file holds changes election state when it
+    // fires, as in `manage_election_dates`.
+    authorize(
+        &claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![Permissions::ELECTION_STATE_WRITE],
+    )?;
     let input = input.into_inner();
     let author = ScheduleAuthor {
         user_id: claims.hasura_claims.user_id.clone(),

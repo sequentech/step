@@ -57,7 +57,12 @@ const meta = {
         await graphql.ready
     },
     render: ({locked, archived, roles}) => (
-        <AdminStoryProvider boundary={graphql} dataProvider={data.provider} roles={roles}>
+        <AdminStoryProvider
+            boundary={graphql}
+            dataProvider={data.provider}
+            roles={roles}
+            auth={{isGoldUser: () => true}}
+        >
             <div data-testid="lockdown-now">
                 <LockdownNowButton
                     event={

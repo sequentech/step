@@ -42,6 +42,8 @@ const mockReads = jest.fn()
 const mockCancel = jest.fn()
 const mockNotify = jest.fn()
 const mockRefresh = jest.fn()
+let mockIsGold: boolean
+const mockReauthWithGold = jest.fn()
 jest.mock("react-admin", () => ({
     useGetList: (resource: string, ...args: unknown[]) => {
         mockReads(resource, ...args)
@@ -62,6 +64,8 @@ jest.mock("@/providers/AuthContextProvider", () => ({
         },
         isAuthorized: (_strict: boolean, tenant: string, roles: string | string[]) =>
             tenant === "tenant" && (Array.isArray(roles) ? mockRead : mockWrite),
+        isGoldUser: () => mockIsGold,
+        reauthWithGold: (redirectUri: string) => mockReauthWithGold(redirectUri),
     }),
 }))
 jest.mock("@/providers/SettingsContextProvider", () => ({
@@ -112,6 +116,7 @@ beforeEach(() => {
     mockWrite = true
     mockLabels = []
     mockCancelling = false
+    mockIsGold = true
     mockCancel.mockReset().mockResolvedValue({data: {manage_election_dates: {}}})
 })
 

@@ -230,7 +230,7 @@ const meta = {
             boundary={graphql}
             dataProvider={scheduledEventsProvider(data.provider)}
             roles={roles}
-            auth={{tenantId: TENANT_ID}}
+            auth={{tenantId: TENANT_ID, isGoldUser: () => true}}
         >
             <ResourceDefinitionContextProvider
                 definitions={{
