@@ -12,7 +12,7 @@ use sequent_core::types::hasura::core::TasksExecution;
 use serde::{Deserialize, Serialize};
 use tracing::{event, instrument, Level};
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct ExportOptions {
     pub password: Option<String>,
     pub is_encrypted: bool,
@@ -25,6 +25,19 @@ pub struct ExportOptions {
     pub reports: bool,
     pub applications: bool,
     pub tally: bool,
+}
+
+impl ExportOptions {
+    /// The export holds the protocol manager signing keys of the event's boards.
+    pub fn includes_protocol_manager_keys(&self) -> bool {
+        self.bulletin_board || self.activity_logs || self.publications
+    }
+
+    /// The export holds data that must not leave the platform unencrypted,
+    /// whether or not the admin asked for a password.
+    pub fn requires_encryption(&self) -> bool {
+        self.includes_protocol_manager_keys() || self.reports || self.applications
+    }
 }
 
 #[instrument(err)]
@@ -103,4 +116,59 @@ pub async fn export_election_event(
         .context("Failed to update task execution status to COMPLETED")?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_export_with_protocol_manager_keys_requires_encryption() {
+        let options = [
+            ExportOptions {
+                bulletin_board: true,
+                ..ExportOptions::default()
+            },
+            ExportOptions {
+                activity_logs: true,
+                ..ExportOptions::default()
+            },
+            ExportOptions {
+                publications: true,
+                ..ExportOptions::default()
+            },
+        ];
+        for config in options {
+            assert!(config.includes_protocol_manager_keys(), "{config:?}");
+            assert!(config.requires_encryption(), "{config:?}");
+        }
+    }
+
+    #[test]
+    fn reports_and_applications_require_encryption_without_keys() {
+        for config in [
+            ExportOptions {
+                reports: true,
+                ..ExportOptions::default()
+            },
+            ExportOptions {
+                applications: true,
+                ..ExportOptions::default()
+            },
+        ] {
+            assert!(!config.includes_protocol_manager_keys(), "{config:?}");
+            assert!(config.requires_encryption(), "{config:?}");
+        }
+    }
+
+    #[test]
+    fn plain_exports_do_not_require_encryption() {
+        let config = ExportOptions {
+            scheduled_events: true,
+            tally: true,
+            ..ExportOptions::default()
+        };
+        assert!(!config.includes_protocol_manager_keys());
+        assert!(!config.requires_encryption());
+    }
 }
