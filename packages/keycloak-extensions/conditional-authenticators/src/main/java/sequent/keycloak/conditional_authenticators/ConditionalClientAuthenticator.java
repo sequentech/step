@@ -37,12 +37,9 @@ public class ConditionalClientAuthenticator implements ConditionalAuthenticator 
     log.info("matchCondition()");
     AuthenticatorConfigModel authConfig = context.getAuthenticatorConfig();
     if (authConfig == null) {
-      log.infov("matchCondition(): NULL found authConfig={0}", authConfig);
       return false;
     }
-    log.infov("matchCondition(): alias={0}", authConfig.getAlias());
     if (authConfig.getConfig() == null) {
-      log.infov("matchCondition(): NULL found authConfig.getConfig()={0}", authConfig.getConfig());
       return false;
     }
 
@@ -54,18 +51,15 @@ public class ConditionalClientAuthenticator implements ConditionalAuthenticator 
 
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     if (authSession == null) {
-      log.infov("matchCondition(): NULL found authSession={0}", authSession);
       return false;
     }
     ClientModel client = authSession.getClient();
     if (client == null) {
-      log.infov("matchCondition(): NULL found client={0}", client);
       return false;
     }
     boolean clientIdMatch = matchesConfiguredClient(requiredClientId, client.getClientId());
     log.infov(
-        "matchCondition(): client.getClientId()={0}, requiredClientId={1}, negateOutput[{2}] != clientIdMatch[{3}]",
-        client.getClientId(), requiredClientId, negateOutput, clientIdMatch);
+        "matchCondition(): negateOutput[{0}] != clientIdMatch[{1}]", negateOutput, clientIdMatch);
     return negateOutput != clientIdMatch;
   }
 

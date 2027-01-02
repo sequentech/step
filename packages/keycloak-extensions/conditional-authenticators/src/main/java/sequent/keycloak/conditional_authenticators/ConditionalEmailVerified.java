@@ -39,12 +39,9 @@ public class ConditionalEmailVerified
     log.info("matchCondition()");
     AuthenticatorConfigModel authConfig = context.getAuthenticatorConfig();
     if (authConfig == null) {
-      log.infov("matchCondition(): NULL found authConfig={0}", authConfig);
       return false;
     }
-    log.infov("matchCondition(): alias={0}", authConfig.getAlias());
     if (authConfig.getConfig() == null) {
-      log.infov("matchCondition(): NULL found authConfig.getConfig()={0}", authConfig.getConfig());
       return false;
     }
 
@@ -53,7 +50,6 @@ public class ConditionalEmailVerified
 
     UserModel user = context.getUser();
     if (user == null) {
-      log.infov("matchCondition(): NULL found user={0}", user);
       return false;
     }
     boolean emailVerified = user.isEmailVerified();

@@ -27,11 +27,9 @@ public class ConditionalAuthNoteAuthenticator implements ConditionalAuthenticato
     log.info("matchCondition()");
     AuthenticatorConfigModel authConfig = context.getAuthenticatorConfig();
     if (authConfig == null) {
-      log.infov("matchCondition(): NULL found authConfig={0}", authConfig);
       return false;
     }
     if (authConfig.getConfig() == null) {
-      log.infov("matchCondition(): NULL found authConfig.getConfig()={0}", authConfig.getConfig());
       return false;
     }
 
@@ -54,12 +52,10 @@ public class ConditionalAuthNoteAuthenticator implements ConditionalAuthenticato
 
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     if (authSession == null) {
-      log.infov("matchCondition(): NULL found authSession={0}", authSession);
       return false;
     }
     String authNoteValue = authSession.getAuthNote(requiredAuthNoteKey);
     if (authNoteValue == null) {
-      log.infov("matchCondition(): requiredAuthNoteKey={0} not present", requiredAuthNoteKey);
       return false;
     }
     boolean authNoteMatch;
@@ -69,22 +65,15 @@ public class ConditionalAuthNoteAuthenticator implements ConditionalAuthenticato
       try {
         authNoteMatch = authNoteValue.matches(requiredAuthNoteValue);
       } catch (java.util.regex.PatternSyntaxException e) {
-        log.warnv(
-            "matchCondition(): invalid regex pattern [{0}]: {1}",
-            requiredAuthNoteValue, e.getMessage());
+        log.warn("matchCondition(): invalid regex pattern in configuration");
         authNoteMatch = false;
       }
     } else {
       authNoteMatch = requiredAuthNoteValue.equals(authNoteValue);
     }
     log.infov(
-        "matchCondition(): key={0}, value={1}, note={2}, regex={3}, negate[{4}] != match[{5}]",
-        requiredAuthNoteKey,
-        requiredAuthNoteValue,
-        authNoteValue,
-        valueIsRegex,
-        negateOutput,
-        authNoteMatch);
+        "matchCondition(): regex={0}, negate[{1}] != match[{2}]",
+        valueIsRegex, negateOutput, authNoteMatch);
     return negateOutput != authNoteMatch;
   }
 
